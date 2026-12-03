@@ -31,7 +31,7 @@ class AgentRecordDatabaseTests(daily_pars.BulkDailyParDatabaseTests):
             'synthetic-forecast',$5,$6) RETURNING id''', UUID(self.base['product_id']), UUID(self.base['id']), pars,
             {'history_start': '2026-06-01'}, uuid4(), b'\x00' * 32)
 
-    async def agent_plan(self, c, pars=PARS, source='agent'):
+    async def agent_plan(self, c, pars=PARS, source='agent', unit=None):
         """The next plan revision with these daily pars, written directly (the save path is the app's own)."""
         plan = await c.fetchrow('SELECT * FROM prep_inventory.planning_versions WHERE product_id=$1 ORDER BY revision DESC LIMIT 1', UUID(self.base['product_id']))
         ident = uuid4()
@@ -40,7 +40,7 @@ class AgentRecordDatabaseTests(daily_pars.BulkDailyParDatabaseTests):
             await c.execute('''INSERT INTO prep_inventory.planning_versions SELECT (jsonb_populate_record(NULL::prep_inventory.planning_versions,
                 to_jsonb(t) || $2::jsonb)).* FROM prep_inventory.planning_versions t WHERE id=$1''', plan['id'],
                 {'id': str(ident), 'revision': plan['revision'] + 1, 'predecessor_id': str(plan['id']), 'daily_pars': pars,
-                 'par_source': source, 'request_key': str(uuid4())})
+                 'par_source': source, 'request_key': str(uuid4()), 'unit_profile_id': str(unit or self.base['unit_profile_id'])})
         return ident
 
     async def decide(self, c, proposal, decision, plan=None):
@@ -56,6 +56,13 @@ class AgentRecordDatabaseTests(daily_pars.BulkDailyParDatabaseTests):
                     await self.decide(c, proposal, 'accepted', plan)
             with self.assertRaises(asyncpg.CheckViolationError):
                 await self.decide(c, proposal, 'accepted', None)
+            # Same pars in another counting unit are not the proposed pars.
+            other = await c.fetchval('''SELECT id FROM prep_inventory.unit_profiles WHERE product_version_id=(SELECT product_version_id FROM prep_inventory.unit_profiles
+                WHERE id=$1) AND id<>$1 LIMIT 1''', UUID(self.base['unit_profile_id']))
+            if other is None:
+                other = UUID((await self.profile(self.p, 'tray', '3'))['id'])
+            with self.assertRaisesRegex(asyncpg.PostgresError, 'unit and recipe'):
+                await self.decide(c, proposal, 'accepted', await self.agent_plan(c, PARS, 'agent', unit=other))
             good = await self.agent_plan(c)
             await self.decide(c, proposal, 'accepted', good)
             with self.assertRaises(asyncpg.UniqueViolationError):  # one decision per proposal
@@ -65,6 +72,10 @@ class AgentRecordDatabaseTests(daily_pars.BulkDailyParDatabaseTests):
             for bad in (['1'] * 6, ['-1'] + PARS[1:]):
                 with self.assertRaises(asyncpg.CheckViolationError):
                     await self.propose(c, bad)
+            with self.assertRaises(asyncpg.CheckViolationError):  # zero-based: no plan could ever match it
+                await c.execute('''INSERT INTO prep_inventory.par_proposals(store_id,product_id,base_planning_version_id,week_of,daily_pars,
+                    method,basis,proposed_by,request_key,request_fingerprint) VALUES('berts',$1,$2,'2026-11-30','[0:6]={1,2,3,4,5,6,7}'::numeric[],
+                    'forecast-toast-scaled','{}'::jsonb,'synthetic-forecast',$3,$4)''', UUID(self.base['product_id']), UUID(self.base['id']), uuid4(), b'\x00' * 32)
             with self.assertRaisesRegex(asyncpg.PostgresError, 'immutable|append|change'):
                 await c.execute('UPDATE prep_inventory.par_proposals SET method=$1 WHERE id=$2', 'edited', proposal)
 

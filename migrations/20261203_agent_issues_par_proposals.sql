@@ -54,7 +54,8 @@ CREATE TABLE prep_inventory.par_proposals (
  product_id uuid NOT NULL,
  base_planning_version_id uuid NOT NULL,   -- the plan in force when proposed; its unit and recipe carry over
  week_of date NOT NULL CHECK (extract(isodow FROM week_of) = 1),   -- the Monday of the week the pars are for
- daily_pars numeric[] NOT NULL CHECK (cardinality(daily_pars) = 7 AND array_position(daily_pars, NULL) IS NULL
+ daily_pars numeric[] NOT NULL CHECK (array_ndims(daily_pars) = 1 AND array_lower(daily_pars, 1) = 1   -- as planning_daily_pars_check
+   AND cardinality(daily_pars) = 7 AND array_position(daily_pars, NULL) IS NULL
    AND 0 <= ALL(daily_pars) AND 1000000 > ALL(daily_pars)),   -- Monday first, in the plan's unit
  method text NOT NULL CHECK (length(btrim(method)) BETWEEN 1 AND 200),   -- e.g. forecast-toast-scaled
  basis jsonb NOT NULL,   -- the forecast inputs (history window, exclusions, menu adjustments, rule versions)
@@ -81,7 +82,7 @@ CREATE TABLE prep_inventory.par_proposal_decisions (
 -- An acceptance must point at an agent-sourced Bulk plan for the same item with exactly the proposed pars.
 CREATE FUNCTION prep_inventory.guard_par_proposal_decision() RETURNS trigger LANGUAGE plpgsql
 SET search_path = pg_catalog AS $$
-DECLARE proposal prep_inventory.par_proposals; plan prep_inventory.planning_versions;
+DECLARE proposal prep_inventory.par_proposals; base prep_inventory.planning_versions; plan prep_inventory.planning_versions;
 BEGIN
  -- A rejection, or an acceptance with no plan (the table check refuses it), needs nothing here.
  IF NEW.decision <> 'accepted' OR NEW.accepted_planning_version_id IS NULL THEN RETURN NEW; END IF;
@@ -92,6 +93,11 @@ BEGIN
  END IF;
  IF plan.track <> 'bulk' OR plan.par_source <> 'agent' THEN
   RAISE EXCEPTION 'An accepted par proposal names a Bulk plan saved with par_source agent';
+ END IF;
+ -- The pars are in the base plan's unit, so the accepted plan keeps that unit and recipe.
+ SELECT * INTO base FROM prep_inventory.planning_versions WHERE id = proposal.base_planning_version_id;
+ IF plan.unit_profile_id IS DISTINCT FROM base.unit_profile_id OR plan.recipe_version_id IS DISTINCT FROM base.recipe_version_id THEN
+  RAISE EXCEPTION 'An accepted par proposal keeps the unit and recipe of the plan it was proposed against';
  END IF;
  IF plan.daily_pars IS DISTINCT FROM proposal.daily_pars THEN
   RAISE EXCEPTION 'An accepted par proposal names a plan with exactly the proposed daily pars';
