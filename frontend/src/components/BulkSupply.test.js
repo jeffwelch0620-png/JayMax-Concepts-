@@ -18,10 +18,11 @@ const button = text => [...container.querySelectorAll("button")].find(b => b.tex
 async function input(label, value) { const el = container.querySelector(`[aria-label="${label}"]`); await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, value); el.dispatchEvent(new Event("input", { bubbles: true })); }); }
 async function choose(label, value) { const el = container.querySelector(`[aria-label="${label}"]`); await act(async () => { el.value = value; el.dispatchEvent(new Event("change", { bubbles: true })); }); }
 
-test("Bulk runs are Monday and Thursday", () => {
-  expect(nextRunDate("2026-11-01")).toBe("2026-11-02"); // Sunday -> Monday
-  expect(nextRunDate("2026-11-03")).toBe("2026-11-05"); // Tuesday -> Thursday
-  expect(nextRunDate("2026-11-05")).toBe("2026-11-05");
+test("Bulk runs are Tuesday and Friday", () => {
+  expect(nextRunDate("2026-11-02")).toBe("2026-11-03"); // Monday -> Tuesday
+  expect(nextRunDate("2026-11-04")).toBe("2026-11-06"); // Wednesday -> Friday
+  expect(nextRunDate("2026-11-06")).toBe("2026-11-06");
+  expect(nextRunDate("2026-11-07")).toBe("2026-11-10"); // Saturday -> Tuesday
 });
 
 test("a Bulk request for another day asks for a spot request instead", async () => {
@@ -30,7 +31,7 @@ test("a Bulk request for another day asks for a spot request instead", async () 
   await render(<BulkSupply rid="berts" />);
   await click(button("Send Bulk count"));
   await input("Bulk run date", "2026-11-04"); // a Wednesday
-  expect(container.textContent).toContain("Bulk runs are on Monday or Thursday");
+  expect(container.textContent).toContain("Bulk runs are on Tuesday or Friday");
   await input("Bulk request note", "Midweek close");
   await click(button("Preview request"));
   expect(api.previewBulkRequest).not.toHaveBeenCalled();
@@ -46,11 +47,11 @@ test("the requesting store previews par minus count and sends the reviewed reque
   expect(api.prepDayDraft).not.toHaveBeenCalled(); // forms open on demand
   await click(button("Send Bulk count"));
   expect(container.textContent).toContain("Held at Rudd's"); // store names, not ids
-  await input("Bulk run date", "2026-11-05");
-  expect(container.textContent).toContain("Thursday run: weekend pars"); // the par group follows the run day; no choice to get wrong
-  await input("Bulk request note", "Wednesday close");
+  await input("Bulk run date", "2026-11-06");
+  expect(container.textContent).toContain("Friday run: weekend pars"); // the par group follows the run day; no choice to get wrong
+  await input("Bulk request note", "Thursday close");
   await click(button("Preview request"));
-  expect(api.previewBulkRequest.mock.calls[0][1]).toMatchObject({ run_date: "2026-11-05", kind: "scheduled", day_group: "weekend", count_event_id: "count-1", note: "Wednesday close" });
+  expect(api.previewBulkRequest.mock.calls[0][1]).toMatchObject({ run_date: "2026-11-06", kind: "scheduled", day_group: "weekend", count_event_id: "count-1", note: "Thursday close" });
   expect(container.textContent).toContain("3 bucket");
   expect(button("Send request").disabled).toBe(true);
   await click(container.querySelector('[aria-label="Review Bulk request"]'));

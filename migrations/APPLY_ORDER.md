@@ -56,6 +56,7 @@ For an existing hosted database, compare recorded migration history and object d
 | 46 | [20261104_bulk_run_days.sql](20261104_bulk_run_days.sql) |
 | 47 | [20261105_bulk_daily_pars.sql](20261105_bulk_daily_pars.sql) |
 | 48 | [20261105_bulk_quick_counts.sql](20261105_bulk_quick_counts.sql) |
+| 49 | [20261203_bulk_run_days_tue_fri.sql](20261203_bulk_run_days_tue_fri.sql) |
 
 ## Separate manager receiving extension
 

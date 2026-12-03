@@ -1,7 +1,7 @@
 """M2 Bulk daily pars, phase B (Jeff 2026-11-04 and 2026-11-05): the quick daily Bulk count and the
 spot-prep check. A manager counts only the store's active to-par Bulk items at night (Bert's
 includes its Bulk held at Rudd's). In daily par mode each item's on hand, plus spot requests still
-on their way, is compared with its daily pars for the days left before the next Monday or Thursday
+on their way, is compared with its daily pars for the days left before the next Tuesday or Friday
 run; anything short is shown as a spot prep needed. The check only suggests: a requesting store
 still sends its own spot request, and the Bulk kitchen makes its own spot prep. Separate from the
 full prep count, so the counts that drive the runs are unchanged. migrations/20261105_bulk_quick_counts.sql
@@ -51,7 +51,7 @@ class QuickCountIn(mapping.Strict):
 
 def days_before_next_run(night):
     """Days (Monday is zero) after a count on `night` that come before the next Bulk run covers them.
-    Sunday and Wednesday nights: none, the next morning's run covers them."""
+    Monday and Thursday nights: none, the next morning's run covers them."""
     days, d = [], night + timedelta(days=1)
     while day_tasks.bulk_day_group(d) is None:
         days.append(d.weekday()); d += timedelta(days=1)

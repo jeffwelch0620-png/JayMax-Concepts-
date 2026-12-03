@@ -26,7 +26,7 @@ export function sumDecimals(values){
   return decimal(scale?`${total.slice(0,-scale)}.${total.slice(-scale)}`:total);
 }
 // Each Bulk run covers these days (Monday first): backend/prep_day_tasks.py BULK_RUN_DAYS.
-const RUNS=[["Monday run (Mon to Wed)",[0,1,2]],["Thursday run (Thu to Sun)",[3,4,5,6]]];
+const RUNS=[["Tuesday run (Tue to Thu)",[1,2,3]],["Friday run (Fri to Mon)",[4,5,6,0]]];
 const bulkToPar=d=>d.track==="bulk"&&d.schedule==="daily";
 function editing(plan,product){
   const quantities=plan?{weekday_par:plain(plan.weekday_par??""),weekend_par:plain(plan.weekend_par??""),fixed_quantity:plan.fixed_quantity==null?"":plain(plan.fixed_quantity)}:{};
