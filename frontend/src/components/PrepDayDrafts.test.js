@@ -27,11 +27,14 @@ test("dated draft saves the reviewed snapshot and preserves unknown quantities",
   expect(container.textContent).toContain("Unknown lb");await click(button("Save reviewed dated draft"));expect(api.savePrepDayDraft).toHaveBeenCalledWith("berts","2026-10-08",{draft:inputs,expected_review_hash:hash,reviewed:true},0,"key");expect(toast).toHaveBeenCalledWith("Dated prep draft saved.");expect(container.textContent).toContain("Saved draft version 1");
 });
 test("a Bulk draft takes its par group from the run day",async()=>{
-  // 2026-10-08 is a Thursday: the weekend pars, with no choice to get wrong.
+  // 2026-10-08 is a Thursday: no Bulk run. 2026-10-09 is a Friday: the weekend pars, with no choice to get wrong.
   api.prepDayDraft.mockResolvedValue({...data,track:"bulk",planning:{...data.planning,plans:[{...data.planning.plans[0],track:"bulk"}]}});
   api.previewPrepDayDraft.mockImplementation((rid,day,body,version)=>Promise.resolve({reviewHash:hash,review:{...review(body,version),track:"bulk"}}));
   await render("berts","bulk","berts-bulk");
-  expect(input("Prep draft par group").textContent).toBe("Thursday run: weekend pars");
+  expect(input("Prep draft par group").textContent).toBe("Bulk runs are on Tuesday or Friday");
+  api.prepDayDraft.mockResolvedValue({...data,prep_date:"2026-10-09",track:"bulk",planning:{...data.planning,plans:[{...data.planning.plans[0],track:"bulk"}]}});
+  await set("Prep draft date","2026-10-09");
+  expect(input("Prep draft par group").textContent).toBe("Friday run: weekend pars");
   await set("Prep draft reason","Bulk run");await click(button("Preview dated tasks"));
   expect(api.previewPrepDayDraft.mock.calls.at(-1)[2]).toMatchObject({track:"bulk",day_group:"weekend"});
 });

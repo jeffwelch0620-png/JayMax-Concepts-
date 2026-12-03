@@ -1,6 +1,6 @@
 """M2 Bulk daily pars, phase B (Jeff 2026-11-05): the quick daily Bulk count and the spot-prep check.
 In daily par mode a night's count is compared with the daily pars for the days left before the next
-Monday or Thursday run, less spot requests already on their way; the check only suggests."""
+Tuesday or Friday run, less spot requests already on their way; the check only suggests."""
 import os
 import unittest
 from datetime import date
@@ -17,21 +17,21 @@ PARS = ['1', '2', '3', '4', '5', '6', '7']
 
 class QuickCountModelTests(unittest.TestCase):
     def test_days_left_before_the_next_run(self):
-        # 2026-10-05 is a Monday. Sunday and Wednesday nights: the next morning's run covers the day.
+        # 2026-10-05 is a Monday. Monday and Thursday nights: the next morning's run covers the day.
         left = {date(2026, 10, 5 + d).strftime('%a'): quick.days_before_next_run(date(2026, 10, 5 + d)) for d in range(7)}
-        self.assertEqual({k: v[0] for k, v in left.items()}, {'Mon': [1, 2], 'Tue': [2], 'Wed': [], 'Thu': [4, 5, 6], 'Fri': [5, 6], 'Sat': [6], 'Sun': []})
-        self.assertEqual(left['Fri'][1], date(2026, 10, 12)); self.assertEqual(left['Wed'][1], date(2026, 10, 8))
+        self.assertEqual({k: v[0] for k, v in left.items()}, {'Mon': [], 'Tue': [2, 3], 'Wed': [3], 'Thu': [], 'Fri': [5, 6, 0], 'Sat': [6, 0], 'Sun': [0]})
+        self.assertEqual(left['Fri'][1], date(2026, 10, 13)); self.assertEqual(left['Thu'][1], date(2026, 10, 9))
 
     def test_spot_need_is_the_days_left_less_on_hand_and_on_the_way(self):
-        friday = date(2026, 10, 9)  # Saturday and Sunday left: 6 + 7 = 13 par units
+        friday = date(2026, 10, 9)  # Saturday, Sunday and Monday left: 6 + 7 + 1 = 14 par units
         need = quick.spot_need({'daily_pars': PARS}, D(2), friday, D(10), D(4))
-        self.assertEqual((need['need_base_quantity'], need['short_base_quantity'], need['spot_quantity']), (D(26), D(12), D(6)))
+        self.assertEqual((need['need_base_quantity'], need['short_base_quantity'], need['spot_quantity']), (D(28), D(14), D(7)))
         self.assertEqual(quick.spot_need({'daily_pars': PARS}, D(2), friday, D(30), D(0))['spot_quantity'], D(0))
         # Rounded up to the spot request's 12 decimal places, so the request covers the shortfall.
-        self.assertEqual(quick.spot_need({'daily_pars': PARS}, D(3), friday, D(0), D(0))['spot_quantity'], D(13))
-        self.assertEqual(quick.spot_need({'daily_pars': PARS}, D(3), friday, D(1), D(0))['spot_quantity'], D('12.666666666667'))
+        self.assertEqual(quick.spot_need({'daily_pars': PARS}, D(3), friday, D(0), D(0))['spot_quantity'], D(14))
+        self.assertEqual(quick.spot_need({'daily_pars': PARS}, D(3), friday, D(1), D(0))['spot_quantity'], D('13.666666666667'))
         self.assertIsNone(quick.spot_need({'daily_pars': None}, D(1), friday, D(0), D(0)))
-        self.assertEqual(quick.spot_need({'daily_pars': PARS}, D(1), date(2026, 10, 7), D(0), D(0))['need_base_quantity'], D(0))  # Wednesday night
+        self.assertEqual(quick.spot_need({'daily_pars': PARS}, D(1), date(2026, 10, 8), D(0), D(0))['need_base_quantity'], D(0))  # Thursday night
 
     def test_a_quick_count_is_for_the_night_it_was_taken(self):
         line = [dict(product_id=uuid4(), profile_id=uuid4(), quantity='2')]
@@ -45,7 +45,7 @@ class QuickCountModelTests(unittest.TestCase):
 
 import test_bulk_daily_pars as daily_pars
 
-FRIDAY, WEDNESDAY = '2026-10-09', '2026-10-07'
+FRIDAY, THURSDAY = '2026-10-09', '2026-10-08'
 MIGRATION = 'migrations/20261105_bulk_quick_counts.sql'
 
 
@@ -80,10 +80,10 @@ class QuickCountDatabaseTests(daily_pars.BulkDailyParDatabaseTests):
         await self.daily_pars(); self.assertEqual((await self.switch('daily', 0)).status_code, 200)
         read = await self.read()
         self.assertTrue(read['check_complete'])
-        # Friday night: Saturday and Sunday (6 + 7 par units) are left before Monday's run.
+        # Friday night: Saturday, Sunday and Monday (6 + 7 + 1 par units) are left before Tuesday's run.
         line = read['check'][0]
-        self.assertEqual((line['days'], line['next_run'], D(line['need_base_quantity']), D(line['counted_base_quantity'])), ([5, 6], '2026-10-12', 13 * factor, 4 * factor))
-        self.assertEqual(D(line['short_base_quantity']), 13 * factor - 4 * factor)
+        self.assertEqual((line['days'], line['next_run'], D(line['need_base_quantity']), D(line['counted_base_quantity'])), ([5, 6, 0], '2026-10-13', 14 * factor, 4 * factor))
+        self.assertEqual(D(line['short_base_quantity']), 14 * factor - 4 * factor)
         # A correction is a new revision; the original stays.
         key = str(uuid4())
         fixed = await self.quick('20', version=1, key=key); self.assertEqual(fixed.status_code, 200, fixed.text)
@@ -93,9 +93,9 @@ class QuickCountDatabaseTests(daily_pars.BulkDailyParDatabaseTests):
         self.assertEqual((await self.quick('20', version=1)).status_code, 409)  # stale version
         # An amount entered in a unit the item no longer counts in is refused, not reinterpreted.
         moved = await self.quick('20', version=2, profile=uuid4()); self.assertEqual(moved.status_code, 409, moved.text); self.assertIn('counting unit changed', moved.text)
-        # Wednesday night: Thursday's run covers Thursday, so nothing is needed.
-        wednesday = await self.quick('0', night=WEDNESDAY); self.assertEqual(wednesday.status_code, 200, wednesday.text)
-        self.assertEqual(D(wednesday.json()['check'][0]['short_base_quantity']), D(0))
+        # Thursday night: Friday's run covers Friday, so nothing is needed.
+        thursday = await self.quick('0', night=THURSDAY); self.assertEqual(thursday.status_code, 200, thursday.text)
+        self.assertEqual(D(thursday.json()['check'][0]['short_base_quantity']), D(0))
 
     async def test_a_requesting_store_counts_spot_requests_on_their_way(self):
         # Rudd's own copy of the item gets daily pars of 10 a day and switches to daily pars (written directly).
@@ -109,25 +109,25 @@ class QuickCountDatabaseTests(daily_pars.BulkDailyParDatabaseTests):
                 VALUES('rudds',1,'daily','Invented switch','synthetic-DB-probe',$1,$2)''', uuid4(), b'\x00' * 32)
         counted = await self.quick('12', store='rudds', product=self.requester['product'], profile=self.requester['profile']); self.assertEqual(counted.status_code, 200, counted.text)
         factor = D(counted.json()['items'][0]['factor'])
-        self.assertEqual(D(counted.json()['check'][0]['short_base_quantity']), 20 * factor - 12 * factor)
+        self.assertEqual(D(counted.json()['check'][0]['short_base_quantity']), 30 * factor - 12 * factor)
         spot = await self.request(dict(run_date='2026-10-10', kind='spot', note='Busy weekend',
                                        lines=[dict(product_id=str(self.requester['product']), quantity='3', reason='Quick count short')]))
         self.assertEqual(spot.status_code, 200, spot.text)
         line = (await self.read(store='rudds'))['check'][0]
-        self.assertEqual((D(line['incoming_base_quantity']), D(line['short_base_quantity'])), (3 * factor, 17 * factor - 12 * factor))
+        self.assertEqual((D(line['incoming_base_quantity']), D(line['short_base_quantity'])), (3 * factor, 27 * factor - 12 * factor))
         # Once the maker signs off, only what it actually sent is on the way, plus what it holds for Rudd's.
         sent = await self.step('berts', spot.json()['request']['id'], dict(action='fulfill', handoff='delivery', note='Made part of it',
                                                                           lines=[dict(ordinal=1, base_quantity=str(factor), held_base_quantity=str(factor), packaging='1 x invented tub')]))
         self.assertEqual(sent.status_code, 200, sent.text)
         line = (await self.read(store='rudds'))['check'][0]
-        self.assertEqual((D(line['incoming_base_quantity']), D(line['short_base_quantity'])), (2 * factor, 18 * factor - 12 * factor))
+        self.assertEqual((D(line['incoming_base_quantity']), D(line['short_base_quantity'])), (2 * factor, 28 * factor - 12 * factor))
         # Accepted after the count, the delivery still adds to what was counted.
         got = await self.step('rudds', spot.json()['request']['id'], dict(action='accept', note='Arrived', lines=[dict(ordinal=1, base_quantity=str(factor))]))
         self.assertEqual(got.status_code, 200, got.text)
         self.assertEqual(D((await self.read(store='rudds'))['check'][0]['incoming_base_quantity']), 2 * factor)
         # A spot request needed after the next run cannot cover the days before it.
-        later = await self.request(dict(run_date='2026-10-13', kind='spot', note='Next week',
-                                        lines=[dict(product_id=str(self.requester['product']), quantity='5', reason='Tuesday event')]))
+        later = await self.request(dict(run_date='2026-10-14', kind='spot', note='Next week',
+                                        lines=[dict(product_id=str(self.requester['product']), quantity='5', reason='Wednesday event')]))
         self.assertEqual(later.status_code, 200, later.text)
         self.assertEqual(D((await self.read(store='rudds'))['check'][0]['incoming_base_quantity']), 2 * factor)
         # Only active to-par Bulk items of this store can be counted here.

@@ -1,6 +1,6 @@
 """M3 Bulk supply (Jeff 2026-10-29): Bert's Bulk is made at Rudd's from Bert's own goods.
-Bert's sends its Bulk count as a request (par minus on hand), Rudd's makes it in the Monday or
-Thursday run and signs off the amounts and packaging, sent and held at Rudd's for Bert's, and
+Bert's sends its Bulk count as a request (par minus on hand), Rudd's makes it in the Tuesday or
+Friday run and signs off the amounts and packaging, sent and held at Rudd's for Bert's, and
 Bert's manager accepts what arrived. There is one par per item for the owning store, met by its
 stock wherever it is held: Bert's goods held at Rudd's are counted in Bert's own count (a
 "Held at Rudd's" count zone). A shortfall stays open until a spot prep or the next run. migrations/20261030_bulk_supply.sql
@@ -123,8 +123,8 @@ async def preview(conn, store, body):
     maker = maker_for(store)
     if body.kind == 'scheduled':
         group = day_tasks.bulk_day_group(body.run_date)
-        if group is None: raise HTTPException(422, 'Bulk runs are on Monday or Thursday; send a spot request for another day')
-        body.day_group = group  # Monday: weekday par; Thursday: weekend par
+        if group is None: raise HTTPException(422, 'Bulk runs are on Tuesday or Friday; send a spot request for another day')
+        body.day_group = group  # Tuesday: weekday par; Friday: weekend par
     if body.kind == 'scheduled' and await maker_released(conn, maker, body.run_date):
         raise HTTPException(409, "The maker already released this Bulk run; send a spot request instead")
     setup = await planning.setup(conn, store)

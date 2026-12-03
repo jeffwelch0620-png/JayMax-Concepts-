@@ -18,7 +18,7 @@ beforeEach(async()=>{
 });
 afterEach(async()=>{await act(async()=>root.unmount());container.remove();});
 test("switching to daily pars sends the reason, the read version and one request key",async()=>{
-  await render();expect(onMode).toHaveBeenCalledWith("window");expect(container.textContent).toContain("the Monday run uses the weekday par");
+  await render();expect(onMode).toHaveBeenCalledWith("window");expect(container.textContent).toContain("the Tuesday run uses the weekday par");
   await click(button("Switch to daily pars"));expect(api.saveBulkParMode).not.toHaveBeenCalled();expect(container.textContent).toContain("Record the reason");
   await note("Invented switch");api.saveBulkParMode.mockResolvedValue(ack());api.bulkParMode.mockResolvedValue(state("daily",[],[entry(1,"daily")]));await click(button("Switch to daily pars"));
   expect(api.saveBulkParMode).toHaveBeenCalledWith("berts",{mode:"daily",note:"Invented switch"},0,"key");expect(toast).toHaveBeenCalledWith("Bulk par mode switched.");
