@@ -50,7 +50,14 @@ def guides():
               '[20261119_auditor_position.sql](20261119_auditor_position.sql) (the read-only Auditor position) replaces the '
               '`app_users_position_matches_role` check from `20261031_login_positions.sql` with the same rules plus `AUD` on the '
               '`readonly` access class; apply it after that file. It runs where `app_users` lives (the auxiliary database when '
-              '`AUXILIARY_DATABASE_URL` is set), seeds nothing and is outside the native installers.\n')
+              '`AUXILIARY_DATABASE_URL` is set), seeds nothing and is outside the native installers.\n\n'
+              '[20261203_public_api_lockdown.sql](20261203_public_api_lockdown.sql) (pre-Pilot security) removes the Supabase API '
+              'roles `anon` and `authenticated` from every table, sequence and function in `public`, and from the applying role\'s '
+              'default privileges there. The app never uses those roles; row security stays on. Apply it last, as `postgres`, on '
+              'staging first. It changes no data and is outside the native installers. Check afterwards (expect 0): '
+              '`SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = \'public\' '
+              'AND c.relkind IN (\'r\',\'v\',\'m\',\'p\') AND (has_table_privilege(\'anon\', c.oid, \'SELECT\') '
+              'OR has_table_privilege(\'authenticated\', c.oid, \'SELECT\'))`.\n')
     profile = '# Native build/test feature settings\n\n'
     profile += ('Generated from the reviewed feature map. This is a proposed testing profile, '
                 'not evidence of live Render settings and not an instruction to enable features '
