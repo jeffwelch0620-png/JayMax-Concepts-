@@ -327,6 +327,10 @@ DATABASE_CASES += (('menu_portions','PortionOpeningTests','test_opening_stock_is
 DATABASE_CASES += tuple(('menu_portions','PortionBulkTests',name) for name in (
  'test_bulk_sent_leaves_the_maker_and_arrives_at_the_requester', 'test_a_bulk_line_signed_off_at_zero_does_not_set_aside_a_count'))
 
+DATABASE_CASES += tuple(('agent_records','AgentRecordDatabaseTests',name) for name in (
+ 'test_an_acceptance_names_an_agent_plan_with_exactly_the_proposed_pars',
+ 'test_an_issue_keeps_the_words_said_and_its_status_is_a_new_row'))
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
