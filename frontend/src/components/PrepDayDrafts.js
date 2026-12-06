@@ -55,7 +55,7 @@ function DraftForm({rid,day,track,drafts,showToast}){
     if(busy||reading||draft.pending)return;const id=epoch.current;
     const body={...draft.inputs,note:draft.inputs.note.trim(),overrides:draft.inputs.overrides.map(o=>({...o,reason:o.reason.trim(),quantity:o.kind==="omit"?null:decimal(o.quantity)})).sort((a,b)=>a.planning_version_id.localeCompare(b.planning_version_id))};
     // Bulk: the par group follows the run day, as the server sets it.
-    if(track==="bulk"){if(!bulkDayGroup(day)){setError("Bulk runs are on Monday or Thursday. Choose a Monday or Thursday.");return;}body.day_group=bulkDayGroup(day);}
+    if(track==="bulk"){if(!bulkDayGroup(day)){setError("Bulk runs are on Tuesday or Friday. Choose a Tuesday or Friday.");return;}body.day_group=bulkDayGroup(day);}
     if(!body.note||body.overrides.some(o=>!o.reason||(o.kind!=="omit"&&!/^\d+(?:\.\d+)?$/.test(o.quantity)))){setError("Record a draft reason and a reviewed nonnegative decimal quantity/reason for each override.");return;}
     setBusy(true);setError("");
     try{

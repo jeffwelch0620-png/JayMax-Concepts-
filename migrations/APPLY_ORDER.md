@@ -56,6 +56,7 @@ For an existing hosted database, compare recorded migration history and object d
 | 46 | [20261104_bulk_run_days.sql](20261104_bulk_run_days.sql) |
 | 47 | [20261105_bulk_daily_pars.sql](20261105_bulk_daily_pars.sql) |
 | 48 | [20261105_bulk_quick_counts.sql](20261105_bulk_quick_counts.sql) |
+| 49 | [20261203_bulk_run_days_tue_fri.sql](20261203_bulk_run_days_tue_fri.sql) |
 
 ## Separate manager receiving extension
 
@@ -64,6 +65,8 @@ After the reviewed native source order, [20261025_manager_handoff_notes.sql](202
 [20261111_prep_task_handoffs.sql](20261111_prep_task_handoffs.sql) (AM-to-PM prep task handoff) builds on it: apply it after `20261025_manager_handoff_notes.sql` and `20261029_salad_manager_notes.sql`, and after the native day tasks and `20261007_staff_prep_tasks.sql`. It seeds nothing and is outside the native installers. Each store using the handoff needs its `operations.store_settings` timezone row (all three stores are `America/New_York`). Where the backend role is not the table owner, grant it SELECT and INSERT on the three new tables and UPDATE on `operations.prep_handoffs`.
 
 [20261113_menu_portions.sql](20261113_menu_portions.sql) (M6 menu portions for prep against sales) adds one append-only table, `prep_inventory.menu_portions`; apply it after `20261005_prep_mapping_foundation.sql`. It seeds nothing, changes no stock or food records and is outside the native installers. Analytics reads it, so it is used only with `ANALYTICS_ENABLED`; the comparison also needs the server-only Toast tables in `integrations`. Where the backend role is not the table owner, grant it SELECT and INSERT on `prep_inventory.menu_portions`.
+
+[20261203_agent_issues_par_proposals.sql](20261203_agent_issues_par_proposals.sql) (Bulk Prep agent records) adds four append-only tables: `prep_inventory.agent_issues` and `agent_issue_updates` (issues staff raise with the prep agent, and their status), and `prep_inventory.par_proposals` and `par_proposal_decisions` (forecast daily pars waiting for a manager; an acceptance names an agent-sourced Bulk plan with exactly the proposed pars). Apply it after `20261105_bulk_daily_pars.sql`. It seeds nothing and is outside the native installers. Where the backend role is not the table owner, grant it SELECT and INSERT on the four tables.
 
 [20261119_auditor_position.sql](20261119_auditor_position.sql) (the read-only Auditor position) replaces the `app_users_position_matches_role` check from `20261031_login_positions.sql` with the same rules plus `AUD` on the `readonly` access class; apply it after that file. It runs where `app_users` lives (the auxiliary database when `AUXILIARY_DATABASE_URL` is set), seeds nothing and is outside the native installers.
 

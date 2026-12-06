@@ -57,7 +57,7 @@ test("an invalid quantity remains in the draft without creating a request",async
 });
 test("seven daily pars save exactly, Monday first, and show each run's total",async()=>{
   const days=["1","2.5","3","4","0","6.25","7"];for(const [n,d] of ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].entries())await set(`Planning daily par ${d}`,days[n]);
-  expect(input("Planning daily pars").textContent).toContain("Monday run (Mon to Wed): 6.5; Thursday run (Thu to Sun): 17.25");
+  expect(input("Planning daily pars").textContent).toContain("Tuesday run (Tue to Thu): 9.5; Friday run (Fri to Mon): 14.25");
   await click(input("Verify planning values"));api.savePrepPlan.mockResolvedValue(ack(saved(1,{daily_pars:["1","2.5","3","4","0","6.25","7"]})));await click(button("Save reviewed plan"));
   expect(api.savePrepPlan.mock.calls[0][2].daily_pars).toEqual(days);expect(toast).toHaveBeenCalledWith("Prep planning saved.");expect(container.textContent).toContain("Saved daily pars (Mon to Sun): 1, 2.5, 3, 4, 0, 6.25, 7");
 });

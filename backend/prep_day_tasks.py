@@ -98,20 +98,20 @@ def batch_plan(target_base,carryover_base,incoming_base,batch_base,requested_bas
 
 
 def bulk_day_group(day):
-    """Bulk runs on Monday and Thursday (Jeff 2026-11-04). The Monday run covers Monday to Wednesday and
-    uses the weekday par; the Thursday run covers Thursday to Sunday and uses the weekend par. None on
-    other days. migrations/20261104_bulk_run_days.sql enforces the same."""
-    return {0:'weekday',3:'weekend'}.get(day.weekday())
+    """Bulk runs on Tuesday and Friday (Jeff 2026-12-03; was Monday and Thursday). The Tuesday run covers
+    Tuesday to Thursday and uses the weekday par; the Friday run covers Friday to Monday and uses the weekend
+    par. None on other days. migrations/20261203_bulk_run_days_tue_fri.sql enforces the same."""
+    return {1:'weekday',4:'weekend'}.get(day.weekday())
 
 
-# Days each Bulk run covers, Monday is zero: Monday to Wednesday, and Thursday to Sunday.
-BULK_RUN_DAYS={'weekday':(0,1,2),'weekend':(3,4,5,6)}
+# Days each Bulk run covers, Monday is zero: Tuesday to Thursday, and Friday to Monday.
+BULK_RUN_DAYS={'weekday':(1,2,3),'weekend':(4,5,6,0)}
 
 
 def bulk_run_target(plan,day,mode):
     """A Bulk run's target par in the plan's unit (Jeff 2026-11-04). Window mode: the weekday or weekend
     par by run day. Daily mode: the sum of the daily pars for the days the run covers. None when Bulk does
-    not run that day or the item has no daily pars. migrations/20261105_bulk_daily_pars.sql bulk_run_target
+    not run that day or the item has no daily pars. migrations/20261203_bulk_run_days_tue_fri.sql bulk_run_target
     is the same; a future par agent changes the pars, never this rule."""
     group=bulk_day_group(day)
     if group is None:return None
@@ -141,7 +141,7 @@ async def preview(conn,store,day,body,expected):
     await ready(conn)
     if body.track=='bulk':
         group=bulk_day_group(day)
-        if group is None:raise HTTPException(422,'Bulk runs are on Monday or Thursday')
+        if group is None:raise HTTPException(422,'Bulk runs are on Tuesday or Friday')
         body.day_group=group  # the server picks the par group from the run day, not the manager
     previous=await latest(conn,store,day,body.track)
     if previous and await conn.fetchval("SELECT to_regclass('prep_inventory.execution_events') IS NOT NULL"):

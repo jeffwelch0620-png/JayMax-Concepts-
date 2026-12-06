@@ -1,5 +1,5 @@
-"""M2 Bulk daily pars (Jeff 2026-11-04): each store chooses window pars (Monday run weekday par,
-Thursday run weekend par) or daily pars (a run's target is the sum of the days it covers)."""
+"""M2 Bulk daily pars (Jeff 2026-11-04): each store chooses window pars (Tuesday run weekday par,
+Friday run weekend par; Monday/Thursday until 2026-12-03) or daily pars (a run's target is the sum of the days it covers)."""
 import os
 import unittest
 from datetime import date
@@ -17,15 +17,15 @@ PLAN = {'weekday_par': '5', 'weekend_par': '9', 'daily_pars': ['1', '2', '3', '4
 
 class BulkDailyParModelTests(unittest.TestCase):
     def test_a_run_target_follows_the_store_par_mode(self):
-        monday, tuesday, thursday = date(2026, 10, 12), date(2026, 10, 13), date(2026, 10, 15)
-        self.assertEqual([tasks.bulk_run_target(PLAN, d, 'window') for d in (monday, thursday)], [D(5), D(9)])
-        # Daily: Monday covers Monday to Wednesday (1+2+3), Thursday covers Thursday to Sunday (4+5+6+7).
-        self.assertEqual([tasks.bulk_run_target(PLAN, d, 'daily') for d in (monday, thursday)], [D(6), D(22)])
-        self.assertIsNone(tasks.bulk_run_target(PLAN, tuesday, 'window'))
-        self.assertIsNone(tasks.bulk_run_target(PLAN | {'daily_pars': None}, monday, 'daily'))
+        monday, tuesday, friday = date(2026, 10, 12), date(2026, 10, 13), date(2026, 10, 16)
+        self.assertEqual([tasks.bulk_run_target(PLAN, d, 'window') for d in (tuesday, friday)], [D(5), D(9)])
+        # Daily: Tuesday covers Tuesday to Thursday (2+3+4), Friday covers Friday to Monday (5+6+7+1).
+        self.assertEqual([tasks.bulk_run_target(PLAN, d, 'daily') for d in (tuesday, friday)], [D(9), D(19)])
+        self.assertIsNone(tasks.bulk_run_target(PLAN, monday, 'window'))
+        self.assertIsNone(tasks.bulk_run_target(PLAN | {'daily_pars': None}, tuesday, 'daily'))
         # Summed exactly, as SQL numeric does; Python's default 28 digits would round this.
         big = PLAN | {'daily_pars': ['9999999999999999.999999999999'] * 7}
-        self.assertEqual(tasks.bulk_run_target(big, monday, 'daily'), D('29999999999999999.999999999997'))
+        self.assertEqual(tasks.bulk_run_target(big, tuesday, 'daily'), D('29999999999999999.999999999997'))
 
     def test_only_to_par_bulk_items_take_seven_daily_pars(self):
         base = dict(action='save', recipe_version_id=uuid4(), unit_profile_id=uuid4(), weekday_par='5', weekend_par='9', note='Invented pars', verified=True)
@@ -43,7 +43,7 @@ class BulkDailyParModelTests(unittest.TestCase):
 
 import test_bulk_run_days as run_days
 
-MONDAY, THURSDAY = run_days.MONDAY, run_days.THURSDAY
+TUESDAY, FRIDAY = run_days.TUESDAY, run_days.FRIDAY
 MIGRATION = 'migrations/20261105_bulk_daily_pars.sql'
 
 
@@ -55,10 +55,8 @@ class BulkDailyParDatabaseTests(run_days.BulkRunDayDatabaseTests):
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
-        async with self.pool.acquire() as c:
-            await c.execute((run_days.supply.day.recovery.counts.native.ROOT / MIGRATION).read_text(encoding='utf-8'))
-        # The migration adds planning columns after setup already queried them; drop cached plans.
-        await self.pool.expire_connections()
+        # run_days.MIGRATIONS already applied MIGRATION (the Tue/Fri change needs it first).
+        assert MIGRATION in run_days.MIGRATIONS
 
     async def switch(self, mode, version, store='berts'):
         return await self.owner_client.put(f'/api/pg/purchases/{store}/bulk-par-mode', json=dict(mode=mode, note=f'Invented switch to {mode} pars'),
@@ -79,30 +77,30 @@ class BulkDailyParDatabaseTests(run_days.BulkRunDayDatabaseTests):
         self.assertEqual((await self.switch('window', 0)).status_code, 409)  # stale version
         # In daily mode a to-par Bulk item cannot be saved without its daily pars.
         self.assertEqual((await self.edit(self.payload(track='bulk', weekday_par='5', weekend_par='9'), version=4)).status_code, 422)
-        thursday = await self.write_day(self.bulk_body(count_event_id=(await self.prep_count('2'))['id']), day=THURSDAY)
-        self.assertEqual(thursday.status_code, 200, thursday.text)
-        review = thursday.json()['draft']['review_snapshot']
-        self.assertEqual((review['par_mode'], D(review['tasks'][0]['target_par'])), ('daily', D(22)))
-        monday = await self.write_day(self.bulk_body(count_event_id=(await self.prep_count('2', stamp='2026-10-11T22:00:00-04:00'))['id']), day=MONDAY)
-        self.assertEqual(monday.status_code, 200, monday.text)
-        self.assertEqual(D(monday.json()['draft']['review_snapshot']['tasks'][0]['target_par']), D(6))
-        # Back to window pars: the Thursday run uses the weekend par again.
+        friday = await self.write_day(self.bulk_body(count_event_id=(await self.prep_count('2'))['id']), day=FRIDAY)
+        self.assertEqual(friday.status_code, 200, friday.text)
+        review = friday.json()['draft']['review_snapshot']
+        self.assertEqual((review['par_mode'], D(review['tasks'][0]['target_par'])), ('daily', D(19)))
+        tuesday = await self.write_day(self.bulk_body(count_event_id=(await self.prep_count('2', stamp='2026-10-12T22:00:00-04:00'))['id']), day=TUESDAY)
+        self.assertEqual(tuesday.status_code, 200, tuesday.text)
+        self.assertEqual(D(tuesday.json()['draft']['review_snapshot']['tasks'][0]['target_par']), D(9))
+        # Back to window pars: the Friday run uses the weekend par again.
         self.assertEqual((await self.switch('window', 1)).status_code, 200)
         read = (await self.catalog.get('/api/pg/purchases/berts/bulk-par-mode')).json()
         self.assertEqual(([h['mode'] for h in read['history']], read['mode'], read['revision']), (['daily', 'window'], 'window', 2))
-        again = await self.preview_day(self.bulk_body(count_event_id=(await self.prep_count('2', stamp='2026-10-07T23:00:00-04:00'))['id']), version=1, day=THURSDAY)
+        again = await self.preview_day(self.bulk_body(count_event_id=(await self.prep_count('2', stamp='2026-10-08T23:00:00-04:00'))['id']), version=1, day=FRIDAY)
         self.assertEqual(D(again.json()['review']['tasks'][0]['target_par']), D(9))
 
     async def test_switching_mode_flags_a_saved_run_and_each_store_keeps_its_own_mode(self):
-        saved = await self.write_day(self.bulk_body(count_event_id=(await self.prep_count('2'))['id']), day=THURSDAY)
+        saved = await self.write_day(self.bulk_body(count_event_id=(await self.prep_count('2'))['id']), day=FRIDAY)
         self.assertEqual(saved.status_code, 200, saved.text)
         self.assertEqual(saved.json()['draft']['review_snapshot']['par_mode'], 'window')
         await self.daily_pars()
         self.assertEqual((await self.switch('daily', 0)).status_code, 200)
-        read = (await self.catalog.get(f'/api/pg/purchases/berts/prep-day-drafts/{THURSDAY}', params={'track': 'bulk'})).json()
+        read = (await self.catalog.get(f'/api/pg/purchases/berts/prep-day-drafts/{FRIDAY}', params={'track': 'bulk'})).json()
         self.assertTrue(read['current']['source_changed'])
         # Rudd's is still on window pars, so its request is par 30 minus 12 counted; it cannot go daily without daily pars.
-        sent = await self.request(dict(run_date=THURSDAY, kind='scheduled', count_event_id=str(await self.rudds_count('12')), note='Wednesday count'))
+        sent = await self.request(dict(run_date=FRIDAY, kind='scheduled', count_event_id=str(await self.rudds_count('12')), note='Thursday count'))
         self.assertEqual(sent.status_code, 200, sent.text)
         self.assertEqual((D(sent.json()['request']['lines'][0]['target_par']), sent.json()['request']['review_snapshot']['par_mode']), (D(30), 'window'))
         refused = await self.switch('daily', 0, store='rudds')

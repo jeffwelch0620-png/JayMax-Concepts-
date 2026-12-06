@@ -5,10 +5,10 @@ import { todayISO } from "../lib/calc";
 import { plain } from "./PrepPlanning";
 
 // M2 Bulk daily pars, phase B (Jeff 2026-11-05): a quick nightly count of Bulk items only. In daily par
-// mode the server compares it with the daily pars for the days left before the next Monday or Thursday
+// mode the server compares it with the daily pars for the days left before the next Tuesday or Friday
 // run, less spot requests already on their way, and shows any spot prep needed. It only suggests: a
 // requesting store sends its own spot request; the Bulk kitchen makes its own spot prep. It does not
-// replace the Sunday and Wednesday night counts that drive the runs.
+// replace the Monday and Thursday night counts that drive the runs.
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const detail = e => { const d = e?.response?.data?.detail; return typeof d === "string" ? d : Array.isArray(d) ? d.map(x => x.msg).join("; ") : e.message || "Request failed"; };
@@ -73,7 +73,7 @@ export function BulkQuickCount({ rid, onSpot, onPending = () => {} }) {
   const saved = Object.fromEntries((data?.counts?.[data.counts.length - 1]?.lines || []).map(l => [l.product_id, l]));
   return <section className={`${cardCls} p-4 space-y-3`} aria-label="Quick Bulk count">
     <h3 className="font-semibold">Quick Bulk count</h3>
-    <p className="text-sm text-slate-400">Count only your Bulk items tonight{requests ? ", including your Bulk held at the Bulk kitchen" : ""}. With daily pars, this shows whether a spot prep is needed before the next run. It does not replace the Sunday and Wednesday night counts for the runs.</p>
+    <p className="text-sm text-slate-400">Count only your Bulk items tonight{requests ? ", including your Bulk held at the Bulk kitchen" : ""}. With daily pars, this shows whether a spot prep is needed before the next run. It does not replace the Monday and Thursday night counts for the runs.</p>
     <Field label="Night counted"><input aria-label="Quick count night" type="date" className={inpCls} value={night} disabled={busy || pending} onChange={e => setNight(e.target.value)} /></Field>
     {error && <p role="alert">{error}</p>}
     {!data ? !error && <p>Loading Bulk items…</p> : <>

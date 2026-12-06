@@ -73,7 +73,7 @@ class BulkModelTests(unittest.TestCase):
 import test_prep_day_tasks as day
 
 MIGRATION = 'migrations/20261030_bulk_supply.sql'
-RUN = '2026-10-08'
+RUN = '2026-10-09'  # a Friday
 
 
 @unittest.skipUnless(os.getenv('NATIVE_PURCHASE_TEST_DSN'), 'Disposable PostgreSQL required')
@@ -82,6 +82,16 @@ class BulkSupplyDatabaseTests(day.PrepDayTaskTests):
     for _name in [n for n in dir(day.PrepDayTaskTests) if n.startswith('test_')]:
         locals()[_name] = None
     del _name
+
+    # Bulk runs only on Tuesday or Friday, so dated drafts here default to the Friday run.
+    async def preview_day(self, body=None, version=0, day=RUN, store='berts'):
+        return await super().preview_day(body, version, day, store)
+
+    async def write_day(self, body=None, version=0, key=None, day=RUN, payload=None):
+        return await super().write_day(body, version, key, day, payload)
+
+    async def prep_count(self, quantity='2', stamp='2026-10-08T22:00:00-04:00'):  # Thursday night, for Friday's run
+        return await super().prep_count(quantity, stamp)
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
@@ -113,7 +123,7 @@ class BulkSupplyDatabaseTests(day.PrepDayTaskTests):
                                                                          'unit_profile_id': ids['profile'], 'weekday_par': par, 'weekend_par': par, **base})
         return ids
 
-    async def rudds_count(self, quantity, business_date='2026-10-07', at='22:00'):
+    async def rudds_count(self, quantity, business_date='2026-10-08', at='22:00'):
         event = uuid4()
         async with self.pool.acquire() as c, c.transaction():
             await c.execute('SET LOCAL session_replication_role = replica')

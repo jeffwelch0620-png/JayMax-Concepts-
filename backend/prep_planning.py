@@ -68,7 +68,7 @@ class SavePlan(mapping.Strict):
 
 
 class ParModeIn(mapping.Strict):
-    """A store's Bulk par mode: window (Monday run weekday par, Thursday run weekend par) or daily
+    """A store's Bulk par mode: window (Tuesday run weekday par, Friday run weekend par) or daily
     (each run's target is the sum of the daily pars for the days it covers)."""
     mode:Literal['window','daily']
     note:str=Field(min_length=1,max_length=2000)

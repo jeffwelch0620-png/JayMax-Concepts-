@@ -6,8 +6,8 @@ import { bulkDayGroup, bulkDayGroupLabel } from "../lib/prepTracks";
 import { BulkQuickCount } from "./BulkQuickCount";
 
 // M3 Bulk supply (Jeff 2026-10-29): Bert's Bulk is made at Rudd's from Bert's own goods.
-// Bert's sends its Bulk count as a request (par minus on hand); Rudd's makes it in the Monday
-// or Thursday run and signs off the amounts and packaging, sent and held at Rudd's for Bert's;
+// Bert's sends its Bulk count as a request (par minus on hand); Rudd's makes it in the Tuesday
+// or Friday run and signs off the amounts and packaging, sent and held at Rudd's for Bert's;
 // Bert's manager accepts what arrived. One par per item, met wherever the owner's stock is held.
 // Anything short stays open until a spot prep or the next run. Amounts are in each item's base unit.
 
@@ -18,10 +18,10 @@ export const storeName = id => RESTAURANTS.find(r => r.id === id || (id === "pap
 const amount = (v, unit) => v == null ? "—" : `${Number(v)} ${unit}`;
 const STATUS = { requested: "Waiting for the Bulk kitchen", sent: "Sent; waiting for acceptance", accepted: "Accepted", cancelled: "Cancelled" };
 
-// Next Monday or Thursday (Sunday night count -> Monday run, Wednesday night -> Thursday).
+// Next Tuesday or Friday (Monday night count -> Tuesday run, Thursday night -> Friday).
 export function nextRunDate(today = todayISO()) {
   const d = new Date(`${today}T12:00:00Z`);
-  for (let i = 0; i < 7; i++) { if ([1, 4].includes(d.getUTCDay())) return d.toISOString().slice(0, 10); d.setUTCDate(d.getUTCDate() + 1); }
+  for (let i = 0; i < 7; i++) { if ([2, 5].includes(d.getUTCDay())) return d.toISOString().slice(0, 10); d.setUTCDate(d.getUTCDate() + 1); }
   return today;
 }
 
@@ -54,7 +54,7 @@ export function RequestForm({ rid, maker, onSent }) {
   const body = () => ({ run_date: runDate, kind: "scheduled", day_group: group, count_event_id: latest.id, note: note.trim() });
   async function preview() {
     s.setError(""); s.reset();
-    if (!group) { s.setError("Bulk runs are on Monday or Thursday. Send a spot request for another day."); return; }
+    if (!group) { s.setError("Bulk runs are on Tuesday or Friday. Send a spot request for another day."); return; }
     if (!note.trim()) { s.setError("Add a short note (who counted)."); return; }
     try { const b = body(); setReview({ body: b, result: await api.previewBulkRequest(rid, b) }); setChecked(false); }
     catch (e) { s.setError(detail(e)); }
@@ -62,11 +62,11 @@ export function RequestForm({ rid, maker, onSent }) {
   const lines = review?.result?.review?.lines || [];
   return <section className={`${cardCls} p-4 space-y-3`} aria-label="Send Bulk request">
     <h3 className="font-semibold">Send Bulk count to {storeName(maker)}</h3>
-    <p className="text-sm text-slate-400">Uses last night's prep count. Each item's request is its Bulk par minus what you counted. One par covers your Bulk wherever it is kept, so your count includes your Bulk held at {storeName(maker)} (the "Held at {storeName(maker)}" zone). Sunday night count is for Monday's run; Wednesday night count is for Thursday's.</p>
+    <p className="text-sm text-slate-400">Uses last night's prep count. Each item's request is its Bulk par minus what you counted. One par covers your Bulk wherever it is kept, so your count includes your Bulk held at {storeName(maker)} (the "Held at {storeName(maker)}" zone). Monday night count is for Tuesday's run; Thursday night count is for Friday's.</p>
     <div className="grid md:grid-cols-3 gap-3">
       <Field label="Bulk run date"><input aria-label="Bulk run date" type="date" className={inpCls} value={runDate} onChange={e => setRunDate(e.target.value)} /></Field>
       <Field label="Par group"><p aria-label="Bulk par group">{bulkDayGroupLabel(runDate)}</p></Field>
-      <Field label="Note"><input aria-label="Bulk request note" className={inpCls} value={note} onChange={e => { setNote(e.target.value); setReview(null); }} placeholder="e.g. Sunday close, J. Smith" /></Field>
+      <Field label="Note"><input aria-label="Bulk request note" className={inpCls} value={note} onChange={e => { setNote(e.target.value); setReview(null); }} placeholder="e.g. Monday close, J. Smith" /></Field>
     </div>
     {counts && !latest && <p role="alert">No prep count from the night before {runDate}. Count Bulk items first.</p>}
     {s.error && <p role="alert">{s.error}</p>}

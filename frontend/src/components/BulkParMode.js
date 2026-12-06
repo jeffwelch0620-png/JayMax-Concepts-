@@ -3,12 +3,12 @@ import * as api from "../lib/api";
 import {saveErrorText,useRetainedDraft} from "../lib/saveIntegrity";
 import {inpCls,btnGhost} from "./common";
 
-// M2 Bulk daily pars (Jeff 2026-11-04): each store chooses window pars (Monday run = weekday par,
-// Thursday run = weekend par) or daily pars (a run adds up the daily pars for the days it covers).
+// M2 Bulk daily pars (Jeff 2026-11-04): each store chooses window pars (Tuesday run = weekday par,
+// Friday run = weekend par; Mon/Thu until 2026-12-03) or daily pars (a run adds up the daily pars for the days it covers).
 // Only an owner or admin can switch; the server enforces it and refuses daily mode until every
 // active to-par Bulk item has its seven daily pars.
-export const MODE_TEXT={window:"Weekday / weekend pars: the Monday run uses the weekday par, the Thursday run the weekend par.",
-  daily:"Daily pars: the Monday run adds up Monday to Wednesday, the Thursday run Thursday to Sunday."};
+export const MODE_TEXT={window:"Weekday / weekend pars: the Tuesday run uses the weekday par, the Friday run the weekend par.",
+  daily:"Daily pars: the Tuesday run adds up Tuesday to Thursday, the Friday run Friday to Monday."};
 const storeId=rid=>rid==="papa_leonis"?"papa":rid;
 const blank={note:"",pending:null};
 export function BulkParMode(props){return <ModePanel key={props.rid} {...props}/>;}
@@ -60,7 +60,7 @@ function ModePanel({rid,drafts,plans="",onMode=()=>{},showToast=()=>{}}){
   if(!data)return <div aria-label="Bulk par mode"><p>{error||"Bulk par mode awaiting a confirmed read."}</p></div>;
   const toDaily=data.mode==="window",blocked=toDaily&&data.missing_daily_pars.length>0&&!draft.pending;
   return <div aria-label="Bulk par mode" className="mb-4">
-    <p><strong>Bulk pars at this store:</strong> {MODE_TEXT[data.mode]} Bulk runs stay on Monday and Thursday either way.</p>
+    <p><strong>Bulk pars at this store:</strong> {MODE_TEXT[data.mode]} Bulk runs stay on Tuesday and Friday either way.</p>
     {error&&<p role="alert">{error}</p>}
     {toDaily&&data.missing_daily_pars.length>0&&<p>Before switching to daily pars, enter daily pars for: {data.missing_daily_pars.join(", ")}.</p>}
     <label>Reason for switching<textarea aria-label="Bulk par mode reason" className={inpCls} value={draft.note} disabled={busy||!!draft.pending} onChange={e=>setDraft(previous=>({...previous,note:e.target.value}))}/></label>
