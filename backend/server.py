@@ -38,9 +38,9 @@ BOOTSTRAP_TOKEN = os.environ.get("BOOTSTRAP_TOKEN", "").strip()
 SESSION_TTL = int(os.environ.get("SESSION_TTL_SECONDS", "28800"))
 READ_ONLY_PATHS = ("/owner/summary", "/owner/prep-summary", "/owner/orders",
                    "/owner/discrepancies", "/owner/vendor-scorecard", "/reports/")
-STAFF_PATHS = ("/prepcount/", "/preplists/", "/prep/", "/staff/", "/prep-items/")
-OWNER_PATHS = ("/owner/",)
-STAFF_WRITE_PATHS = ("/prepcount/", "/preplists/", "/prep/")
+STAFF_PATHS = ("/api/prepcount/", "/api/preplists/", "/api/prep/", "/api/staff/", "/api/prep-items/")
+OWNER_PATHS = ("/api/owner/",)
+STAFF_WRITE_PATHS = ("/api/prepcount/", "/api/preplists/", "/api/prep/")
 RATE_LIMIT = int(os.environ.get("RATE_LIMIT_PER_MINUTE", "60"))
 _rate_buckets = {}
 VAPID_PUBLIC_KEY = os.environ.get("VAPID_PUBLIC_KEY", "").strip()
