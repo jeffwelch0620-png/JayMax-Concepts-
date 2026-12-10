@@ -1,18 +1,148 @@
 -- DRAFT, NOT APPLIED. Undo for lockdown step 3 only (see RLS_LOCKDOWN_PLAN.md).
 -- Run only if staging or production shows a problem after step 3.
 --
--- Unpins the search_path that step 3 set: functions in the application schemas whose setting
--- is exactly 'public, extensions, pg_temp'. Functions pinned any other way are left alone.
+-- Unpins the search_path on exactly the 118 functions step 3 pinned (the same list as
+-- 20261210_03_pin_function_search_path.sql), and only where the setting is still the one step 3
+-- set. Every other function is left alone. Aborts if a listed function is missing.
 BEGIN;
 SET LOCAL search_path = pg_catalog;
 SET LOCAL lock_timeout = '5s';
 DO $$
-DECLARE f regprocedure;
+DECLARE
+  fns constant text[] := ARRAY[
+    'public.jmax_touch_updated_at()',
+    'purchasing.check_complete_po_receipt()',
+    'purchasing.check_complete_po_reconciliation()',
+    'purchasing.correct_document(uuid,text,text,bytea,uuid,uuid,jsonb,text)',
+    'purchasing.default_store_control_number()',
+    'purchasing.guard_complete_correction()',
+    'purchasing.guard_correction()',
+    'purchasing.guard_inventory_par()',
+    'purchasing.guard_legacy_invoice()',
+    'purchasing.guard_line_addition()',
+    'purchasing.guard_manual_attachment()',
+    'purchasing.guard_order_content()',
+    'purchasing.guard_po_receipt_line()',
+    'purchasing.guard_po_reconciliation()',
+    'purchasing.guard_po_reconciliation_line()',
+    'purchasing.guard_received_order()',
+    'purchasing.guard_received_order_line()',
+    'purchasing.lock_mapping_version()',
+    'purchasing.new_vendor_revision()',
+    'purchasing.post_document(uuid,text,text,bytea)',
+    'purchasing.record_supplier_price()',
+    'purchasing.reject_fact_change()',
+    'purchasing.seal_correction_lines()',
+    'purchasing.supplier_pack(uuid)',
+    'purchasing.text_cells(jsonb)',
+    'purchasing.validate_review(uuid)',
+    'purchasing.version_order()',
+    'purchasing.version_supplier_contact()',
+    'purchasing.version_vendor()',
+    'actual_inventory.check_location_total()',
+    'actual_inventory.count_descends_from(uuid,uuid)',
+    'actual_inventory.guard_closed_purchase_date()',
+    'actual_inventory.guard_closure()',
+    'actual_inventory.guard_purchase_batch()',
+    'actual_inventory.guard_recount()',
+    'actual_inventory.guard_reopen()',
+    'actual_inventory.guard_scope_bridge()',
+    'actual_inventory.guard_store_transfer()',
+    'actual_inventory.guard_store_transfer_event()',
+    'actual_inventory.seal_count_child()',
+    'actual_inventory.seal_scope_child()',
+    'prep_inventory.assert_container_timeline(text)',
+    'prep_inventory.assert_lot_allocations(text)',
+    'prep_inventory.bulk_par_mode(text)',
+    'prep_inventory.bulk_quick_count_scope(text)',
+    'prep_inventory.bulk_requested_base(text,date,uuid)',
+    'prep_inventory.bulk_run_day_group(date)',
+    'prep_inventory.bulk_run_target(prep_inventory.planning_versions,date,text)',
+    'prep_inventory.bump_staff_prep_revision()',
+    'prep_inventory.can_reverse_container_waste(uuid,uuid)',
+    'prep_inventory.check_bulk_event_lines()',
+    'prep_inventory.check_bulk_quick_count_lines()',
+    'prep_inventory.check_bulk_request_lines()',
+    'prep_inventory.check_container_definition()',
+    'prep_inventory.check_container_fill()',
+    'prep_inventory.check_container_move()',
+    'prep_inventory.check_container_profile()',
+    'prep_inventory.check_recipe_seal()',
+    'prep_inventory.check_zone_total()',
+    'prep_inventory.container_available_since(uuid,timestamp with time zone)',
+    'prep_inventory.container_lot_timeline(uuid)',
+    'prep_inventory.container_unit_scale(text)',
+    'prep_inventory.guard_batch_event()',
+    'prep_inventory.guard_batch_movement()',
+    'prep_inventory.guard_bulk_event()',
+    'prep_inventory.guard_bulk_event_line()',
+    'prep_inventory.guard_bulk_par_mode()',
+    'prep_inventory.guard_bulk_quick_count()',
+    'prep_inventory.guard_bulk_quick_count_line()',
+    'prep_inventory.guard_bulk_release()',
+    'prep_inventory.guard_bulk_request()',
+    'prep_inventory.guard_bulk_request_day()',
+    'prep_inventory.guard_bulk_request_line()',
+    'prep_inventory.guard_bulk_run_day()',
+    'prep_inventory.guard_container_child()',
+    'prep_inventory.guard_container_command()',
+    'prep_inventory.guard_container_waste_link()',
+    'prep_inventory.guard_count_opening_dependencies()',
+    'prep_inventory.guard_day_task()',
+    'prep_inventory.guard_day_version()',
+    'prep_inventory.guard_execution()',
+    'prep_inventory.guard_observation()',
+    'prep_inventory.guard_observation_child()',
+    'prep_inventory.guard_opening_decision()',
+    'prep_inventory.guard_period_closure()',
+    'prep_inventory.guard_period_reopening()',
+    'prep_inventory.guard_planning_version()',
+    'prep_inventory.guard_recipe_child()',
+    'prep_inventory.guard_staff_prep_decision()',
+    'prep_inventory.guard_staff_prep_sheet()',
+    'prep_inventory.guard_staff_prep_submission()',
+    'prep_inventory.guard_staff_production_decision()',
+    'prep_inventory.guard_staff_production_submission()',
+    'prep_inventory.guard_staff_session()',
+    'prep_inventory.guard_station_change()',
+    'prep_inventory.guard_station_stint()',
+    'prep_inventory.guard_station_stint_end()',
+    'prep_inventory.guard_task_assignment()',
+    'prep_inventory.guard_version_chain()',
+    'prep_inventory.hold_legacy_count_write()',
+    'prep_inventory.hold_released_draft()',
+    'prep_inventory.lot_remaining(uuid)',
+    'prep_inventory.lot_used(uuid)',
+    'prep_inventory.opening_source_valid(uuid)',
+    'prep_inventory.period_movements(prep_inventory.period_closures)',
+    'prep_inventory.period_sources_current(prep_inventory.period_closures)',
+    'prep_inventory.seal_batch_event()',
+    'prep_inventory.seal_container_command()',
+    'prep_inventory.seal_container_timeline()',
+    'prep_inventory.seal_container_waste_command()',
+    'prep_inventory.seal_day_version()',
+    'prep_inventory.seal_linked_waste_observation()',
+    'prep_inventory.seal_observation()',
+    'prep_inventory.seal_opening_decision()',
+    'prep_inventory.seal_period_sources()',
+    'prep_inventory.seal_staff_production_effect()',
+    'prep_inventory.staff_sheet_current(jsonb,text)',
+    'prep_inventory.task_progress(uuid)'
+  ];
+  fn   text;
+  oid_ regprocedure;
 BEGIN
-  FOR f IN SELECT p.oid::regprocedure FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-            WHERE n.nspname IN ('public', 'prep_inventory', 'actual_inventory', 'purchasing')
-              AND p.proconfig @> ARRAY['search_path=public, extensions, pg_temp'] LOOP
-    EXECUTE format('ALTER FUNCTION %s RESET search_path', f);
+  IF cardinality(fns) <> 118 THEN
+    RAISE EXCEPTION 'list should hold 118 functions, holds %', cardinality(fns);
+  END IF;
+  FOREACH fn IN ARRAY fns LOOP
+    oid_ := to_regprocedure(fn);
+    IF oid_ IS NULL THEN
+      RAISE EXCEPTION 'function % not found', fn;
+    END IF;
+    IF (SELECT proconfig FROM pg_proc WHERE oid = oid_) @> ARRAY['search_path=public, extensions, pg_temp'] THEN
+      EXECUTE format('ALTER FUNCTION %s RESET search_path', oid_);
+    END IF;
   END LOOP;
 END $$;
 COMMIT;

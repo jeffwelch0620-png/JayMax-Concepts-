@@ -40,7 +40,7 @@ database no longer matches what was read on 2026-12-10:
 
 - **Step 2** aborts if a listed table is missing, if only some listed tables already
   have RLS on, if a private table that isn't listed has RLS off (a newer table), or if
-  `PUBLIC`, `anon` or `authenticated` hold any right on a private table or view.
+  `PUBLIC`, `anon` or `authenticated` hold any table or column right on a private table or view.
 - **Step 3** aborts if a listed function is missing, if any application function is
   still unpinned afterwards, or if `PUBLIC`, `anon` or `authenticated` can CREATE in
   `public`.

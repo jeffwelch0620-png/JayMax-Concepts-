@@ -14,11 +14,13 @@ SELECT r.rolname AS role, r.rolcanlogin AS can_login, r.rolbypassrls AS bypasses
        string_agg(DISTINCT how, ', ') AS reaches_private_tables_via
   FROM pg_roles r
   CROSS JOIN LATERAL (
-    SELECT 'direct grant' AS how
+    SELECT 'grant (direct, via a role, or to PUBLIC)' AS how
      WHERE EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                     CROSS JOIN LATERAL aclexplode(c.relacl) a
                    WHERE n.nspname IN ('actual_inventory', 'prep_inventory', 'purchasing')
-                     AND c.relkind IN ('r', 'p') AND a.grantee = r.oid)
+                     AND c.relkind IN ('r', 'p')
+                     AND a.grantee <> c.relowner
+                     AND (a.grantee = 0 OR pg_has_role(r.oid, a.grantee, 'USAGE')))
     UNION ALL
     SELECT 'pg_read_all_data or pg_write_all_data'
      WHERE pg_has_role(r.oid, 'pg_read_all_data', 'USAGE') OR pg_has_role(r.oid, 'pg_write_all_data', 'USAGE')

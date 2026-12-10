@@ -20,7 +20,8 @@
 --
 -- Aborts, changing nothing, if: a listed table is missing; some listed tables already have RLS
 -- on and some don't; a private table that is not listed has RLS off (a newer table: add it to
--- the list after checking it); or PUBLIC, anon or authenticated hold any right on a private table.
+-- the list after checking it); or PUBLIC, anon or authenticated hold any table or column right on
+-- a private table or view.
 -- Re-running after a full apply is a no-op.
 --
 -- Not covered: integrations and operations already have RLS on, and private tables that
@@ -188,6 +189,7 @@ BEGIN
      AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
      AND CASE WHEN r.rolname = 'public' OR EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r.rolname)
               THEN has_table_privilege(r.rolname, c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+                   OR has_any_column_privilege(r.rolname, c.oid, 'SELECT,INSERT,UPDATE,REFERENCES')
               ELSE false END;
   IF stray IS NOT NULL THEN
     RAISE EXCEPTION 'API roles hold rights in the private schemas (%); revoke them first', stray;
