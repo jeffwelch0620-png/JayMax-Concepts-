@@ -53,8 +53,9 @@ Two functions, `prep_inventory.guard_staff_production_decision()` and
 `public.staff_members` without a schema prefix. That is why step 3 keeps `public`
 in the path instead of the `pg_catalog`-only path newer migrations use. A
 `public`-first path is only safe while no untrusted role can create objects in
-`public`, which step 3 and the verify script both check. A later clean-up can
-schema-qualify those two functions and pin all 118 to `pg_catalog`.
+`public`, which step 3 and the verify script both check. Decision (Jeff, 2026-12-10):
+keep this for launch. Schema-qualifying those two functions and pinning all 118 to
+`pg_catalog` comes after Jan 1.
 
 Local checks, none connected to a real project:
 

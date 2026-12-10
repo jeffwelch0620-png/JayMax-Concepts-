@@ -15,8 +15,8 @@
 -- Having public first in the path is only safe while no untrusted role can create objects in
 -- public (otherwise it could shadow a function, operator or type). On 2026-12-10 PUBLIC, anon and
 -- authenticated had no CREATE on public on either project. This step checks that again and
--- aborts if any of them has it. A later clean-up can schema-qualify the two guard functions and
--- pin all 118 to pg_catalog, like the newer migrations.
+-- aborts if any of them has it. Jeff chose this for launch (2026-12-10); schema-qualifying the two
+-- guard functions and pinning all 118 to pg_catalog, like the newer migrations, comes after Jan 1.
 --
 -- Functions that already pin a path, and functions owned by extensions, are untouched.
 -- Any name below that no longer exists, a different count still unpinned, or CREATE on public
