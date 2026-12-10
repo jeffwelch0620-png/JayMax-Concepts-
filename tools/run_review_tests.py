@@ -45,6 +45,8 @@ DATABASE_CASES = (
  ('login_positions','LoginPositionTests','test_a_position_sets_the_access_class_and_reaches_the_session'),
  ('login_positions','LoginPositionTests','test_database_keeps_position_and_access_class_together'),
  ('login_positions','LoginPositionTests','test_the_auditor_signs_in_read_only'),
+ ('public_api_lockdown','PublicApiLockdownTests','test_api_roles_lose_existing_rights_and_new_objects_get_none'),
+ ('public_api_lockdown','PublicApiLockdownTests','test_the_owner_keeps_its_rights'),
  ('store_transfers','StoreTransferDatabaseTests','test_transfer_moves_cost_once_between_store_periods'),
  ('store_transfers','StoreTransferDatabaseTests','test_only_the_right_store_signs_and_closed_periods_are_held'),
  ('store_transfers','StoreTransferDatabaseTests','test_database_refuses_a_forged_cost'),
