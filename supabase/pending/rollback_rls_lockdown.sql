@@ -1,4 +1,4 @@
--- DRAFT, NOT APPLIED. Undo for the three lockdown drafts (see RLS_LOCKDOWN_PLAN.md).
+-- DRAFT, NOT APPLIED. Undo for lockdown steps 2 and 3 (see RLS_LOCKDOWN_PLAN.md).
 -- Run only the section for the step being backed out, and only if staging shows a problem.
 -- Each section puts the database back to its 2026-12-10 state for that step.
 
@@ -38,14 +38,4 @@ BEGIN
 END $$;
 COMMIT;
 
--- Undo step 1: give the client API roles back the Supabase default grants on public.
-BEGIN;
-SET LOCAL search_path = pg_catalog;
-GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated;
-GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated;
--- Only this function had client EXECUTE before; the Toast/scheduling helpers never did.
-GRANT EXECUTE ON FUNCTION public.jmax_touch_updated_at() TO anon, authenticated;
-ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated;
-ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated;
-ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO anon, authenticated;
-COMMIT;
+-- Step 1 is open PR #135 (migrations/20261203_public_api_lockdown.sql); undo it as that PR describes.

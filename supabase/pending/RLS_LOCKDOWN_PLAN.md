@@ -23,17 +23,17 @@ So today the public key cannot read or change application data. The gaps are
 defence in depth: client grants that one permissive policy would open, 106 tables
 relying only on missing grants, and functions whose name lookup follows the caller.
 
-## The three drafts
+## The steps
 
 | Step | File | Change | Effect on the running app |
 |---|---|---|---|
-| 1 | `20261210_01_revoke_client_grants_public.sql` | Revoke all `anon`/`authenticated` rights on public tables, views, sequences and functions; stop new public objects from getting them | None: the backend never logs in as those roles |
+| 1 | already in open PR #135 (`migrations/20261203_public_api_lockdown.sql`) | Revoke all `anon`/`authenticated` rights on public tables, sequences and functions, and their default privileges | None: the backend never logs in as those roles |
 | 2 | `20261210_02_enable_rls_private_schemas.sql` | Enable RLS on the 106 private tables; give the runtime-candidate login matching `runtime_candidate_*` policies where it already has rights | None for `postgres` (owner + BYPASSRLS). Runtime candidate keeps exactly its current access |
 | 3 | `20261210_03_pin_function_search_path.sql` | `SET search_path = public, extensions, pg_temp` on the 118 functions | None expected: same lookup order the backend login uses today, with the temp schema moved last |
 | - | `verify_rls_lockdown.sql` | Read-only before/after check | - |
 | - | `rollback_rls_lockdown.sql` | Undo per step | - |
 
-Each draft runs in one transaction and aborts instead of half-applying if the
+Steps 2 and 3 each run in one transaction and aborts instead of half-applying if the
 database no longer matches what was read on 2026-12-10 (table count, function list,
 leftover client rights). Step 2 is safe to re-run.
 
@@ -43,7 +43,7 @@ Two functions, `prep_inventory.guard_staff_production_decision()` and
 in the path instead of the `pg_catalog`-only path newer migrations use.
 
 Local check (throwaway PostgreSQL 16 with the same schema shape, 106 tables, the
-118 function signatures and a runtime-candidate role): all three drafts apply, the
+118 function signatures and a runtime-candidate role): steps 2 and 3 apply after an equivalent step 1, the
 verify script reports zeros, the runtime candidate still reads and updates what it
 could before, a re-run of step 2 is a no-op, new public tables get no client
 rights, and the rollback restores equivalent rights, RLS flags, policies and settings.
@@ -67,7 +67,7 @@ Then, on staging:
 
 1. Run `verify_rls_lockdown.sql` and save the output (expected now: 74 client table
    grants, 106 tables with RLS off, 118 functions, `anon` reads 0 rows).
-2. Apply step 1. Run verify: client table grants 0; `anon` query now errors with
+2. Apply step 1 (PR #135, once merged). Run verify: client table grants 0; `anon` query now errors with
    "permission denied". Load the staging site, sign in, open counts, prep and orders.
 3. Apply step 2. Run verify: RLS off 0. Repeat the site check, including saving a
    count, a prep entry and a purchase document.
