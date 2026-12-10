@@ -17,6 +17,8 @@ Owner lane: database (Jeff). Read-only findings below are from 2026-12-10.
 | Private tables with RLS off | 106 (`actual_inventory` 16, `prep_inventory` 56, `purchasing` 34) | 106 (same split) |
 | Client rights on private schemas | none | none |
 | Functions with no pinned `search_path` | 118 | 118 (same list) |
+| `PUBLIC`/`anon`/`authenticated` can CREATE in `public` | no | no |
+| Non-owner logins reaching the private tables | runtime candidate (direct grants, no BYPASSRLS); `baseline_reader` (`pg_read_all_data`, no BYPASSRLS); Supabase's internal read-only and ETL roles (BYPASSRLS) | `baseline_reader`; Supabase's internal roles |
 | Runtime-candidate login (`jaymax_build_inventory_*`) | exists; only permission-probe traffic, not the live app | does not exist |
 
 So today the public key cannot read or change application data. The gaps are
@@ -27,26 +29,46 @@ relying only on missing grants, and functions whose name lookup follows the call
 
 | Step | File | Change | Effect on the running app |
 |---|---|---|---|
-| 1 | already in open PR #135 (`migrations/20261203_public_api_lockdown.sql`) | Revoke all `anon`/`authenticated` rights on public tables, sequences and functions, and their default privileges | None: the backend never logs in as those roles |
-| 2 | `20261210_02_enable_rls_private_schemas.sql` | Enable RLS on the 106 private tables; give the runtime-candidate login matching `runtime_candidate_*` policies where it already has rights | None for `postgres` (owner + BYPASSRLS). Runtime candidate keeps exactly its current access |
+| 1 | merged in PR #135 on 2026-12-09 (`migrations/20261203_public_api_lockdown.sql`); not applied to either project yet | Revoke all `anon`/`authenticated` rights on public tables, sequences and functions, and their default privileges | None: the backend never logs in as those roles |
+| 2 | `20261210_02_enable_rls_private_schemas.sql` | Enable RLS on the 106 private tables, named in the file; give the runtime-candidate login matching `runtime_candidate_*` policies where it already has rights | None for `postgres` (owner + BYPASSRLS). Runtime candidate keeps exactly its current access |
 | 3 | `20261210_03_pin_function_search_path.sql` | `SET search_path = public, extensions, pg_temp` on the 118 functions | None expected: same lookup order the backend login uses today, with the temp schema moved last |
 | - | `verify_rls_lockdown.sql` | Read-only before/after check | - |
-| - | `rollback_rls_lockdown.sql` | Undo per step | - |
+| - | `rollback_step2_rls.sql`, `rollback_step3_search_path.sql` | Undo one step each | - |
 
-Steps 2 and 3 each run in one transaction and aborts instead of half-applying if the
-database no longer matches what was read on 2026-12-10 (table count, function list,
-leftover client rights). Step 2 is safe to re-run.
+Steps 2 and 3 each run in one transaction and abort, changing nothing, if the
+database no longer matches what was read on 2026-12-10:
+
+- **Step 2** aborts if a listed table is missing, if only some listed tables already
+  have RLS on, if a private table that isn't listed has RLS off (a newer table), or if
+  `PUBLIC`, `anon` or `authenticated` hold any right on a private table or view.
+- **Step 3** aborts if a listed function is missing, if any application function is
+  still unpinned afterwards, or if `PUBLIC`, `anon` or `authenticated` can CREATE in
+  `public`.
+
+Both are no-ops when re-run after a full apply. Neither step touches the public-schema
+grants; `verify_rls_lockdown.sql` checks those (step 1).
 
 Two functions, `prep_inventory.guard_staff_production_decision()` and
 `guard_staff_production_submission()`, read `public.store_state` and
 `public.staff_members` without a schema prefix. That is why step 3 keeps `public`
-in the path instead of the `pg_catalog`-only path newer migrations use.
+in the path instead of the `pg_catalog`-only path newer migrations use. A
+`public`-first path is only safe while no untrusted role can create objects in
+`public`, which step 3 and the verify script both check. A later clean-up can
+schema-qualify those two functions and pin all 118 to `pg_catalog`.
 
-Local check (throwaway PostgreSQL 16 with the same schema shape, 106 tables, the
-118 function signatures and a runtime-candidate role): steps 2 and 3 apply after an equivalent step 1, the
-verify script reports zeros, the runtime candidate still reads and updates what it
-could before, a re-run of step 2 is a no-op, new public tables get no client
-rights, and the rollback restores equivalent rights, RLS flags, policies and settings.
+Local checks, none connected to a real project:
+
+- Throwaway PostgreSQL 16 with the 106 table names, the four agent and par-proposal
+  tables from #137 (RLS already on), the 118 function signatures and a runtime-candidate
+  role. Step 1 (the #135 file), then steps 2 and 3, apply cleanly; verify shows every
+  `should_be_zero` at 0; the runtime candidate still reads and updates what it could
+  before; re-runs are no-ops. Each rollback restores the catalog exactly to the state
+  before its step, and leaves the #137 tables with RLS on. Each abort case above was
+  triggered and stopped the step.
+- Jeff's review run (PostgreSQL 17, the repo's schema and all migrations on main, a
+  runtime role granted from the real runtime manifest): 158 `runtime_candidate_*`
+  policies, one per privilege the role holds, and the repo's database CI profile passed
+  apart from the expected catalog-drift test.
 
 ## Staging test plan
 
@@ -66,13 +88,19 @@ cannot be read from the database side:
 Then, on staging:
 
 1. Run `verify_rls_lockdown.sql` and save the output (expected now: 74 client table
-   grants, 106 tables with RLS off, 118 functions, `anon` reads 0 rows).
-2. Apply step 1 (PR #135, once merged). Run verify: client table grants 0; `anon` query now errors with
-   "permission denied". Load the staging site, sign in, open counts, prep and orders.
+   grants, 106 tables with RLS off, 118 functions, `anon` reads 0 rows). Read the first
+   result: every login it lists without BYPASSRLS will see no rows in the 106 tables
+   after step 2 unless it is the runtime candidate. Stop if it lists one the app uses.
+2. Apply step 1 (`migrations/20261203_public_api_lockdown.sql`, merged in #135). Run
+   verify: every step 1 column 0 or false; the `anon` query now errors with "permission
+   denied". Load the staging site, sign in, open counts, prep and orders.
 3. Apply step 2. Run verify: RLS off 0. Repeat the site check, including saving a
    count, a prep entry and a purchase document.
 4. Apply step 3. Run verify: functions without search path 0. Repeat the site check,
    including a staff production submission and decision (the two functions above).
+   Note how long the count and prep screens take to load before and after: 17 SQL
+   functions (for example `container_unit_scale`, `bulk_run_target`) can no longer be
+   inlined once they carry a `SET` clause.
 5. Run the backend suite against staging the usual way, and one hosted backup. The
    backup sets `row_security=off`, so it must log in as `postgres` (or another
    BYPASSRLS login) or it will now fail on the private tables.
@@ -81,26 +109,43 @@ Then, on staging:
 7. Leave it a day of normal staging use, then repeat on production with the same
    checks, plus the advisor.
 
-If any check fails, run the matching section of `rollback_rls_lockdown.sql`.
+Staging has no runtime-candidate login, so the `runtime_candidate_*` branch of step 2
+only runs on production. It was exercised locally against the real runtime manifest
+(above). On production, record the runtime candidate's row counts on a few private
+tables before step 2 and check they match after; verify's `runtime_candidate_policies`
+should rise by the number step 2 reports.
+
+If any check fails, run `rollback_step3_search_path.sql` and/or `rollback_step2_rls.sql`
+(each undoes only its own step; undo step 3 before step 2).
 
 Expected follow-ups after apply: `schema_reconciliation` and the pinned
 `runtime_permissions` catalog contracts will report drift (RLS flags, ACLs and
 function settings changed). Re-baseline them, then move these files into
 `migrations/` and register them in `backend/deployment_readiness.py::MIGRATIONS`,
-the migration count tests and `migrations/APPLY_ORDER.md`.
+the migration count tests and `migrations/APPLY_ORDER.md`. In the same change, add a
+database test that fails when a table in the private schemas has RLS off or an
+application function has no pinned `search_path`, so new objects stay covered.
 
 ## Not covered by these drafts
 
 - **`integrations` and `operations`:** RLS is already on with no policies (advisor
   INFO). Fine while only BYPASSRLS logins read them.
-- **`baseline_reader`** (read-only login with `pg_read_all_data`): after step 2 it sees
-  no rows in the 106 tables. Structure-only use (schema copies) is unaffected.
+- **`baseline_reader`** (read-only login with `pg_read_all_data`, no BYPASSRLS): after
+  step 2 it sees no rows in the 106 tables. Structure-only use (schema copies) is
+  unaffected. It is the only non-BYPASSRLS login besides the runtime candidate that
+  reaches these tables today; Supabase's internal read-only and ETL roles bypass RLS.
+- **Runtime-candidate rotation:** the `runtime_candidate_*` policies name the current
+  role, so a rotated replacement login sees no rows (not an error) until the policies
+  are re-pointed. `backend/transition_permissions.py` (`policy_valid`) only accepts
+  `public.` tables, so the rotation tooling needs a follow-up before any rotation.
 
 ## Step 4 outline: store-scoped policies (waits on Jay and Rudd)
 
 Not drafted, because it depends on the open owner questions and on PR #8's store
 membership model in jmax-platform (canonical store ids, cross-store roles).
 
+0. Set `security_invoker = true` on the 9 views in the private schemas (owned by
+   `postgres`), so they don't bypass RLS for a role that can select from them.
 1. Decide which login the backend uses at launch. Today it is `postgres`, which no
    policy can limit; store rules in the database only bite once the backend moves to
    a non-owner, non-BYPASSRLS runtime login (the runtime-candidate work in `docs/`).

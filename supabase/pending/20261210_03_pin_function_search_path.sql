@@ -12,8 +12,15 @@
 -- prep_inventory.guard_staff_production_decision() and guard_staff_production_submission()
 -- read public.store_state and public.staff_members without a schema prefix, and would break.
 --
+-- Having public first in the path is only safe while no untrusted role can create objects in
+-- public (otherwise it could shadow a function, operator or type). On 2026-12-10 PUBLIC, anon and
+-- authenticated had no CREATE on public on either project. This step checks that again and
+-- aborts if any of them has it. A later clean-up can schema-qualify the two guard functions and
+-- pin all 118 to pg_catalog, like the newer migrations.
+--
 -- Functions that already pin a path, and functions owned by extensions, are untouched.
--- Any name below that no longer exists, or a different count still unpinned, aborts.
+-- Any name below that no longer exists, a different count still unpinned, or CREATE on public
+-- for an API role aborts.
 BEGIN;
 SET LOCAL search_path = pg_catalog;
 SET LOCAL lock_timeout = '5s';
@@ -143,7 +150,16 @@ DECLARE
   fn text;
   oid_ regprocedure;
   unpinned integer;
+  client_create boolean;
 BEGIN
+  SELECT bool_or(CASE WHEN r.rolname = 'public' OR EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r.rolname)
+                      THEN has_schema_privilege(r.rolname, 'public', 'CREATE') ELSE false END)
+    INTO client_create
+    FROM (VALUES ('public'), ('anon'), ('authenticated')) r(rolname);
+  IF client_create THEN
+    RAISE EXCEPTION 'PUBLIC, anon or authenticated can CREATE in schema public; revoke that before pinning a public-first path';
+  END IF;
+
   IF cardinality(fns) <> 118 THEN
     RAISE EXCEPTION 'list should hold 118 functions, holds %', cardinality(fns);
   END IF;
@@ -159,7 +175,7 @@ BEGIN
   SELECT count(*) INTO unpinned
     FROM pg_proc p
     JOIN pg_namespace n ON n.oid = p.pronamespace
-    LEFT JOIN pg_depend d ON d.objid = p.oid AND d.deptype = 'e'
+    LEFT JOIN pg_depend d ON d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e'
    WHERE d.objid IS NULL
      AND n.nspname IN ('public', 'prep_inventory', 'actual_inventory', 'purchasing', 'integrations', 'operations')
      AND NOT EXISTS (SELECT 1 FROM unnest(coalesce(p.proconfig, '{}'::text[])) s WHERE s LIKE 'search_path=%');
