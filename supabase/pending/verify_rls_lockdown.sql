@@ -10,7 +10,12 @@ SET LOCAL search_path = pg_catalog;
 -- 1. Before applying anything: every login other than the owner that can reach the private
 -- tables, and whether RLS would filter it. A login without BYPASSRLS sees no rows in the 106
 -- tables after step 2 unless a policy names it (only the runtime candidate gets policies).
+-- MEMBER, not USAGE: a NOINHERIT login (Supabase's authenticator) reaches a granted role by
+-- SET ROLE, so it counts. can_become_bypassrls is true when the login, or any role it can
+-- become, bypasses RLS (authenticator -> service_role).
 SELECT r.rolname AS role, r.rolcanlogin AS can_login, r.rolbypassrls AS bypasses_rls,
+       EXISTS (SELECT 1 FROM pg_roles b
+                WHERE b.rolbypassrls AND pg_has_role(r.oid, b.oid, 'MEMBER')) AS can_become_bypassrls,
        string_agg(DISTINCT how, ', ') AS reaches_private_tables_via
   FROM pg_roles r
   CROSS JOIN LATERAL (
@@ -20,13 +25,13 @@ SELECT r.rolname AS role, r.rolcanlogin AS can_login, r.rolbypassrls AS bypasses
                    WHERE n.nspname IN ('actual_inventory', 'prep_inventory', 'purchasing')
                      AND c.relkind IN ('r', 'p')
                      AND a.grantee <> c.relowner
-                     AND (a.grantee = 0 OR pg_has_role(r.oid, a.grantee, 'USAGE')))
+                     AND (a.grantee = 0 OR pg_has_role(r.oid, a.grantee, 'MEMBER')))
     UNION ALL
     SELECT 'pg_read_all_data or pg_write_all_data'
-     WHERE pg_has_role(r.oid, 'pg_read_all_data', 'USAGE') OR pg_has_role(r.oid, 'pg_write_all_data', 'USAGE')
+     WHERE pg_has_role(r.oid, 'pg_read_all_data', 'MEMBER') OR pg_has_role(r.oid, 'pg_write_all_data', 'MEMBER')
   ) via
  WHERE r.rolname <> 'postgres' AND r.rolname NOT LIKE 'pg\_%'
- GROUP BY r.rolname, r.rolcanlogin, r.rolbypassrls
+ GROUP BY r.oid, r.rolname, r.rolcanlogin, r.rolbypassrls
  ORDER BY r.rolbypassrls, r.rolname;
 
 -- 2. The before/after counts.
