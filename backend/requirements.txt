@@ -21,7 +21,7 @@ et_xmlfile==2.0.0
 execnet==2.1.2
 fastapi==0.162.2
 fastuuid==0.14.0
-filelock==4.2.1
+filelock==4.3.0
 flake8==7.3.0
 frozenlist==1.8.0
 fsspec==2026.7.0
