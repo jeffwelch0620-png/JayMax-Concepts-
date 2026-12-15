@@ -13,13 +13,18 @@ Background, findings and the reasons for each step are in `RLS_LOCKDOWN_PLAN.md`
       and `graphql_public`.
 - [ ] A staging connection string for `postgres`, kept in your shell only
       (`export STAGING_DB_URL=...`). Never paste it into the repo, a PR or a chat.
-- [ ] A folder outside the repo for the outputs below, e.g. `~/lockdown-staging-YYYYMMDD/`.
+- [ ] A folder outside the repo for the outputs below. Pick its name once, with the date
+      written out (e.g. `~/lockdown-staging-20261216`), and use that same name in every
+      later shell, including for a rollback on another day.
+- [ ] A bash shell (on Windows, Git Bash or WSL).
 
-Every command runs from `supabase/pending/` (step 1's file is in `migrations/`):
+Every command runs from `supabase/pending/` (step 1's file is in `migrations/`). Run this
+setup in every new shell, with the folder name you picked above, not a computed date:
 
 ```sh
 db() { psql "$STAGING_DB_URL" -X -v ON_ERROR_STOP=1 "$@"; }
-OUT=~/lockdown-staging-$(date +%Y%m%d); mkdir -p "$OUT"
+OUT=~/lockdown-staging-20261216   # the name you picked; same in every shell
+mkdir -p "$OUT"
 ```
 
 ## Step 0: record where staging stands (read-only)
@@ -36,6 +41,8 @@ Expected (live read, Dec 14):
 |---|---|
 | Login list (first result) | `baseline_reader` (no BYPASSRLS) and Supabase's internal roles (`supabase_admin`, `supabase_etl_admin`, `supabase_read_only_user`, all BYPASSRLS). No `jaymax_build_*` login on staging. Stop if it lists a login the app uses that does not bypass RLS. |
 | `client_table_grants_should_be_zero` | about 74 (37 public objects, for `anon` and for `authenticated`) |
+| `client_sequence_grants_should_be_zero`, `client_function_grants_should_be_zero`, `client_default_grants_from_postgres_should_be_zero` | above 0; write the numbers down |
+| `client_default_grants_from_other_owners` | write it down; step 1 can't change it, so it stays the same |
 | `tables_with_rls_off_should_be_zero` | 106 |
 | `functions_without_search_path_should_be_zero` | 118 |
 | `client_create_on_public_should_be_false` | false |
@@ -51,17 +58,32 @@ db -f ../../migrations/20261203_public_api_lockdown.sql
 db -x -f verify_rls_lockdown.sql > $OUT/1_verify.txt 2>&1
 ```
 
-Expect: every step 1 column (`client_*_grants`) is 0. The `anon` count query now fails
+Expect these four to be 0: `client_table_grants_should_be_zero`,
+`client_sequence_grants_should_be_zero`, `client_function_grants_should_be_zero` and
+`client_default_grants_from_postgres_should_be_zero`. `client_default_grants_from_other_owners`
+stays at its step 0 value (it counts supabase_admin's defaults, which step 1 can't touch).
+The `anon` count query now fails
 with "permission denied"; that is the intended result, and from here on verify ends with
 that error after printing its counts.
 
 Site check: sign in on staging, open counts, prep and orders.
 
-Roll back step 1 (only after steps 3 and 2 are rolled back, if they were applied):
+Roll back step 1 (only after steps 3 and 2 are rolled back, if they were applied), using
+the restore file in the folder from step 0:
 
 ```sh
+ls -l $OUT/step1_restore_staging.sql   # must be step 0's file, not empty
 db -1 -f $OUT/step1_restore_staging.sql
 ```
+
+Expect some `WARNING: no privileges were granted` lines. Those are rights another role (such
+as supabase_admin, for extension functions) granted; step 1 runs as `postgres` and can't remove
+them, so they were never gone. The snapshot keeps them on purpose, so the restore is complete
+even where step 1 could remove them. Only an `ERROR` means the rollback failed.
+
+This puts back the rights that existed at step 0. A `public` table, view or function created
+after step 1 never had `anon` or `authenticated` rights, and the restore won't add them; if
+anything new landed in `public` since step 1, grant it by hand the way its migration expects.
 
 ## Step 2: row-level security on the 106 private tables
 
@@ -125,7 +147,19 @@ fine.
 
 ## Production (separate yes)
 
-Same commands with the production connection string, plus:
+Use its own variable, function, folder and file names, so nothing points at staging and
+staging's restore file stays untouched:
+
+```sh
+prod() { psql "$PROD_DB_URL" -X -v ON_ERROR_STOP=1 "$@"; }
+OUT=~/lockdown-prod-YYYYMMDD   # write the real date once; same in every shell
+mkdir -p "$OUT"
+prod -x -f verify_rls_lockdown.sql > $OUT/0_verify_before.txt 2>&1
+prod -q -At -f snapshot_step1_grants.sql > $OUT/step1_restore_prod.sql
+```
+
+Then the same steps as above with `prod` in place of `db`, and roll back step 1 with
+`prod -1 -f $OUT/step1_restore_prod.sql`. Also:
 
 - Before step 2, record the runtime candidate's row counts on three private tables, then
   check they match after. Step 2's notice should report `role present: t` and one
