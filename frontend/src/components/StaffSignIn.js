@@ -45,7 +45,7 @@ export function StaffSignIn({ rid, setRid, onSignedIn }) {
     const typed = query.trim();
     const timer = setTimeout(() => {
       api.staffSignInNames(rid, typed)
-        .then(names => { if (sequence === lookups.current) { setMatches(names); setLooked(typed); } })
+        .then(names => { if (sequence === lookups.current) { setMatches(names); setLooked(typed); setActive(-1); } })
         .catch(() => { if (sequence === lookups.current) { setMatches([]); setLooked(""); } });
     }, 200);
     return () => clearTimeout(timer);
@@ -61,7 +61,10 @@ export function StaffSignIn({ rid, setRid, onSignedIn }) {
       if (!open) { setOpen(true); setActive(e.key === "ArrowDown" ? 0 : matches.length - 1); return; }
       setActive(i => e.key === "ArrowDown" ? (i + 1) % matches.length : (i <= 0 ? matches.length : i) - 1);
     }
-    else if (e.key === "Enter" && open && (active >= 0 || matches.length === 1)) { e.preventDefault(); pick(matches[Math.max(active, 0)]); }
+    else if (e.key === "Enter" && open && (active >= 0 || matches.length === 1)) {
+      const m = matches[active >= 0 ? active : 0];   // a highlight left from earlier results never picks nothing
+      if (m) { e.preventDefault(); pick(m); }
+    }
     else if (e.key === "Escape") { setOpen(false); setActive(-1); }
   }
 
