@@ -293,6 +293,10 @@ class BulkFlowCountTests(BulkSupplyDatabaseTests):
         change = {'kind': 'replacement', 'replacement': self.flow_body(track=None), 'reason': 'Invented recount'}
         moved = await self.catalog.post(f"/api/pg/purchases/berts/prep-observations/count/{bulk_count['id']}/change-preview", json=change)
         self.assertEqual(moved.status_code, 422, moved.text)
+        kept = await self.catalog.post(f"/api/pg/purchases/berts/prep-observations/count/{bulk_count['id']}/change-preview",
+                                       json=change | {'replacement': self.flow_body()})
+        self.assertEqual(kept.status_code, 200, kept.text)
+        self.assertEqual(kept.json()['review']['scope'], [self.p['product_id']])
 
     async def test_the_bulk_run_reads_the_bulk_count_not_a_later_salad_count(self):
         _, bulk_count = await self.save_count(self.flow_body())
