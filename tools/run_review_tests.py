@@ -25,7 +25,7 @@ OFFLINE_CLASSES = ('staff_login::StaffLoginModelTests stations::StationModelTest
 OFFLINE_CLASSES += ['reviewed_par_install::ParInstallGuards','reviewed_par_install::ParInstallReceiptTests',
                     's1_observation_pg::CollectorFixtureSafetyTests',
                     'par_role_preflight::ParRolePreflightGuards','deployment_readiness::ReadinessBatchTests',
-                    'batched_fingerprints::BatchedFingerprintGuards','analytics::AnalyticsModelTests','bulk_prep_sheet::SheetModelTests','prep_progress_view::ProgressModelTests','bulk_manifest::ManifestModelTests']
+                    'batched_fingerprints::BatchedFingerprintGuards','analytics::AnalyticsModelTests','bulk_prep_sheet::SheetModelTests','prep_progress_view::ProgressModelTests','bulk_manifest::ManifestModelTests','night_count_status::StatusModelTests']
 DATABASE_CASES = (
  ('analytics','AnalyticsDatabaseTests','test_a_short_bulk_run_and_a_delivery_accepted_short'),
  ('staff_login','StaffLoginDatabaseTests','test_an_owner_issues_the_first_pin_and_the_employee_replaces_it'),
@@ -359,6 +359,14 @@ DATABASE_CASES += tuple(('staging_prep_export','StagingPrepExportDatabaseTests',
  'test_the_export_runs_read_only_and_refuses_secret_columns',
  'test_a_login_that_row_security_would_hide_rows_from_is_refused',
  'test_extra_reference_tables_and_missing_ones'))
+# Nightly count status on the Managers page (2026-12-21).
+DATABASE_CASES += tuple(('night_count_status','NightCountStatusDatabaseTests',name) for name in (
+ 'test_a_whole_store_count_covers_every_flow_and_names_the_night_manager',
+ 'test_a_flow_count_covers_only_its_flow_and_the_newest_count_wins',
+ 'test_superseded_and_void_counts_are_ignored',
+ 'test_a_count_through_the_count_sheet_names_no_login_id_or_email',
+ 'test_night_manager_sessions_cannot_read_it',
+ 'test_before_the_count_tables_exist_it_says_so'))
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)

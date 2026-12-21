@@ -101,3 +101,26 @@ test("blocked browser storage cannot prevent a read-only overview", async () => 
   try { await render(); expect(container.textContent).toContain("TEST ONLY Bulk Sauce"); }
   finally { getter.mockRestore(); }
 });
+test("the Managers page shows last night's count, prep progress for every flow, then the Bulk delivery, in that order", async () => {
+  const progress = (rid, date, track) => Promise.resolve({ store_id: rid, prep_date: date, track, bulk_made_at: rid === "berts" ? "rudds" : null, makes_bulk_for: [],
+    dated: { available: true, has_plan: false, items: [], comments: [], exceptions: [] }, bulk_run: null, other_production: [] });
+  Object.assign(api, { prepDayTasksEnabled: true, prepProgress: jest.fn(progress),
+    nightCountStatus: jest.fn((rid, night) => Promise.resolve({ store_id: rid, night, flows: [{ track: "bulk", status: "missing", count: null }] })),
+    bulkSupply: jest.fn(() => Promise.resolve({ store_id: "berts", maker_store_id: "rudds", makes_for: [], open_shortfalls: [], requests: [] })) });
+  await render();
+  expect(container.querySelector("h1, h2").textContent).toContain("Managers");
+  expect(api.nightCountStatus).toHaveBeenCalledWith("berts", "2026-10-24");
+  expect(api.prepProgress.mock.calls.map(c => c[2])).toEqual(["daily", "bulk", "salad"]);
+  const headings = [...container.querySelectorAll('[data-testid="prep-progress"] h2')].map(h => h.textContent);
+  expect(headings).toEqual([`Prep progress · Daily Prep · ${day}`, `Prep progress · Bulk Prep · ${day}`, `Prep progress · Salad Bar Prep · ${day}`]);
+  const order = ['[data-testid="night-count-status"]', '[data-testid="prep-progress"]', '[data-testid="incoming-bulk"]', '[aria-label="Recorded physical count"]']
+    .map(sel => container.querySelector(sel));
+  order.forEach(el => expect(el).not.toBeNull());
+  order.slice(1).forEach((el, i) => expect(order[i].compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy());
+  expect(container.textContent).toContain("No Bulk delivery for this day.");
+  // Rudd's makes its own Bulk and has no Salad Bar: two flows and no incoming Bulk.
+  api.prepProgress.mockClear(); api.bulkSupply.mockClear();
+  await render({ rid: "rudds", user: { ...owner, id: "TEST-ONLY-rudds-owner" } });
+  expect(api.prepProgress.mock.calls.map(c => c[2])).toEqual(["daily", "bulk"]);
+  expect(container.querySelector('[data-testid="incoming-bulk"]')).toBeNull(); expect(api.bulkSupply).not.toHaveBeenCalled();
+});

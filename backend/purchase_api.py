@@ -570,4 +570,6 @@ def create_router(pool_factory, store_check, authorize):
     install_bulk_manifest_routes(router,context)
     from prep_progress import install_routes as install_prep_progress_routes
     install_prep_progress_routes(router,context)
+    from night_count_status import install_routes as install_night_count_status_routes
+    install_night_count_status_routes(router,context)
     return router
