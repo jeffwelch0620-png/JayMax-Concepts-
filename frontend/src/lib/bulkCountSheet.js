@@ -5,6 +5,9 @@
 // (bulkUnits for the bulk column, panUnits for the line). When an item has none of them, the screen
 // and the paper both name the unit the app counts in instead, so copied numbers mean the same thing.
 // The conversions themselves stay in the item's verified units on the server.
+// Backup containers (Jeff 2026-12-20): "Spaghetti Sauce, Ranch Dressing, Mac Sauce, All Chopped or
+// Julienned Produce except Burger Onion (Rounds), Pulled Pork, Pizza Sauce and Pastas are all in Buckets
+// for Backup." So those lines count backup in buckets, with partials.
 
 export const STORE_CODES = { berts: "BRT", rudds: "RUD" };
 export const STORE_TITLES = { BRT: "BERT'S HOMETOWN GRILL", RUD: "RUDD'S PIES & FRIES" };
@@ -21,7 +24,7 @@ export const SHEET = [
     { name: "Ranch", products: { BRT: "Ranch (Bert's)", RUD: "Ranch (Rudd's)" }, bulk: "5-gal bucket = 4 gal", pan: "1/6 pan deep", ...sauce(["bucket"], ["sixth pan deep", "sixth pan"]) },
     { name: "Pizza sauce", products: { BRT: "Pizza sauce (Bert's)", RUD: "Pizza sauce (Rudd's)" }, bulk: "5-gal bucket = 2 batches", pan: "1/2 pan", panNote: "~4 qt", ...sauce(["bucket"], ["half pan"]) },
     { name: "Spaghetti meat sauce", products: { BRT: "Spaghetti meat sauce" }, bulk: "5-gal bucket = 1 batch", pan: "1/2 pan", panNote: "~4 qt", ...sauce(["bucket"], ["half pan"]) },
-    { name: "Mac sauce", products: { RUD: "Mac sauce" }, bulk: "6-qt warmer pan", pan: "pans on line", panNote: "quarters OK", ...sauce(["warmer pan"], ["warmer pan", "pan"]) },
+    { name: "Mac sauce", products: { RUD: "Mac sauce" }, bulk: "5-gal bucket", pan: "pans on line", panNote: "quarters OK", ...sauce(["bucket"], ["warmer pan", "pan"]) },
     { name: "Tartar sauce", products: { BRT: "Tartar sauce" }, bulk: "bulk container", pan: "1/6 pan", ...sauce(["bulk container", "container"], ["sixth pan"]) }] },
   { title: "VEGETABLES & ONIONS", items: [
     { name: "Green pepper, chopped", products: { BRT: "Chopped green pepper" }, bulk: "5-gal bucket = 17.5 lb", pan: "1/3 pan", panNote: "~2.5 lb", ...veg },
@@ -33,15 +36,15 @@ export const SHEET = [
   { title: "PASTA (cooked)", items: [
     { name: "Spaghetti, cooked", products: { BRT: "Cooked spaghetti" }, bulk: "5-gal bucket = 1 batch", pan: "small bucket", panNote: "2 = 1 batch", partial: true, bulkUnits: ["bucket"], panUnits: ["small bucket"] },
     { name: "Linguine, cooked", products: { BRT: "Cooked linguine" }, bulk: "5-gal bucket = 1 batch", pan: "small bucket", panNote: "2 = 1 batch", partial: true, bulkUnits: ["bucket"], panUnits: ["small bucket"] },
-    { name: "Cavatappi, cooked", products: { RUD: "Cooked cavatappi" }, bulk: "bin = 1 batch", pan: "pans on line", partial: true, bulkUnits: ["bin"], panUnits: ["pan"] }] },
+    { name: "Cavatappi, cooked", products: { RUD: "Cooked cavatappi" }, bulk: "5-gal bucket", pan: "pans on line", partial: true, bulkUnits: ["bucket"], panUnits: ["pan"] }] },
   { title: { BRT: "STEAKS & CHOPS: COUNT EVERY PIECE (walk-in + line). NO PANS.", RUD: "MEATS" }, pieces: true, items: [
     { name: "Ribeye, cut (14 oz)", products: { BRT: "Ribeye 14 oz" }, pieces: true, pan: "steaks", panUnits: ["each"] },
     { name: "Sirloin, cut (8 oz)", products: { BRT: "Sirloin 8 oz" }, pieces: true, pan: "steaks", panUnits: ["each"] },
     { name: "Pork chops, cut (4 oz)", products: { BRT: "Pork chops" }, pieces: true, pan: "chops", panUnits: ["each"] }] },
   { title: { BRT: "OTHER MEATS", RUD: "MEATS" }, items: [
     { name: "Beef tips, trim", products: { BRT: "Beef tips" }, bulk: "bag (write lb)", pan: "1/6 pan", partial: false, bulkUnits: ["lb"], panUnits: ["sixth pan"] },
-    { name: "Pork, pulled", products: { BRT: "Pulled pork" }, bulk: "bag / case (write lb)", pan: "1/2 pan", partial: false, bulkUnits: ["lb"], panUnits: ["half pan"] },
-    { name: "Pork, pulled", products: { RUD: "Pulled pork (Rudd's)" }, bulk: "bag / case (write lb)", pan: "portions", panNote: "5 oz each", highlight: true, partial: false, bulkUnits: ["lb"], panUnits: ["portion"] },
+    { name: "Pork, pulled", products: { BRT: "Pulled pork" }, bulk: "5-gal bucket", pan: "1/2 pan", partial: true, bulkUnits: ["bucket"], panUnits: ["half pan"] },
+    { name: "Pork, pulled", products: { RUD: "Pulled pork (Rudd's)" }, bulk: "5-gal bucket", pan: "portions", panNote: "5 oz each", highlight: true, partial: true, bulkUnits: ["bucket"], panUnits: ["portion"] },
     { name: "Ham, deli-sliced", products: { BRT: "Sliced deli ham", RUD: "Sliced deli ham (Rudd's)" }, bulk: "2-lb bag", pan: "1/6 pan", panNote: "~1.5 lb", ...deli("2-lb bag") },
     { name: "Ham, diced", products: { BRT: "Diced pizza ham", RUD: "Diced pizza ham (Rudd's)" }, bulk: "3-lb bag", pan: "1/6 pan", panNote: "~1.5 lb", ...deli("3-lb bag") },
     { name: "Corned beef, deli-sliced", products: { BRT: "Corned beef" }, bulk: "3-lb bag", pan: "1/6 pan", panNote: "~1.5 lb", ...deli("3-lb bag") },
