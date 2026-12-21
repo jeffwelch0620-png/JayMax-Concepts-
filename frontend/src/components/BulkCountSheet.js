@@ -28,9 +28,11 @@ export function BulkCountSheet({ code, setup, onPreview, onSave, now }) {
   const byFlow = !!setup.tracks, products = byFlow ? setup.products.filter(p => setup.tracks[p.product_id] === "bulk") : setup.products;
   const { sections, others } = matchSheet(code, products);
   const sheetLines = sections.flatMap(s => s.items.filter(i => i.product));
+  // Items on the paper sheet always start in the paper's units, so the paper backup and the tablet
+  // ask for the same thing every night. Only items the paper doesn't list remember a closer's unit.
   const start = (p, zone, line) => {
     const own = profilesFor(p), kept = remembered(p.product_id, zone);
-    if (own.some(u => u.id === kept)) return kept;
+    if (!line && own.some(u => u.id === kept)) return kept;
     const column = sheetColumn(zones[zone]?.name);
     return startUnit(own, column === "line" ? line?.panUnits : column ? line?.bulkUnits : []);
   };
@@ -46,7 +48,7 @@ export function BulkCountSheet({ code, setup, onPreview, onSave, now }) {
   const unitName = id => setup.profiles.find(u => u.id === id)?.source_unit || "";
   const reset = () => { attempt.current = null; setReview(null); };
   function set(id, zone, v) { if (!/^\d*\.?\d*$/.test(v)) return; reset(); setValues(x => ({ ...x, [key(id, zone)]: v })); }
-  function setUnit(id, zone, v) { reset(); remember(id, zone, v); setUnits(x => ({ ...x, [key(id, zone)]: v })); }
+  function setUnit(id, zone, v) { reset(); if (!lineFor(id)) remember(id, zone, v); setUnits(x => ({ ...x, [key(id, zone)]: v })); }
   const counted = products.filter(p => where(p.product_id).length);
   const missing = products.filter(p => !where(p.product_id).length);
   const notSetUp = sections.flatMap(s => s.items.filter(i => !i.product));

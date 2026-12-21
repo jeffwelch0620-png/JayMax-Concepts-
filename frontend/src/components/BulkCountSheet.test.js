@@ -115,3 +115,20 @@ test("with flows from the server the Bulk count covers Bulk items only: salad it
   expect(body.track).toBe("bulk");
   expect(body.lines.map(l => l.product_version_id).sort()).toEqual(["v-gp", "v-ham", "v-mac", "v-rib"]);
 });
+
+test("paper items start in the paper's units every night, so the printed backup and the tablet match", async () => {
+  // A closer switched green pepper backup to pounds on an earlier count.
+  window.localStorage.setItem("jm.zoneUnit.gp.backup", "u-gp-lb");
+  await render(<BulkCountSheet code="BRT" setup={flows} onPreview={jest.fn()} onSave={jest.fn()} now={now} />);
+  const backup = [...container.querySelectorAll("select")].find(s => s.getAttribute("aria-label").startsWith("Unit Chopped green pepper") && s.getAttribute("aria-label").includes("backup"));
+  expect(backup.value).toBe("u-gp-bucket");
+  await act(async () => { backup.value = "u-gp-lb"; backup.dispatchEvent(new Event("change", { bubbles: true })); });
+  expect(backup.value).toBe("u-gp-lb");
+  expect(window.localStorage.getItem("jm.zoneUnit.gp.backup")).toBe("u-gp-lb"); // unchanged: the sheet item isn't remembered
+  window.localStorage.removeItem("jm.zoneUnit.gp.backup");
+  await act(async () => { backup.value = "u-gp-lb"; backup.dispatchEvent(new Event("change", { bubbles: true })); });
+  expect(window.localStorage.getItem("jm.zoneUnit.gp.backup")).toBeNull();
+  await render(<PrintableCountSheet code="BRT" setup={flows} />);
+  const pepper = [...container.querySelectorAll(".count-print-sheet tr")].find(r => r.textContent.startsWith("Green pepper, chopped"));
+  expect(pepper.textContent).toContain("5-gal bucket = 17.5 lb");
+});
