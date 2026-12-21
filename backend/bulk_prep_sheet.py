@@ -220,6 +220,8 @@ class MadeLine(mapping.Strict):
     # Batches of the maker's recipe (Jeff 2026-12-21: Bulk is made by the batch), whole or part; pieces items
     # (steaks and chops, "individual") in the request line's par unit instead.
     made_in: Literal['batches', 'par_unit'] = 'batches'
+    # The batch size the sheet showed, so a recipe changed while the sheet was open is refused, not applied.
+    batch_base_yield: Decimal | None = Field(default=None, gt=0, max_digits=28, decimal_places=12)
     made: Decimal = Field(ge=0, max_digits=28, decimal_places=12)
     kept: Decimal = Field(default=Decimal(0), ge=0, max_digits=28, decimal_places=12)  # of them, held here for the owner
     packaging: str | None = Field(default=None, min_length=1, max_length=500)
@@ -233,6 +235,7 @@ class MadeLine(mapping.Strict):
     @model_validator(mode='after')
     def within(self):
         if self.kept > self.made: raise ValueError('What stays here is part of what was made')
+        if self.made_in == 'batches' and self.batch_base_yield is None: raise ValueError('Send the batch size shown on the sheet')
         return self
 
 
@@ -264,6 +267,7 @@ async def sign_off_preview(conn, store, day, body):
         else:
             per = yields.get(str(row['maker_product_id']))
             if per is None: raise HTTPException(409, f"{row['name']}: review the Bulk plan and recipe for this item here before signing off")
+            if per != l.batch_base_yield: raise HTTPException(409, f"{row['name']}: the batch size changed since the sheet was opened. Reload the sheet and check the batches made")
         sent, held = exact12(mapping.times(l.made - l.kept, per)), exact12(mapping.times(l.kept, per))
         if sent is None or held is None: raise HTTPException(422, f"{row['name']}: that amount can't be kept exactly in {row['base_unit']}; sign off in the Bulk supply panel")
         if sent + held > 0 and not l.packaging: raise HTTPException(422, f"{row['name']}: sign off the packaging of each item made")

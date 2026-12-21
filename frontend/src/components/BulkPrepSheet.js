@@ -177,7 +177,7 @@ function MadeForSection({ rid, day, maker, section, onSaved, runNote }) {
         const note = signOffNote(who.trim(), section.lines, comments, runNote);
         if (note.length > NOTE_MAX) throw new Error(tooLong);
         const body = { request_id: request.id, handoff, note,
-          lines: section.lines.map(l => ({ ordinal: l.ordinal, made: made[l.ordinal].trim(), made_in: pieces(l) ? "par_unit" : "batches", kept: (kept[l.ordinal] || "0").trim(), ...(packaging(l).trim() ? { packaging: packaging(l).trim() } : {}) })) };
+          lines: section.lines.map(l => ({ ordinal: l.ordinal, made: made[l.ordinal].trim(), ...(pieces(l) ? { made_in: "par_unit" } : { made_in: "batches", batch_base_yield: String(l.batch_base_yield) }), kept: (kept[l.ordinal] || "0").trim(), ...(packaging(l).trim() ? { packaging: packaging(l).trim() } : {}) })) };
         const p = await api.previewBulkSheetSignOff(rid, day, body);
         a = attempts.start("signoff", p.step);
       }

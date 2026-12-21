@@ -121,7 +121,7 @@ test("Bert's made amount is the Bulk supply sign-off, converted by the server", 
   expect(q("Packaging Mac sauce").value).toBe("3 batches");
   await click(button("Sign off Bert's made"));
   expect(api.previewBulkSheetSignOff).toHaveBeenCalledWith("rudds", "2026-12-22", { request_id: "req-1", handoff: "delivery", note: "Bulk prep sheet: made by Jeff",
-    lines: [{ ordinal: 1, made: "3", made_in: "batches", kept: "0", packaging: "3 batches" }] });
+    lines: [{ ordinal: 1, made: "3", made_in: "batches", batch_base_yield: "640", kept: "0", packaging: "3 batches" }] });
   expect(api.signBulkStep).toHaveBeenCalledWith("rudds", "req-1", step, "stable-key");
   expect(container.textContent).toContain("Signed off; waiting for them to accept");
 });

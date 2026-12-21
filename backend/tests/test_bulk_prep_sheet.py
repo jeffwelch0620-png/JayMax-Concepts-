@@ -36,8 +36,9 @@ class SheetModelTests(unittest.TestCase):
         self.assertEqual((none['container_unit'], none['on_hand_containers']), (None, None))
 
     def test_made_lines(self):
-        sheet.MadeLine(ordinal=1, made='2.5', kept='0.5', packaging='2 buckets')
-        for bad in (dict(made='1', kept='2'), dict(made='-1'), dict(made='1', extra='x')):
+        sheet.MadeLine(ordinal=1, made='2.5', kept='0.5', batch_base_yield='640', packaging='2 buckets')
+        sheet.MadeLine(ordinal=1, made_in='par_unit', made='15', packaging='15 each')
+        for bad in (dict(made='1', kept='2', batch_base_yield='1'), dict(made='-1', batch_base_yield='1'), dict(made='1', batch_base_yield='1', extra='x'), dict(made='1')):
             with self.assertRaises(ValidationError): sheet.MadeLine(ordinal=1, **bad)
         self.assertIsNone(sheet.exact12(D('1e-13')))
         self.assertEqual(sheet.exact12(D('1.5')), D('1.500000000000'))
@@ -95,11 +96,14 @@ class BulkPrepSheetDatabaseTests(supply.BulkSupplyDatabaseTests):
     async def test_made_for_another_store_signs_off_through_bulk_supply(self):
         sent = await self.scheduled(await self.rudds_count('12'))
         body = dict(request_id=sent['id'], handoff='delivery', note='Invented Bulk cook',
-                    lines=[dict(ordinal=1, made='1', kept='0.25', packaging='4 x 5 lb bags')])  # batches (one 48 lb batch)
+                    lines=[dict(ordinal=1, made='1', kept='0.25', batch_base_yield='48', packaging='4 x 5 lb bags')])  # batches (one 48 lb batch)
         for bad in (body | {'lines': []}, body | {'lines': [dict(ordinal=2, made='1', packaging='x')]}, body | {'lines': [dict(ordinal=1, made='1')]},
                     body | {'lines': [dict(ordinal=1, made='1', kept='2', packaging='x')]}):
             self.assertEqual((await self.sign_off(bad)).status_code, 422)
         self.assertEqual((await self.sign_off(body | {'request_id': str(uuid4())})).status_code, 404)
+        # A batch size other than the recipe's (changed while the sheet was open) is refused.
+        stale = await self.sign_off(body | {'lines': [dict(ordinal=1, made='1', batch_base_yield='96', packaging='x')]})
+        self.assertEqual(stale.status_code, 409); self.assertIn('batch size changed', stale.text)
         # Pieces items (steaks, chops) are entered in the par unit instead of batches.
         each = await self.sign_off(body | {'lines': [dict(ordinal=1, made_in='par_unit', made='20', kept='2', packaging='x')]})
         self.assertEqual([D(each.json()['step']['lines'][0][k]) for k in ('base_quantity', 'held_base_quantity')], [D(18), D(2)])
