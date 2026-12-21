@@ -4,7 +4,7 @@ import { BulkPrepSheet, PrintablePrepSheet, shown, itemNote, signOffNote, NOTE_M
 import * as api from "../lib/api";
 
 jest.mock("../lib/api", () => ({ __esModule: true, bulkPrepSheet: jest.fn(), previewBulkSheetSignOff: jest.fn(), signBulkStep: jest.fn(),
-  nativePrepBatchSetup: jest.fn(), previewNativePrepBatch: jest.fn(), saveNativePrepBatch: jest.fn() }));
+  nativePrepBatchSetup: jest.fn(), previewNativePrepBatch: jest.fn(), saveNativePrepBatch: jest.fn(), bulkManifestPdf: jest.fn() }));
 
 // Invented Tuesday run at Rudd's: its own Mac sauce, and Bert's Mac sauce made there.
 const math = { incoming_base_quantity: "0", batch_yield: "1", batch_base_yield: "640" };
@@ -116,6 +116,7 @@ test("Bert's made amount is the Bulk supply sign-off, converted by the server", 
   api.previewBulkSheetSignOff.mockResolvedValue({ request_id: "req-1", step });
   api.signBulkStep.mockResolvedValue({ request: { id: "req-1" } });
   await render(<BulkPrepSheet rid="rudds" />);
+  expect(button("Download manifest (PDF)")).toBeUndefined(); // nothing signed off yet
   expect(button("Sign off Bert's made").disabled).toBe(true);
   await input("Made Mac sauce for Bert's", "3"); await input("Made by Bert's", "Jeff");
   expect(q("Packaging Mac sauce").value).toBe("3 batches");
@@ -124,6 +125,14 @@ test("Bert's made amount is the Bulk supply sign-off, converted by the server", 
     lines: [{ ordinal: 1, made: "3", made_in: "batches", batch_base_yield: "640", kept: "0", packaging: "3 batches" }] });
   expect(api.signBulkStep).toHaveBeenCalledWith("rudds", "req-1", step, "stable-key");
   expect(container.textContent).toContain("Signed off; waiting for them to accept");
+  // The signed-off sign-off is the delivery manifest for Bert's, as a PDF to send.
+  api.bulkManifestPdf.mockResolvedValue({ blob: new Blob(["%PDF"]), name: "Berts-Manifest-2026-12-22.pdf" });
+  URL.createObjectURL = jest.fn(() => "blob:manifest"); URL.revokeObjectURL = jest.fn();
+  const clicked = jest.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function () { clicked.file = this.download; });
+  await click(button("Download manifest (PDF)"));
+  expect(api.bulkManifestPdf).toHaveBeenCalledWith("rudds", "req-1");
+  expect(clicked.file).toBe("Berts-Manifest-2026-12-22.pdf");
+  clicked.mockRestore();
 });
 
 test("until Bert's sends its request the sheet shows its count and holds the sign-off", async () => {

@@ -3,7 +3,7 @@ import * as api from "../lib/api";
 import { Field, cardCls, inpCls, btnAcc, btnGhost } from "./common";
 import { DEFAULT_TIMEZONE, tabletInput } from "../lib/zoneCount";
 import { bulkDayGroupLabel } from "../lib/prepTracks";
-import { nextRunDate, storeName } from "./BulkSupply";
+import { ManifestButton, hasManifest, nextRunDate, storeName } from "./BulkSupply";
 import { simpleBatch } from "./StaffPrepProduction";
 import { STORE_CODES, isPieceItem } from "../lib/bulkCountSheet";
 
@@ -192,7 +192,8 @@ function MadeForSection({ rid, day, maker, section, onSaved, runNote }) {
     <h4 className="font-semibold rounded px-3 py-2 bg-jm-accent text-jm-on-accent">{owner.toUpperCase()} BULK (made here, stays {owner}'s)</h4>
     {section.issue && <p role="alert">{section.issue}</p>}
     {!request && !section.issue && <p role="alert">{owner} hasn't sent its Bulk request for this run yet. These numbers are from {owner}'s Bulk count last night. {owner} sends it from its Bulk tab (Send Bulk count) before you can sign off what was made.</p>}
-    {request && <p className="text-sm">{STATUS[request.status] || request.status}</p>}
+    {request && <div className="flex flex-wrap gap-3 items-center"><p className="text-sm">{STATUS[request.status] || request.status}</p>
+      {hasManifest(request) && <ManifestButton rid={rid} request={{ ...request, store_id: section.store_id, run_date: day, kind: "scheduled" }} />}</div>}
     {section.lines.map(l => <Line key={l.ordinal} l={l} made={made[l.ordinal] ?? ""} disabled={!open || frozen} onMade={v => { reset(); setMade(x => ({ ...x, [l.ordinal]: v })); }}
       comment={comments[l.ordinal] ?? ""} onComment={v => { reset(); setComments(x => ({ ...x, [l.ordinal]: v })); }}
       extra={open ? <div className="flex flex-wrap gap-3 items-end">
