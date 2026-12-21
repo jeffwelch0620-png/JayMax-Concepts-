@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { storeMark } from "../theme/storeMark";
-import { Lock, X, Check, ChevronDown, ChevronUp, ChefHat, ClipboardList, Inbox, Bell, BellOff } from "lucide-react";
+import { Lock, X, Check, ChevronDown, ChevronUp, ChefHat, ClipboardList, ClipboardCheck, Inbox, Bell, BellOff } from "lucide-react";
 import { RESTAURANTS, num, fmtDate, isCountActive, todayISO } from "../lib/calc";
 import * as api from "../lib/api";
 import { StaffCountDrafts } from "./StaffCountDrafts";
@@ -8,6 +8,7 @@ import { StaffPrepCountDrafts } from "./StaffPrepCounts";
 import { StaffPrepTaskPlan } from "./StaffPrepTasks";
 import { StaffSignIn } from "./StaffSignIn";
 import { MyShift } from "./MyShift";
+import { EveningZoneCount } from "./EveningZoneCount";
 import { enablePushNotifications, disablePushNotifications, pushSupported } from "../lib/push";
 import { inpCls, btnAcc, btnGhost, cardCls, Pill } from "./common";
 import { useCountSheet, CountSheetControls, CountSheetBanner, CountSheetList, SaveAllCountsButton } from "./CountSheet";
@@ -26,6 +27,11 @@ const VIEWS = [
   { id: "prep", label: "Prep", icon: ChefHat },
   { id: "counts", label: "Counts", icon: ClipboardList },
 ];
+// A night manager (roster role, Jeff 2026-12-20) signs in straight onto their store's nightly Bulk count.
+const NIGHT_VIEW = { id: "night", label: "Nightly Bulk count", icon: ClipboardCheck };
+const nightCount = duty => duty === api.NIGHT_MANAGER && api.prepObservationsEnabled;
+// Where a personal sign-in lands: the nightly count for a night manager, else their shift (Prep).
+const landing = duty => nightCount(duty) ? "night" : api.staffPrepTasksEnabled ? "prep" : "tasks";
 
 export function StaffSheet({ onClose, onPersonalLogin, drafts }) {
   const privatePrepCountDrafts = useRef(new Map());
@@ -36,7 +42,9 @@ export function StaffSheet({ onClose, onPersonalLogin, drafts }) {
   // A personal session survives a reload in the same tab, never beyond it.
   const resumed = personal ? api.currentStaffSession() : null;
   const [rid, setRid] = useState(resumed?.rid || "");
-  const [chosenTrack, setTrack] = useState("daily");
+  const [duty, setDuty] = useState(resumed?.duty || null);
+  // The prep tablet at the store where Bulk is made opens on Bulk prep.
+  const [chosenTrack, setTrack] = useState(resumed?.duty === api.PREP_TABLET ? "bulk" : "daily");
   // Salad Bar is a native-only track at Bert's; anywhere else fall back to Daily.
   const track = validPrepTrack(rid, chosenTrack) && (chosenTrack !== "salad" || api.staffPrepTasksEnabled) ? chosenTrack : "daily";
   const [pin, setPin] = useState("");
@@ -44,7 +52,8 @@ export function StaffSheet({ onClose, onPersonalLogin, drafts }) {
   const [unlocked, setUnlocked] = useState(!!resumed);
   const [unlocking, setUnlocking] = useState(false);
   // A signed-in cook lands on their own shift (Prep); the shared-PIN portal lands on the task inbox.
-  const [view, setView] = useState(resumed && api.staffPrepTasksEnabled ? "prep" : "tasks");
+  const [view, setView] = useState(resumed ? landing(resumed.duty) : "tasks");
+  const views = personal && nightCount(duty) ? [NIGHT_VIEW, ...VIEWS] : VIEWS;
 
   // Roster picker — shown between PIN entry and the main portal when this
   // restaurant has named staff set up (Staff tab); identifies who is tapping
@@ -112,7 +121,9 @@ export function StaffSheet({ onClose, onPersonalLogin, drafts }) {
 
   async function signedIn(session) {
     setStaffId(session.staff_member_id); setStaffName(session.name); setTaskName(session.name); setCountsName(session.name);
-    setPin(""); setUnlocked(true); setView(api.staffPrepTasksEnabled ? "prep" : "tasks");
+    setDuty(session.duty || null);
+    if (session.duty === api.PREP_TABLET) setTrack("bulk");
+    setPin(""); setUnlocked(true); setView(landing(session.duty));
     await refreshTasks();
   }
 
@@ -148,6 +159,7 @@ export function StaffSheet({ onClose, onPersonalLogin, drafts }) {
     setRoster(null);
     setStaffName("");
     setStaffId(null);
+    setDuty(null);
     setSheet(null);
     setTasks(null);
     setCounts(null);
@@ -284,7 +296,7 @@ export function StaffSheet({ onClose, onPersonalLogin, drafts }) {
           <>
             <div className="flex justify-between items-center mb-4 flex-wrap gap-2">
               <div className="flex gap-2 flex-wrap" data-testid="staff-view-selector">
-                {VIEWS.map((v) => {
+                {views.map((v) => {
                   const Icon = v.icon;
                   return (
                     <button key={v.id} onClick={() => setView(v.id)} data-testid={`staff-view-${v.id}`}
@@ -310,6 +322,8 @@ export function StaffSheet({ onClose, onPersonalLogin, drafts }) {
               <p className="font-semibold">Deliveries and purchase receipts</p>
               <p className="text-sm">Give all supplier invoices, receipts and credits to your manager for Invoice Master. Your manager retains the complete source, verifies what arrived and the date received, then posts the purchase. Prep and task completion do not record a purchase.</p>
             </div>}
+
+            {view === "night" && nightCount(duty) && <EveningZoneCount key={`night:${rid}`} rid={rid} track="bulk" staff />}
 
             {view === "tasks" && (
               <TasksView restaurant={restaurant} tasks={tasks} onRefresh={refreshTasks}

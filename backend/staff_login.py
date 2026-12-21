@@ -7,12 +7,18 @@ for 15 minutes after the last one; a manager or above can unlock. A session ends
 30 minutes idle, on sign-out, on a new PIN, or when the person is made inactive. When
 STAFF_PERSONAL_LOGIN_ENABLED is on, the shared store PIN is retired at every store at once.
 migrations/20261101_staff_personal_login.sql holds the tables.
+
+Roster roles (Jeff 2026-12-20, "Simple Name/Pin Logins for now"): a night manager's session also opens
+their own store's nightly prep count (read the count sheet, review and save a count; never zones, waste or
+corrections); a prep tablet is an ordinary employee session that opens on Bulk prep. A session carries its
+person's role and ends if the role changes. migrations/20261221_staff_roster_roles.sql allows the two roles.
 """
 import asyncio
 import base64
 import hashlib
 import hmac
 import os
+import re
 import secrets
 import tempfile
 from datetime import timedelta
@@ -34,6 +40,11 @@ SESSION_HOURS, IDLE_MINUTES = 12, 30
 ITERATIONS = 240000
 STORE_ZONE = ZoneInfo('America/New_York')  # all three stores are in Eastern Tennessee
 RETIRED = 'The store PIN is retired. Sign in with your own name and PIN.'
+ROLES = ('cook', 'owner_admin', 'night_manager', 'prep_tablet')
+NIGHT_MANAGER = 'night_manager'
+# The nightly count a night manager's session may use, by method and path below /api/pg.
+NIGHT_COUNT = (('GET', re.compile(r'/purchases/([^/]+)/prep-observations/setup')),
+               ('POST', re.compile(r'/purchases/([^/]+)/prep-observations/count(?:/preview)?')))
 # Wrong PINs across a whole store, on top of each person's lockout, so cycling through names is slow.
 store_limiter = staff_pin_security.PinAttemptLimiter(Path(tempfile.gettempdir()) / 'jaymax-staff-pin' / 'personal.sqlite3', limit=30, window=60)
 
@@ -72,6 +83,15 @@ def pin_ok(pin, stored):
         return hmac.compare_digest(hashlib.pbkdf2_hmac('sha256', pin.encode(), salt, ITERATIONS).hex(), digest)
     except (ValueError, TypeError):
         return False
+
+
+def night_count_request(user, method, route_path):
+    """Whether a request is a night manager's session reading or saving their own store's nightly count."""
+    if not user or user.get('kind') != 'staff' or user.get('duty') != NIGHT_MANAGER: return False
+    for allowed, pattern in NIGHT_COUNT:
+        match = pattern.fullmatch(route_path)
+        if match and method == allowed: return match.group(1) == user.get('store')
+    return False
 
 
 def acting_member(actor, member_id):
@@ -151,8 +171,8 @@ async def sign_in(pool, store, body, mint):
         raise
     await asyncio.to_thread(store_limiter.refund, ticket)
     token = mint({'sub': f"member:{member['id']}", 'email': f"member:{member['id']}", 'role': 'staff', 'kind': 'staff',
-                  'sid': str(session['id']), 'store': store, 'exp': int(session['expires_at'].timestamp())})
-    return {'token': token, 'staff_member_id': str(member['id']), 'name': member['name'], 'store_id': store,
+                  'sid': str(session['id']), 'store': store, 'duty': member['role'], 'exp': int(session['expires_at'].timestamp())})
+    return {'token': token, 'staff_member_id': str(member['id']), 'name': member['name'], 'store_id': store, 'duty': member['role'],
             'expires_at': session['expires_at'].isoformat(), 'idle_minutes': IDLE_MINUTES}
 
 
@@ -166,7 +186,7 @@ async def _check(pool, store, body):
     refused = None
     async with pool.acquire() as conn, conn.transaction():
         await ready(conn)
-        member = await conn.fetchrow('SELECT id, name, active FROM public.staff_members WHERE id=$1 AND store_id=$2 FOR UPDATE',
+        member = await conn.fetchrow('SELECT id, name, role, active FROM public.staff_members WHERE id=$1 AND store_id=$2 FOR UPDATE',
                                      body.staff_member_id, store)
         if not member or not member['active']: raise HTTPException(401, 'Name or PIN not recognised')
         until = await lock_state(conn, member['id'])
@@ -196,7 +216,8 @@ async def _check(pool, store, body):
 
 
 async def check_session(pool, user):
-    """Whether a personal staff session is still open; each use counts as activity."""
+    """Whether a personal staff session is still open; each use counts as activity. A changed roster role
+    ends it, so a night manager moved back to cook loses the nightly count at once."""
     try:
         session, member = UUID(str(user.get('sid'))), UUID(str(user.get('sub', '')).removeprefix('member:'))
     except ValueError:
@@ -206,8 +227,8 @@ async def check_session(pool, user):
         if not await installed(conn): return False
         return await conn.fetchval('''UPDATE prep_inventory.staff_sessions s SET last_seen_at=greatest(s.last_seen_at, clock_timestamp())
             FROM public.staff_members m WHERE s.id=$1 AND s.staff_member_id=$2 AND s.store_id=$3 AND m.id=s.staff_member_id AND m.active
-            AND s.ended_at IS NULL AND s.expires_at > clock_timestamp() AND s.last_seen_at > clock_timestamp() - make_interval(mins => $4)
-            RETURNING true''', session, member, user.get('store'), IDLE_MINUTES) or False
+            AND m.role=$5 AND s.ended_at IS NULL AND s.expires_at > clock_timestamp() AND s.last_seen_at > clock_timestamp() - make_interval(mins => $4)
+            RETURNING true''', session, member, user.get('store'), IDLE_MINUTES, str(user.get('duty'))) or False
 
 
 async def sign_out(pool, user):

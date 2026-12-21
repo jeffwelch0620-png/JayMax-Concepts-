@@ -3,7 +3,8 @@ import { createRoot } from "react-dom/client";
 import { EveningZoneCount, ZoneCountForm, ZoneLayoutForm, countStamp, lineUnit } from "./EveningZoneCount";
 import * as api from "../lib/api";
 
-jest.mock("../lib/api", () => ({ __esModule: true, nativePrepObservationSetup: jest.fn(), saveNativePrepZones: jest.fn(), previewNativePrepObservation: jest.fn(), saveNativePrepObservation: jest.fn() }));
+jest.mock("../lib/api", () => ({ __esModule: true, nativePrepObservationSetup: jest.fn(), saveNativePrepZones: jest.fn(), previewNativePrepObservation: jest.fn(), saveNativePrepObservation: jest.fn(),
+  staffNightCountSetup: jest.fn(), staffNightCountPreview: jest.fn(), staffNightCountSave: jest.fn() }));
 const products = [{ id: "v-cuc", product_id: "cuc", name: "Sliced cucumbers" }, { id: "v-ranch", product_id: "ranch", name: "Ranch dressing" }];
 const profiles = [{ id: "u-cuc", product_version_id: "v-cuc", source_unit: "quarter pan" }, { id: "u-ranch", product_version_id: "v-ranch", source_unit: "quart" }];
 const layout = { header: { id: "layout-1", revision: 1 }, zones: [
@@ -156,4 +157,37 @@ test("the evening count follows the chosen prep flow: Bulk gets the sheet, Daily
   await act(async () => root.render(<div />));
   await render(<EveningZoneCount rid="berts" track="salad" />);
   expect(container.textContent).toContain("No items are in this prep flow yet");
+});
+
+test("a night manager signed in with a PIN counts and saves with their own sign-in and can't change zones", async () => {
+  api.staffNightCountSetup.mockResolvedValue(setup);
+  api.staffNightCountPreview.mockResolvedValue({ reviewHash: "c".repeat(64), review: { lines: [] } });
+  api.staffNightCountSave.mockResolvedValue({ event: { id: "count-night" } });
+  await render(<EveningZoneCount rid="berts" track="bulk" staff />);
+  expect(api.staffNightCountSetup).toHaveBeenCalledWith("berts");
+  expect(api.nativePrepObservationSetup).not.toHaveBeenCalled();
+  expect(button("Change zones")).toBeUndefined();
+  for (const [l, v] of [["Count Sliced cucumbers in Walk-in", "1"], ["Count Sliced cucumbers in Salad station", "1"], ["Count Ranch dressing in Walk-in", "1"], ["Evening count note", "Closing count, invented night manager"]]) await input(l, v);
+  await click(button("Review totals"));
+  expect(api.staffNightCountPreview.mock.calls[0][0]).toBe("berts");
+  await click(button("Save evening count"));
+  expect(api.staffNightCountSave.mock.calls[0]).toEqual(["berts", { body: api.staffNightCountPreview.mock.calls[0][1], expected_review_hash: "c".repeat(64), reviewed: true }, "stable-key"]);
+  expect(api.previewNativePrepObservation).not.toHaveBeenCalled(); expect(api.saveNativePrepObservation).not.toHaveBeenCalled();
+  expect(container.textContent).toContain("Evening prep count saved");
+});
+
+test("a night manager sees the Bulk sheet, and is sent to a manager when the zones aren't set up yet", async () => {
+  api.staffNightCountSetup.mockResolvedValue(sheet);
+  await render(<EveningZoneCount rid="rudds" track="bulk" staff />);
+  expect(container.textContent).toContain("RUDD'S PIES & FRIES | BULK PREP COUNT");
+  expect(button("Change zones")).toBeUndefined();
+  api.staffNightCountSetup.mockResolvedValue({ ...setup, zoneLayout: null });
+  await act(async () => root.render(<div />));
+  await render(<EveningZoneCount rid="berts" track="bulk" staff />);
+  expect(container.textContent).toContain("Ask a manager to set them up");
+  expect(container.textContent).not.toContain("Set up evening count zones");
+  api.staffNightCountSetup.mockRejectedValue(new Error("Your sign-in has ended. Sign in again with your name and PIN."));
+  await act(async () => root.render(<div />));
+  await render(<EveningZoneCount rid="berts" track="bulk" staff />);
+  expect(container.textContent).toContain("Your sign-in has ended");
 });

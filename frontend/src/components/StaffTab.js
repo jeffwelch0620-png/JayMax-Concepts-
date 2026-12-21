@@ -7,6 +7,8 @@ import { StaffSignInPanel } from "./StaffSignInPanel";
 
 const ROLES = [
   { id: "cook", label: "Cook" },
+  { id: "night_manager", label: "Night manager (nightly count)" },
+  { id: "prep_tablet", label: "Prep tablet (Bulk prep)" },
   { id: "owner_admin", label: "Owner / Admin" },
 ];
 
@@ -63,7 +65,7 @@ export function StaffTab({ rid, showToast }) {
       <div className="font-display font-bold text-slate-100 mb-1">{api.staffPersonalLoginEnabled ? "Roster" : "PIN Roster"}</div>
       <div className="text-xs text-slate-500 -mt-2 mb-5">
         {api.staffPersonalLoginEnabled
-          ? "Everyone who signs in to the employee screens. Deactivating someone ends their sign-in. Roster roles do not grant manager or owner access."
+          ? "Everyone who signs in to the employee screens. Deactivating someone or changing their role ends their sign-in. A night manager also opens this store's nightly Bulk count; a prep tablet opens on Bulk prep. Roster roles do not grant manager or owner access."
           : "Anyone who enters the shared PIN can claim a name from this list for Prep/Counts/Tasks. Roster roles do not grant manager or owner access. Use a personal email/password login for management."}
       </div>
 
