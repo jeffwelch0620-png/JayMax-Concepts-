@@ -7,6 +7,7 @@ import * as api from "../lib/api";
 import { PrepDayDrafts } from "./PrepDayDrafts";
 import { EveningZoneCount } from "./EveningZoneCount";
 import { BulkSupply } from "./BulkSupply";
+import { BulkPrepSheet } from "./BulkPrepSheet";
 import { StationBoard } from "./StationBoard";
 import { AcceptanceQueue } from "./AcceptanceQueue";
 import { validOverviewDay } from "../lib/managerOverview";
@@ -35,6 +36,7 @@ const SUBS = [
   { id: "history", label: "History", icon: Layers },
   { id: "stations", label: "Stations", icon: ChefHat },
   { id: "accept", label: "Acceptance queue", icon: Check },
+  { id: "sheet", label: "Bulk prep sheet", icon: Package },
 ];
 
 
@@ -73,6 +75,9 @@ export function PrepTab({ initialContext, drafts, showError = () => {}, rid, ite
   const [chosenTrack, setTrack] = useState(entry?.track || "daily");
   const track = allowed(chosenTrack) ? chosenTrack : "daily";
   const [sub, setSub] = useState("list");
+  // The tablet Bulk prep sheet is for the kitchen that makes Bulk (Rudd's makes Bert's too).
+  const bulkSheet = track === "bulk" && rid !== "berts" && api.prepDayTasksEnabled && ["owner", "manager"].includes(api.currentSession?.()?.user?.role);
+  useEffect(() => { if (sub === "sheet" && !bulkSheet) setSub("list"); }, [sub, bulkSheet]);
   const [prepItems, setPrepItems] = useState([]);
   const reloadPrepItems = () => api.listPrepItems(rid, track).then(setPrepItems).catch(() => {});
   useEffect(() => { reloadPrepItems(); }, [rid, track]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -97,7 +102,7 @@ export function PrepTab({ initialContext, drafts, showError = () => {}, rid, ite
           : api.prepPlanningEnabled ? "Bulk prep planning, separate from Daily Prep. Production location and transfers are tracked separately." : "Commissary-kitchen prep — its own standing items, evening count, and daily list, separate from Daily Prep."}
       </div>
       <div className="flex gap-2 mb-5 flex-wrap" data-testid="prep-subtabs">
-        {SUBS.filter(s => (s.id !== "history" || api.isPostgres) && (!["stations", "accept"].includes(s.id) || (api.prepDayTasksEnabled && ["owner", "manager"].includes(api.currentSession?.()?.user?.role)))).map((s) => {
+        {SUBS.filter(s => (s.id !== "history" || api.isPostgres) && (!["stations", "accept"].includes(s.id) || (api.prepDayTasksEnabled && ["owner", "manager"].includes(api.currentSession?.()?.user?.role))) && (s.id !== "sheet" || bulkSheet)).map((s) => {
           const Icon = s.icon;
           return (
             <button key={s.id} className={sub === s.id ? btnAcc : btnGhost} onClick={() => setSub(s.id)} data-testid={`prep-subtab-${s.id}`}>
@@ -115,6 +120,7 @@ export function PrepTab({ initialContext, drafts, showError = () => {}, rid, ite
       {sub === "history" && api.isPostgres && <HistoricalPrepLists key={rid} rid={rid} />}
       {sub === "stations" && api.prepDayTasksEnabled && <StationBoard key={`stations:${rid}`} rid={rid} />}
       {sub === "accept" && api.prepDayTasksEnabled && <AcceptanceQueue key={`accept:${rid}`} rid={rid} drafts={drafts} />}
+      {sub === "sheet" && bulkSheet && <BulkPrepSheet key={`sheet:${rid}`} rid={rid} />}
     </div>
   );
 }

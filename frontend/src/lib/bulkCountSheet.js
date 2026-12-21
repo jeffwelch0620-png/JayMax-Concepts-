@@ -56,6 +56,9 @@ export const SHEET = [
 ];
 
 const fold = s => String(s || "").trim().toLowerCase();
+// Steaks and chops are counted and cut one by one (Jeff 2026-12-21: "Steaks and chops are individual"), so
+// the Bulk prep sheet shows them in pieces, not batches.
+export const isPieceItem = (code, name) => SHEET.some(sec => sec.items.some(i => i.pieces && i.products[code] === name));
 export const sectionTitle = (section, code) => typeof section.title === "string" ? section.title : section.title[code];
 
 // The store's sheet: its sections and lines in paper order (lines for this store only).
