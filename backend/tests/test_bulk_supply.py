@@ -241,3 +241,61 @@ class BulkSupplyDatabaseTests(day.PrepDayTaskTests):
         done = await self.catalog.post(f'/api/pg/purchases/berts/prep-execution/{RUN}/commands', params={'track': 'bulk'}, headers={'If-Match': '0', 'Idempotency-Key': str(uuid4())},
                                        json=dict(command=command, expected_review_hash=ok.json()['reviewHash'], reviewed=True))
         self.assertEqual(done.status_code, 200, done.text)  # the database release guard lets a covering run through
+
+
+@unittest.skipUnless(os.getenv('NATIVE_PURCHASE_TEST_DSN'), 'Disposable PG required')
+class BulkFlowCountTests(BulkSupplyDatabaseTests):
+    """Jeff 2026-12-20: the nightly Bulk count covers Bulk items only; salad items go to the Salad Bar flow."""
+    for _name in [n for n in dir(BulkSupplyDatabaseTests) if n.startswith('test_')]:
+        locals()[_name] = None
+    del _name
+
+    def bulk_body(self, track='bulk', stamp='2026-10-08T22:00:00-04:00'):
+        return dict(performed_at=stamp, business_date=stamp[:10], timezone_name='America/New_York', calendar_date_confirmed=True,
+                    note='Invented Bulk count', complete_scope_confirmed=True, lines=[dict(product_version_id=self.p['id'], profile_id=self.u['id'],
+                    quantity='2', evidence='Measured')], **({'track': track} if track else {}))
+
+    async def save_count(self, body):
+        p = await self.catalog.post('/api/pg/purchases/berts/prep-observations/count/preview', json=body)
+        self.assertEqual(p.status_code, 200, p.text)
+        r = await self.catalog.post('/api/pg/purchases/berts/prep-observations/count', json={'body': body, 'expected_review_hash': p.json()['reviewHash'], 'reviewed': True},
+                                    headers={'Idempotency-Key': str(uuid4())})
+        self.assertEqual(r.status_code, 200, r.text)
+        return p.json()['review'], r.json()['event']
+
+    async def later_salad_count(self):
+        """A later Salad Bar count the same night, written directly (the fixture has no salad plan)."""
+        event = uuid4()
+        async with self.pool.acquire() as c, c.transaction():
+            await c.execute('SET LOCAL session_replication_role = replica')
+            await c.execute('''INSERT INTO prep_inventory.observations(id,store_id,purpose,root_id,revision,kind,performed_at,business_date,timezone_name,
+                reason,review_snapshot,review_hash,recorded_by,request_key,request_fingerprint)
+                VALUES($1,'berts','count',$1,1,'initial','2026-10-08T23:30:00-04:00','2026-10-08','America/New_York','Invented salad count',
+                '{"body":{"track":"salad"}}'::jsonb,$2,'tester',$3,$2)''', event, b'\x02' * 32, uuid4())
+        return event
+
+    async def test_a_bulk_count_covers_only_bulk_items_and_a_full_count_still_covers_all(self):
+        other = await self.product('Invented salad item'); await self.profile(other)
+        review, bulk_count = await self.save_count(self.bulk_body())
+        self.assertEqual(review['scope'], [self.p['product_id']])
+        self.assertEqual(review['body']['track'], 'bulk')
+        full = await self.catalog.post('/api/pg/purchases/berts/prep-observations/count/preview', json=self.bulk_body(track=None, stamp='2026-10-08T22:30:00-04:00'))
+        self.assertEqual(full.status_code, 422, full.text)
+        none = await self.catalog.post('/api/pg/purchases/berts/prep-observations/count/preview', json=self.bulk_body(track='salad', stamp='2026-10-08T22:30:00-04:00'))
+        self.assertEqual(none.status_code, 422, none.text)
+        self.assertIn('No prepared items are planned on the salad flow', none.text)
+        # A correction keeps its flow.
+        change = {'kind': 'replacement', 'replacement': self.bulk_body(track=None), 'reason': 'Invented recount'}
+        moved = await self.catalog.post(f"/api/pg/purchases/berts/prep-observations/count/{bulk_count['id']}/change-preview", json=change)
+        self.assertEqual(moved.status_code, 422, moved.text)
+
+    async def test_the_bulk_run_reads_the_bulk_count_not_a_later_salad_count(self):
+        _, bulk_count = await self.save_count(self.bulk_body())
+        salad = await self.later_salad_count()
+        async with self.pool.acquire() as c:
+            self.assertEqual((await tasks.counts(c, 'berts', date.fromisoformat(RUN)))[0]['id'], salad)
+            self.assertEqual((await tasks.counts(c, 'berts', date.fromisoformat(RUN), 'bulk'))[0]['id'], UUID(bulk_count['id']))
+            self.assertEqual([r['id'] for r in await tasks.counts(c, 'berts', date.fromisoformat(RUN), 'salad')], [salad])
+        p = await self.preview_day(self.draft_body(track='bulk', day_group='weekend', count_event_id=bulk_count['id']))
+        self.assertEqual(p.status_code, 200, p.text)
+        self.assertEqual(p.json()['review']['count']['id'], bulk_count['id'])

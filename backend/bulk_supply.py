@@ -136,7 +136,7 @@ async def preview(conn, store, body):
     lines, missing_count, not_made, missing_pars = [], [], [], []
     count = None
     if body.kind == 'scheduled':
-        available = await day_tasks.counts(conn, store, body.run_date)
+        available = await day_tasks.counts(conn, store, body.run_date, 'bulk')
         if not available or available[0]['id'] != body.count_event_id:
             raise HTTPException(409, 'Use the latest prep count from the night before the Bulk run')
         # Only which count was used: the making store must not see the requester's other prep counts.

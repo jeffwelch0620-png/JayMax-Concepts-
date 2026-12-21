@@ -54,6 +54,8 @@ DATABASE_CASES = (
  ('bulk_supply','BulkSupplyDatabaseTests','test_sign_off_order_shortfall_and_one_request_per_run'),
  ('bulk_supply','BulkSupplyDatabaseTests','test_database_refuses_a_forged_request_line'),
  ('bulk_supply','BulkSupplyDatabaseTests','test_run_cannot_be_released_while_a_request_is_uncovered'),
+ ('bulk_supply','BulkFlowCountTests','test_a_bulk_count_covers_only_bulk_items_and_a_full_count_still_covers_all'),
+ ('bulk_supply','BulkFlowCountTests','test_the_bulk_run_reads_the_bulk_count_not_a_later_salad_count'),
  ('bulk_run_days','BulkRunDayDatabaseTests','test_bulk_runs_only_on_tuesday_or_friday_and_spot_requests_any_day'),
  ('bulk_run_days','BulkRunDayDatabaseTests','test_the_par_group_follows_the_run_day'),
  ('bulk_run_days','BulkRunDayDatabaseTests','test_database_refuses_another_day_or_the_wrong_par_group'),

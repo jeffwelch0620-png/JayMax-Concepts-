@@ -76,6 +76,10 @@ class CountLine(mapping.Strict):
 class CountIn(Stamp):
     complete_scope_confirmed: Literal[True]
     zone_layout_id: UUID | None = None
+    # A count for one prep flow (Jeff 2026-12-20: the nightly Bulk count covers Bulk items only; salad
+    # items go to the Salad Bar flow). Its scope is the store's items whose current plan is on that
+    # track. None: every prepared item at the store, as before.
+    track: Literal['daily', 'bulk', 'salad'] | None = None
     lines: list[CountLine] = Field(min_length=1, max_length=500)
 
     @model_validator(mode='after')
@@ -92,6 +96,7 @@ def body_dump(body):
     payload = body.model_dump(mode='json')
     if isinstance(body, CountIn):
         if payload.get('zone_layout_id') is None: payload.pop('zone_layout_id', None)
+        if payload.get('track') is None: payload.pop('track', None)
         for line in payload['lines']:
             if line.get('zones') is None: line.pop('zones', None)
             # Zones counted in the line's own unit keep their earlier shape and fingerprints.
@@ -214,7 +219,13 @@ async def preview(conn, store, purpose, body=None, old_id=None, change=None, con
             p['movements'].append({k: p[k] for k in ('raw_item_code', 'product_id', 'base_unit', 'source_batch_id')} |
                                   {'side': 'apply', 'quantity': p['baseQuantity'].copy_negate(), 'reverses_movement_id': None})
         else:
-            products = await conn.fetch('SELECT * FROM prep_inventory.products WHERE store_id=$1 ORDER BY id::text', store)
+            if old and (old['review_snapshot'].get('body') or {}).get('track') != body.track:
+                raise HTTPException(422, 'A count correction keeps the original prep flow')
+            if body.track:
+                products = await track_products(conn, store, body.track)
+                if not products: raise HTTPException(422, f'No prepared items are planned on the {body.track} flow here')
+            else:
+                products = await conn.fetch('SELECT * FROM prep_inventory.products WHERE store_id=$1 ORDER BY id::text', store)
             p['scope'] = old['review_snapshot']['scope'] if old else [str(x['id']) for x in products]
             resolved = []
             layout = await count_zones.get_layout(conn, store, body.zone_layout_id) if body.zone_layout_id else None
@@ -268,6 +279,23 @@ async def preview(conn, store, purpose, body=None, old_id=None, change=None, con
     return {'review': p, 'reviewHash': fingerprint(p).hex()}
 
 
+async def track_products(conn, store, track):
+    """The store's prepared items whose current plan is on this prep flow (active or not, so a paused
+    item is still counted while it is on hand)."""
+    if not await conn.fetchval("SELECT to_regclass('prep_inventory.planning_versions') IS NOT NULL"):
+        raise HTTPException(503, 'Counting by prep flow needs prep planning')
+    return await conn.fetch('''SELECT p.* FROM prep_inventory.products p WHERE p.store_id=$1 AND $2=(SELECT v.track FROM prep_inventory.planning_versions v
+        WHERE v.product_id=p.id ORDER BY v.revision DESC LIMIT 1) ORDER BY p.id::text''', store, track)
+
+
+async def tracks(conn, store):
+    """Each prepared item's current prep flow, for the count screens; empty without prep planning."""
+    if not await conn.fetchval("SELECT to_regclass('prep_inventory.planning_versions') IS NOT NULL"): return {}
+    rows = await conn.fetch('''SELECT DISTINCT ON (v.product_id) v.product_id::text AS product_id, v.track FROM prep_inventory.planning_versions v
+        JOIN prep_inventory.products p ON p.id=v.product_id WHERE p.store_id=$1 ORDER BY v.product_id, v.revision DESC''', store)
+    return {r['product_id']: r['track'] for r in rows}
+
+
 async def persist(conn, store, plan, key, digest, actor):
     p = plan['review']; ident = uuid4()
     def uid(value): return UUID(value) if value else None
@@ -308,6 +336,7 @@ async def setup(conn, store):
                    'lots': batch['lots'], 'policy': batch['policy'], 'events': [dict(x) for x in events],
                    'zoneLayout': await count_zones.get_layout(conn, store) if zoned else None,
                    'proposedZoneLayout': await count_zones.proposed_layout(conn, store) if zoned else None,
+                   'tracks': await tracks(conn, store),
                    'scope': 'Full prepared inventory; purchased items excluded', 'countBehavior': 'Observation only; no balance reset',
                    'cost': {'status': 'not_calculated', 'amount': None}})
 

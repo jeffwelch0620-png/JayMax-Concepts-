@@ -21,6 +21,8 @@ const layout = { header: { id: "layout-5", revision: 5 }, zones: [
   { zone_code: "line", name: "Line", walk_position: 2, product_ids: ["gp", "rib", "ham"] },
   { zone_code: "salad-station", name: "Salad station", walk_position: 3, product_ids: ["rom"] }] };
 const setup = { products, profiles, policy: null, zoneLayout: layout };
+const flows = { ...setup, products: [...products, { id: "v-mac", product_id: "mac", name: "Mac sauce (Bert's)" }], profiles: [...profiles, { id: "u-mac-qt", product_version_id: "v-mac", source_unit: "qt", base_units_per_source_unit: "32" }], tracks: { gp: "bulk", rib: "bulk", ham: "bulk", rom: "salad", mac: "bulk" },
+  zoneLayout: { ...layout, zones: layout.zones.map(z => z.zone_code === "line" ? { ...z, product_ids: [...z.product_ids, "mac"] } : z) } };
 let root, container;
 beforeEach(() => {
   window.localStorage.clear(); global.IS_REACT_ACT_ENVIRONMENT = true;
@@ -99,4 +101,17 @@ test("the paper backup prints the store's sheet blank, with the print button", a
   expect(sheet.textContent).toContain("Mac sauce"); expect(sheet.textContent).not.toContain("Ribeye");
   expect(sheet.textContent).toContain("Pulled pork on the line: count 5-oz portions.");
   expect(sheet.textContent).toContain("11 items");
+});
+
+test("with flows from the server the Bulk count covers Bulk items only: salad items stay off, other Bulk items stay on", async () => {
+  const preview = jest.fn().mockResolvedValue({ reviewHash: "e".repeat(64), review: { lines: [] } });
+  await render(<BulkCountSheet code="BRT" setup={flows} onPreview={preview} onSave={jest.fn()} now={now} />);
+  expect(container.textContent).not.toContain("Chopped romaine");
+  expect(container.textContent).toContain("OTHER BULK ITEMS");
+  for (const [l, v] of [["Chopped green pepper Bulk backup", "1"], ["Chopped green pepper On the line", "0"], ["Ribeye 14 oz Pieces", "10"],
+    ["Sliced deli ham Bulk backup", "2"], ["Sliced deli ham On the line", "1"], ["Mac sauce (Bert's) Line", "0"], ["Counted by", "Invented closer"]]) await input(l, v);
+  await click(button("Mon close (for Tue run)")); await click(button("Review totals"));
+  const body = preview.mock.calls[0][0];
+  expect(body.track).toBe("bulk");
+  expect(body.lines.map(l => l.product_version_id).sort()).toEqual(["v-gp", "v-ham", "v-mac", "v-rib"]);
 });

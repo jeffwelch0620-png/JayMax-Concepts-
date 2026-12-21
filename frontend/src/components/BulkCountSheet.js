@@ -23,7 +23,10 @@ export function BulkCountSheet({ code, setup, onPreview, onSave, now }) {
   const zones = Object.fromEntries(layout.zones.map(z => [z.zone_code, z]));
   const where = id => layout.zones.filter(z => z.product_ids.includes(id)).map(z => z.zone_code);
   const profilesFor = p => setup.profiles.filter(u => u.product_version_id === p.id);
-  const { sections, others } = matchSheet(code, setup.products);
+  // The Bulk count covers the store's Bulk items only (the server checks the same scope); salad
+  // items go to the Salad Bar flow. Without flow data from the server it stays a whole-store count.
+  const byFlow = !!setup.tracks, products = byFlow ? setup.products.filter(p => setup.tracks[p.product_id] === "bulk") : setup.products;
+  const { sections, others } = matchSheet(code, products);
   const sheetLines = sections.flatMap(s => s.items.filter(i => i.product));
   const start = (p, zone, line) => {
     const own = profilesFor(p), kept = remembered(p.product_id, zone);
@@ -44,8 +47,8 @@ export function BulkCountSheet({ code, setup, onPreview, onSave, now }) {
   const reset = () => { attempt.current = null; setReview(null); };
   function set(id, zone, v) { if (!/^\d*\.?\d*$/.test(v)) return; reset(); setValues(x => ({ ...x, [key(id, zone)]: v })); }
   function setUnit(id, zone, v) { reset(); remember(id, zone, v); setUnits(x => ({ ...x, [key(id, zone)]: v })); }
-  const counted = setup.products.filter(p => where(p.product_id).length);
-  const missing = setup.products.filter(p => !where(p.product_id).length);
+  const counted = products.filter(p => where(p.product_id).length);
+  const missing = products.filter(p => !where(p.product_id).length);
   const notSetUp = sections.flatMap(s => s.items.filter(i => !i.product));
   // The backup zone holds the full containers plus the part of the opened one.
   const amount = (p, zone, line) => line?.partial && sheetColumn(zones[zone]?.name) === "backup" && parts[p.product_id] && parts[p.product_id] !== "0"
@@ -60,7 +63,7 @@ export function BulkCountSheet({ code, setup, onPreview, onSave, now }) {
     return `Bulk count sheet: ${countedBy.trim()}${extra.length ? ` (${extra.join("; ")})` : ""}`;
   }
   function body() {
-    return { ...countStamp(timezone, now?.()), calendar_date_confirmed: true, note, complete_scope_confirmed: true, zone_layout_id: layout.header.id,
+    return { ...countStamp(timezone, now?.()), calendar_date_confirmed: true, note, complete_scope_confirmed: true, zone_layout_id: layout.header.id, ...(byFlow ? { track: "bulk" } : {}),
       lines: counted.map(p => {
         const places = where(p.product_id), line = lineUnit(profilesFor(p), places.map(z => unit(p.product_id, z))), sheet = lineFor(p.product_id);
         return { product_version_id: p.id, profile_id: line.profile_id, evidence: evidence(p),
@@ -129,7 +132,7 @@ export function BulkCountSheet({ code, setup, onPreview, onSave, now }) {
       </div>)}
       {!!others.filter(p => where(p.product_id).length).length && <div className="space-y-2" aria-label="Other prep items">
         <div className="flex flex-wrap gap-2 items-center justify-between bg-jm-surface-3 rounded px-3 py-2">
-          <h4 className="font-semibold text-sm">OTHER PREP ITEMS (not on the paper sheet; still part of the full count)</h4>
+          <h4 className="font-semibold text-sm">{byFlow ? "OTHER BULK ITEMS (not on the paper sheet; still part of the Bulk count)" : "OTHER PREP ITEMS (not on the paper sheet; still part of the full count)"}</h4>
           <button type="button" className={btnGhost} onClick={() => { reset(); setValues(x => ({ ...x, ...Object.fromEntries(others.flatMap(p => where(p.product_id).map(z => [key(p.product_id, z), "0"]))) })); }}>Enter 0 for every other item</button>
         </div>
         {others.filter(p => where(p.product_id).length).map(p => <div key={p.product_id} className="border border-jm-line rounded-lg p-3 space-y-2" aria-label={`Count ${p.name}`}>

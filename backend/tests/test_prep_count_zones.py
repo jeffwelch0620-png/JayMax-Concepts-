@@ -54,6 +54,12 @@ class ZoneModelTests(unittest.TestCase):
         with self.assertRaises(HTTPException):
             count_zones.in_line_unit('Peppers', Decimal('1'), {'base_units_per_source_unit': Decimal('3'), 'source_unit': 'bag'})
 
+    def test_a_flow_count_names_its_track_and_a_whole_count_keeps_its_shape(self):
+        bulk = observations.CountIn(**STAMP, track='bulk', lines=[self.line(quantity='2')])
+        self.assertEqual(observations.body_dump(bulk)['track'], 'bulk')
+        self.assertNotIn('track', observations.body_dump(observations.CountIn(**STAMP, lines=[self.line(quantity='2')])))
+        with self.assertRaises(ValueError): observations.CountIn(**STAMP, track='prep', lines=[self.line(quantity='2')])
+
     def test_counts_without_zones_keep_their_fingerprint_shape(self):
         body = observations.CountIn(**STAMP, lines=[self.line(quantity='2')])
         dumped = observations.body_dump(body)
