@@ -88,6 +88,9 @@ export const sendBulkRequest = (rid, body, key) => axios.post(`${purchaseUrl(rid
 export const bulkQuickCount = (rid, night) => axios.get(`${purchaseUrl(rid)}/bulk-quick-counts`, { params: { night } }).then(r => r.data);
 export const saveBulkQuickCount = (rid, body, version, key) => axios.post(`${purchaseUrl(rid)}/bulk-quick-counts`, body, { headers: { "If-Match": `"${version}"`, "Idempotency-Key": key } }).then(r => r.data);
 export const signBulkStep = (rid, id, body, key) => axios.post(`${purchaseUrl(rid)}/bulk-requests/${encodeURIComponent(id)}/steps`, body, { headers: { "Idempotency-Key": key } }).then(r => r.data);
+// The tablet Bulk Prep Sheet for one run (backend/bulk_prep_sheet.py) and its made sign-off preview.
+export const bulkPrepSheet = (rid, day) => axios.get(`${purchaseUrl(rid)}/bulk-prep-sheet/${encodeURIComponent(day)}`).then(r => r.data);
+export const previewBulkSheetSignOff = (rid, day, body) => axios.post(`${purchaseUrl(rid)}/bulk-prep-sheet/${encodeURIComponent(day)}/sign-off-preview`, body).then(r => r.data);
 export const acceptanceQueue = (rid, day) => axios.get(`${purchaseUrl(rid)}/acceptance-queue/${day}`).then(r => r.data);
 export const stationBoard = (rid, day) => axios.get(`${purchaseUrl(rid)}/stations/board/${day}`).then(r => r.data);
 export const moveStation = (rid, day, body, key) => axios.post(`${purchaseUrl(rid)}/stations/board/${day}/moves`, body, { headers: { "Idempotency-Key": key } }).then(r => r.data);

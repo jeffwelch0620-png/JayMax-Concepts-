@@ -1,0 +1,196 @@
+import React, { useEffect, useRef, useState } from "react";
+import * as api from "../lib/api";
+import { Field, cardCls, inpCls, btnAcc, btnGhost } from "./common";
+import { DEFAULT_TIMEZONE, tabletInput } from "../lib/zoneCount";
+import { bulkDayGroupLabel } from "../lib/prepTracks";
+import { nextRunDate, storeName } from "./BulkSupply";
+import { simpleBatch } from "./StaffPrepProduction";
+
+// The tablet Bulk Prep Sheet (Jeff 2026-12-21): one page for the Bulk kitchen on a Tuesday or Friday
+// run, every Bulk item it makes for itself and for the stores it makes for, each line tagged with its
+// store. The server works out par (Tuesday: weekday par, Friday: weekend par), on hand from last
+// night's Bulk count, need and whole batches (backend/bulk_prep_sheet.py). What was made is saved
+// through the existing flows: the kitchen's own Bulk as production batches (recipe amounts, like a
+// cook's report), another store's Bulk as the Bulk supply sign-off, so that stock stays theirs.
+
+const detail = e => { const d = e?.response?.data?.detail; return typeof d === "string" ? d : Array.isArray(d) ? d.map(x => x.msg).join("; ") : e?.message || "Request failed"; };
+const decimal = v => /^\d+(?:\.\d+)?$/.test(String(v).trim());
+const plain = v => v == null ? null : String(Number(v)) === "NaN" ? String(v) : String(Number(v));
+// An amount in the item's par unit when it is exact there, otherwise in its base unit.
+export const shown = (inUnit, base, l) => inUnit != null ? `${plain(inUnit)} ${l.source_unit}` : base != null ? `${plain(base)} ${l.base_unit}` : "—";
+const STATUS = { requested: "Request received: sign off what you made", sent: "Signed off; waiting for them to accept", accepted: "Accepted" };
+
+// A key and exact body per save, kept until confirmed, so a retry after a lost response replays it.
+function useAttempts() {
+  const kept = useRef({});
+  return {
+    get: id => kept.current[id],
+    start: (id, body) => (kept.current[id] = kept.current[id] || { key: crypto.randomUUID(), body }),
+    drop: id => { delete kept.current[id]; },
+  };
+}
+
+function Line({ l, made, onMade, extra, disabled, done }) {
+  const blocked = !!l.issue;
+  return <div className="border border-jm-line rounded-lg p-3 space-y-2" aria-label={`Prep ${l.name} for ${storeName(l.store_id)}`}>
+    <div className="flex flex-wrap justify-between gap-2 items-center">
+      <p className="font-semibold text-lg">{l.name} <span className="text-xs font-normal rounded px-2 py-1 bg-jm-surface-3 ml-1">{storeName(l.store_id)}</span></p>
+      {done && <p role="status" className="text-sm">{done}</p>}
+    </div>
+    {blocked && <p role="alert" className="text-sm">{l.issue}</p>}
+    <div className="grid grid-cols-2 md:grid-cols-6 gap-3 items-end">
+      <Field label="Par"><p className="text-lg" aria-label={`Par ${l.name}`}>{l.par != null ? `${plain(l.par)} ${l.source_unit}` : "—"}</p></Field>
+      <Field label="On hand"><p className="text-lg" aria-label={`On hand ${l.name}`}>{shown(l.on_hand_quantity, l.on_hand_base_quantity, l)}</p></Field>
+      <Field label="On the way"><p className="text-lg" aria-label={`On the way ${l.name}`}>{shown(null, l.incoming_base_quantity, l)}</p></Field>
+      <Field label="Need"><p className="text-lg font-semibold" aria-label={`Need ${l.name}`}>{shown(l.need_quantity, l.need_base_quantity, l)}</p></Field>
+      <Field label="Batches"><p className="text-2xl font-bold" aria-label={`Batches ${l.name}`}>{l.batches != null ? plain(l.batches) : "—"}</p>
+        {l.batches != null && <p className="text-xs text-slate-400">{shown(l.batch_yield, l.batch_base_yield, l)} each · makes {shown(l.plan_quantity, l.plan_base_quantity, l)}</p>}</Field>
+      <Field label={`Made (${l.source_unit || l.base_unit})`}><input aria-label={`Made ${l.name} for ${storeName(l.store_id)}`} inputMode="decimal" className={`${tabletInput} w-28 text-2xl`}
+        value={made} disabled={disabled || !l.source_unit} onChange={e => /^\d*\.?\d*$/.test(e.target.value) && onMade(e.target.value)} /></Field>
+    </div>
+    {extra}
+  </div>;
+}
+
+// The kitchen's own Bulk: each line made becomes one production batch at this store, with the recipe
+// amounts for what was made marked as a recipe estimate (the cook's report, StaffPrepProduction).
+function OwnSection({ rid, day, section }) {
+  const [made, setMade] = useState({}), [who, setWho] = useState(""), [busy, setBusy] = useState(false), [errors, setErrors] = useState({}), [done, setDone] = useState({}), [error, setError] = useState("");
+  const attempts = useAttempts();
+  const ready = section.lines.filter(l => !done[l.product_id] && decimal(made[l.product_id] || "") && Number(made[l.product_id]) > 0);
+  async function save() {
+    if (!who.trim()) { setError("Write who made it."); return; }
+    setBusy(true); setError(""); setErrors({});
+    let setup = null;
+    for (const l of ready) {
+      try {
+        let a = attempts.get(l.product_id);
+        if (!a) {
+          setup = setup || await api.nativePrepBatchSetup(rid);
+          const recipe = (setup.recipes || []).find(r => r.id === l.recipe_version_id);
+          if (!recipe || recipe.reviewNeeded) throw new Error("This item's recipe needs review before production can be recorded.");
+          if (recipe.lines.some(x => x.source_kind === "prepared")) throw new Error("This recipe uses another prep item. Record it in Production with full details, choosing which batch was used.");
+          const tz = setup.policy?.timezone_name || DEFAULT_TIMEZONE;
+          const blank = { recipe_version_id: recipe.id, inputs: recipe.lines.map(x => ({ recipe_line_id: x.id, quantity: "", source_unit: x.source_unit, factor: x.factor, source_batch_id: null })) };
+          const batch = simpleBatch(blank, recipe, made[l.product_id], `Bulk prep sheet ${day}: ${who.trim()} made ${made[l.product_id]} ${l.source_unit}`, day, tz, undefined, { source_unit: l.source_unit, factor: l.factor });
+          const p = await api.previewNativePrepBatch(rid, batch);
+          a = attempts.start(l.product_id, { batch, expected_review_hash: p.reviewHash, reviewed: true });
+        }
+        const r = await api.saveNativePrepBatch(rid, a.body, a.key);
+        if (!r?.event?.id) throw new Error("Not confirmed. Save again to retry the same record.");
+        attempts.drop(l.product_id);
+        setDone(x => ({ ...x, [l.product_id]: `Saved: ${made[l.product_id]} ${l.source_unit} made` }));
+      } catch (e) {
+        if ([400, 403, 404, 409, 422].includes(e?.response?.status)) attempts.drop(l.product_id);
+        setErrors(x => ({ ...x, [l.product_id]: detail(e) }));
+      }
+    }
+    setBusy(false);
+  }
+  return <section className="space-y-3" aria-label={`${storeName(section.store_id)} Bulk`}>
+    <h4 className="font-semibold rounded px-3 py-2 bg-jm-surface-3">{storeName(section.store_id).toUpperCase()} BULK</h4>
+    {section.issue && <p role="alert">{section.issue}</p>}
+    {section.lines.map(l => <Line key={l.product_id} l={l} made={made[l.product_id] ?? ""} disabled={busy || !!done[l.product_id] || !!attempts.get(l.product_id)} done={done[l.product_id]}
+      onMade={v => setMade(x => ({ ...x, [l.product_id]: v }))} extra={errors[l.product_id] && <p role="alert" className="text-sm">{errors[l.product_id]}</p>} />)}
+    {!!section.not_on_sheet?.length && <p className="text-sm text-slate-400">Made on a set schedule, so on the dated Bulk list instead: {section.not_on_sheet.join(", ")}.</p>}
+    {!!section.lines.length && <div className="flex flex-wrap gap-3 items-end">
+      <Field label="Made by"><input aria-label={`Made by ${storeName(section.store_id)}`} className={tabletInput} value={who} onChange={e => setWho(e.target.value)} /></Field>
+      <button className={`${btnAcc} text-lg px-6 py-3`} disabled={busy || !ready.length} onClick={save}>{busy ? "Saving…" : `Save ${storeName(section.store_id)} made`}</button>
+    </div>}
+    {error && <p role="alert">{error}</p>}
+  </section>;
+}
+
+// Another store's Bulk: what was made goes on its Bulk request as the maker's sign-off (sent, and any
+// part kept here for them, which is still their stock), so it stays theirs until they accept it.
+function MadeForSection({ rid, day, maker, section, onSaved }) {
+  const request = section.request, open = request?.status === "requested", owner = storeName(section.store_id), here = storeName(maker);
+  const [made, setMade] = useState({}), [kept, setKept] = useState({}), [pack, setPack] = useState({}), [handoff, setHandoff] = useState("delivery"), [who, setWho] = useState("");
+  const [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const attempts = useAttempts();
+  const reset = () => attempts.drop("signoff");
+  const all = open && section.lines.length && section.lines.every(l => decimal(made[l.ordinal] ?? "") && decimal(kept[l.ordinal] || "0"));
+  const packaging = l => pack[l.ordinal] ?? (Number(made[l.ordinal]) > 0 ? `${made[l.ordinal]} ${l.source_unit}` : "");
+  async function signOff() {
+    if (!who.trim()) { setError("Write who made it."); return; }
+    setBusy(true); setError("");
+    try {
+      let a = attempts.get("signoff");
+      if (!a) {
+        const body = { request_id: request.id, handoff, note: `Bulk prep sheet: made by ${who.trim()}`,
+          lines: section.lines.map(l => ({ ordinal: l.ordinal, made: made[l.ordinal].trim(), kept: (kept[l.ordinal] || "0").trim(), ...(packaging(l).trim() ? { packaging: packaging(l).trim() } : {}) })) };
+        const p = await api.previewBulkSheetSignOff(rid, day, body);
+        a = attempts.start("signoff", p.step);
+      }
+      const r = await api.signBulkStep(rid, request.id, a.body, a.key);
+      if (!r?.request?.id) throw new Error("Not confirmed. Sign off again to retry the same sign-off.");
+      reset(); onSaved();
+    } catch (e) { if ([400, 403, 404, 409, 422].includes(e?.response?.status)) reset(); setError(detail(e)); }
+    finally { setBusy(false); }
+  }
+  const frozen = busy || !!attempts.get("signoff");
+  return <section className="space-y-3" aria-label={`${owner} Bulk made at ${here}`}>
+    <h4 className="font-semibold rounded px-3 py-2 bg-jm-accent text-jm-on-accent">{owner.toUpperCase()} BULK (made here, stays {owner}'s)</h4>
+    {section.issue && <p role="alert">{section.issue}</p>}
+    {!request && !section.issue && <p role="alert">{owner} hasn't sent its Bulk request for this run yet. These numbers are from {owner}'s Bulk count last night. {owner} sends it from its Bulk tab (Send Bulk count) before you can sign off what was made.</p>}
+    {request && <p className="text-sm">{STATUS[request.status] || request.status}</p>}
+    {section.lines.map(l => <Line key={l.ordinal} l={l} made={made[l.ordinal] ?? ""} disabled={!open || frozen} onMade={v => { reset(); setMade(x => ({ ...x, [l.ordinal]: v })); }}
+      extra={open ? <div className="flex flex-wrap gap-3 items-end">
+        <Field label={`Kept at ${here} for ${owner}`}><input aria-label={`Kept ${l.name}`} inputMode="decimal" className={`${tabletInput} w-24`} value={kept[l.ordinal] ?? "0"} disabled={frozen}
+          onChange={e => { if (!/^\d*\.?\d*$/.test(e.target.value)) return; reset(); setKept(x => ({ ...x, [l.ordinal]: e.target.value })); }} /></Field>
+        <Field label="Packaging"><input aria-label={`Packaging ${l.name}`} className={tabletInput} value={packaging(l)} disabled={frozen} placeholder="e.g. 2 × 20 qt bucket"
+          onChange={e => { reset(); setPack(x => ({ ...x, [l.ordinal]: e.target.value })); }} /></Field>
+      </div> : l.sent_base_quantity != null ? <p className="text-sm">Signed off: sent {plain(l.sent_base_quantity)} {l.base_unit} · kept here {plain(l.held_base_quantity)} {l.base_unit} · {l.packaging || "no packaging"}</p> : null} />)}
+    {open && <div className="flex flex-wrap gap-3 items-end">
+      <Field label="Handoff"><select aria-label={`Handoff ${owner}`} className={tabletInput} value={handoff} disabled={frozen} onChange={e => { reset(); setHandoff(e.target.value); }}>
+        <option value="delivery">Delivered</option><option value="pickup">Ready for pickup</option></select></Field>
+      <Field label="Made by"><input aria-label={`Made by ${owner}`} className={tabletInput} value={who} disabled={frozen} onChange={e => { reset(); setWho(e.target.value); }} /></Field>
+      <button className={`${btnAcc} text-lg px-6 py-3`} disabled={busy || !all} onClick={signOff}>{busy ? "Saving…" : attempts.get("signoff") ? "Retry the same sign-off" : `Sign off ${owner} made`}</button>
+    </div>}
+    {open && !all && <p className="text-sm text-slate-400">Enter what was made for every {owner} item, 0 for any not made.</p>}
+    {error && <p role="alert">{error}</p>}
+  </section>;
+}
+
+export function BulkPrepSheet({ rid }) {
+  const [day, setDay] = useState(() => nextRunDate()), [data, setData] = useState(null), [error, setError] = useState(""), [epoch, setEpoch] = useState(0);
+  useEffect(() => {
+    let active = true; setError("");
+    api.bulkPrepSheet(rid, day).then(d => active && setData(d)).catch(e => { if (active) { setData(null); setError(detail(e)); } });
+    return () => { active = false; };
+  }, [rid, day, epoch]);
+  const refresh = () => setEpoch(n => n + 1);
+  const store = data?.store_id || rid;
+  return <section className={`${cardCls} p-4 space-y-4`} aria-label="Bulk prep sheet">
+    <div className="flex flex-wrap gap-3 items-center justify-between bg-jm-surface-3 rounded-lg px-4 py-3">
+      <h3 className="font-bold text-lg">{storeName(store).toUpperCase()} | BULK PREP SHEET</h3>
+      <div className="flex flex-wrap gap-3 items-center">
+        <input aria-label="Bulk run date" type="date" className={inpCls} value={day} onChange={e => setDay(e.target.value)} />
+        <span className="text-sm" aria-label="Bulk par group">{bulkDayGroupLabel(day)}</span>
+        <button type="button" className={btnGhost} onClick={() => window.print()} disabled={!data}>Print paper backup</button>
+      </div>
+    </div>
+    <p className="text-sm text-slate-400">Need = par − on hand (last night's Bulk count) − on the way; nothing is recorded as on the way yet, so it is 0. Batches are whole batches of this kitchen's recipe. Enter what was actually made in each item's par unit.</p>
+    {error && <p role="alert">{error}</p>}
+    {!data && !error && <p>Loading the Bulk prep sheet…</p>}
+    {data && data.run_date === day && data.sections.map(s => s.kind === "own"
+      ? <OwnSection key={`${day}:${s.store_id}`} rid={rid} day={day} section={s} />
+      : <MadeForSection key={`${day}:${s.store_id}:${s.request?.id || "none"}:${s.request?.status || ""}`} rid={rid} day={day} maker={store} section={s} onSaved={refresh} />)}
+    {data && data.run_date === day && <PrintablePrepSheet data={data} />}
+  </section>;
+}
+
+// The paper backup: the same lines with a blank Made column, for running paper side by side.
+export function PrintablePrepSheet({ data }) {
+  return <div className="count-print-sheet hidden print:block" aria-hidden="true">
+    <div className="cps-title">{storeName(data.store_id).toUpperCase()} | BULK PREP SHEET</div>
+    <div className="cps-info"><span><b>Run</b> {data.run_date} ({bulkDayGroupLabel(data.run_date)})</span><span><b>Made by</b> ____________________</span></div>
+    <p className="cps-how">Need = par − on hand (last night's Bulk count) − on the way. Batches are whole recipe batches. Write what was actually made, then enter it in the app.</p>
+    <table className="cps-table"><thead><tr><th>Item</th><th>Store</th><th>Par</th><th>On hand</th><th>Need</th><th>Batches</th><th>Made</th></tr></thead>
+      <tbody>{data.sections.flatMap(s => [<tr key={`h:${s.store_id}`} className="cps-section"><td colSpan={7}>{storeName(s.store_id).toUpperCase()} BULK</td></tr>,
+        ...s.lines.map(l => <tr key={`${s.store_id}:${l.product_id}`}><td><b>{l.name}</b></td><td>{storeName(l.store_id)}</td>
+          <td>{l.par != null ? `${plain(l.par)} ${l.source_unit}` : "—"}</td><td>{shown(l.on_hand_quantity, l.on_hand_base_quantity, l)}</td>
+          <td>{shown(l.need_quantity, l.need_base_quantity, l)}</td><td className="cps-center">{l.batches != null ? plain(l.batches) : "—"}</td><td>_______ <small>{l.source_unit || l.base_unit}</small></td></tr>)])}</tbody></table>
+    <p className="cps-foot">Paper backup for the app's Bulk prep sheet.</p>
+  </div>;
+}

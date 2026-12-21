@@ -1,0 +1,93 @@
+"""Tablet Bulk Prep Sheet: both stores' Bulk for one run, need and whole batches, and the made sign-off."""
+import os
+import unittest
+from decimal import Decimal as D
+from uuid import uuid4
+
+from pydantic import ValidationError
+
+import bulk_prep_sheet as sheet
+
+
+class SheetModelTests(unittest.TestCase):
+    def test_need_is_par_minus_on_hand_in_whole_batches(self):
+        # Par 5 gal at 128 fl oz per gal, 200 fl oz on hand: 440 fl oz needed, three 160 fl oz batches.
+        m = sheet.line_math(D(640), D(200), D(160), D(128))
+        self.assertEqual((m['need_base_quantity'], m['batches'], m['plan_base_quantity'], m['incoming_base_quantity']), (D(440), D(3), D(480), D(0)))
+        self.assertEqual((m['need_quantity'], m['plan_quantity'], m['batch_yield']), (D('3.4375'), D('3.75'), D('1.25')))
+        # Over par: nothing to make.
+        self.assertEqual((sheet.line_math(D(5), D(9), D(48), D(1))['need_base_quantity'], sheet.line_math(D(5), D(9), D(48), D(1))['batches']), (D(0), D(0)))
+        # Another store's request is already par minus its count.
+        self.assertEqual(sheet.line_math(None, None, D(48), D(1), D(49))['batches'], D(2))
+
+    def test_made_lines(self):
+        sheet.MadeLine(ordinal=1, made='2.5', kept='0.5', packaging='2 buckets')
+        for bad in (dict(made='1', kept='2'), dict(made='-1'), dict(made='1', extra='x')):
+            with self.assertRaises(ValidationError): sheet.MadeLine(ordinal=1, **bad)
+        self.assertIsNone(sheet.exact12(D('1e-13')))
+        self.assertEqual(sheet.exact12(D('1.5')), D('1.500000000000'))
+
+
+import test_bulk_supply as supply
+
+RUN = supply.RUN  # a Friday: weekend pars
+
+
+@unittest.skipUnless(os.getenv('NATIVE_PURCHASE_TEST_DSN'), 'Disposable PostgreSQL required')
+class BulkPrepSheetDatabaseTests(supply.BulkSupplyDatabaseTests):
+    """In this fixture Bert's is the Bulk kitchen and makes Rudd's Bulk (MAKERS is patched)."""
+    for _name in [n for n in dir(supply.BulkSupplyDatabaseTests) if n.startswith('test_')]:
+        locals()[_name] = None
+    del _name
+
+    async def sheet(self, store='berts', day=RUN):
+        return await self.catalog.get(f'/api/pg/purchases/{store}/bulk-prep-sheet/{day}')
+
+    async def sign_off(self, body):
+        return await self.catalog.post(f'/api/pg/purchases/berts/bulk-prep-sheet/{RUN}/sign-off-preview', json=body)
+
+    async def test_sheet_lists_both_stores_with_par_on_hand_need_and_batches(self):
+        empty = await self.sheet(); self.assertEqual(empty.status_code, 200, empty.text)
+        own, other = empty.json()['sections']
+        self.assertEqual((own['store_id'], own['kind'], other['store_id'], other['kind']), ('berts', 'own', 'rudds', 'made_for'))
+        self.assertIn('No Bulk count', own['issue']); self.assertIn('not zero', own['lines'][0]['issue'])
+        self.assertIn('no Bulk request', other['issue'])
+        await self.prep_count('2')
+        count = await self.rudds_count('12')
+        data = (await self.sheet()).json()
+        self.assertEqual((data['day_group'], data['incoming_rule']), ('weekend', 'none_recorded'))
+        own, other = data['sections']
+        mine = own['lines'][0]
+        # The maker's own: par 5, 2 on hand, 3 needed, one 48 lb batch.
+        self.assertEqual([D(mine[k]) for k in ('par', 'on_hand_base_quantity', 'need_base_quantity', 'batches', 'plan_base_quantity')], [D(5), D(2), D(3), D(1), D(48)])
+        self.assertIsNone(mine['issue'])
+        # Rudd's, before its request is sent: what the request would ask from last night's count.
+        self.assertIsNone(other['request']); self.assertEqual(other['count']['id'], str(count))
+        theirs = other['lines'][0]
+        self.assertEqual((theirs['store_id'], theirs['ordinal']), ('rudds', 1))
+        self.assertEqual([D(theirs[k]) for k in ('par', 'on_hand_base_quantity', 'need_base_quantity', 'batches')], [D(30), D(12), D(18), D(1)])
+        sent = await self.scheduled(count)
+        other = (await self.sheet()).json()['sections'][1]
+        self.assertEqual((other['request']['id'], other['request']['status']), (sent['id'], 'requested'))
+        self.assertEqual([D(other['lines'][0][k]) for k in ('need_base_quantity', 'batches')], [D(18), D(1)])
+        # Only on a run day, and only where the Bulk is made.
+        self.assertEqual((await self.sheet(day='2026-10-08')).status_code, 422)
+        self.assertEqual((await self.sheet(store='rudds')).status_code, 422)
+
+    async def test_made_for_another_store_signs_off_through_bulk_supply(self):
+        sent = await self.scheduled(await self.rudds_count('12'))
+        body = dict(request_id=sent['id'], handoff='delivery', note='Invented Bulk cook',
+                    lines=[dict(ordinal=1, made='20', kept='2', packaging='4 x 5 lb bags')])
+        for bad in (body | {'lines': []}, body | {'lines': [dict(ordinal=2, made='1', packaging='x')]}, body | {'lines': [dict(ordinal=1, made='1')]},
+                    body | {'lines': [dict(ordinal=1, made='1', kept='2', packaging='x')]}):
+            self.assertEqual((await self.sign_off(bad)).status_code, 422)
+        self.assertEqual((await self.sign_off(body | {'request_id': str(uuid4())})).status_code, 404)
+        p = await self.sign_off(body); self.assertEqual(p.status_code, 200, p.text)
+        step = p.json()['step']
+        self.assertEqual((step['action'], D(step['lines'][0]['base_quantity']), D(step['lines'][0]['held_base_quantity']), step['lines'][0]['packaging']),
+                         ('fulfill', D(18), D(2), '4 x 5 lb bags'))
+        done = await self.step('berts', sent['id'], step); self.assertEqual(done.status_code, 200, done.text)
+        self.assertEqual(done.json()['request']['status'], 'sent')
+        line = (await self.sheet()).json()['sections'][1]['lines'][0]
+        self.assertEqual((D(line['sent_base_quantity']), D(line['held_base_quantity'])), (D(18), D(2)))
+        self.assertEqual((await self.sign_off(body)).status_code, 409)

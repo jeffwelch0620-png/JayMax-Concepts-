@@ -1,0 +1,221 @@
+"""Tablet Bulk Prep Sheet (Jeff 2026-12-21): one page for the Bulk kitchen on a Tuesday or Friday run.
+Every Bulk item it makes, for itself and for the stores it makes for (Bert's at Rudd's), each line tagged
+with its store: this run's par (Tuesday: weekday par, Friday: weekend par, or the store's daily pars),
+on hand from that store's latest Bulk count the night before, need = max(0, par - on hand - on the way),
+and whole batches of the maker's recipe. Read only: what was made is saved through the existing flows,
+production batches for the maker's own Bulk and the Bulk supply sign-off for another store's request
+(bulk_supply.py), so Bert's stock made at Rudd's stays Bert's. The sign-off preview here only turns the
+amounts entered in each item's par unit into that sign-off's exact base amounts. No stock writes."""
+from datetime import date
+from decimal import Decimal, localcontext
+from typing import Literal
+from uuid import UUID
+
+from fastapi import HTTPException, Request
+from pydantic import Field, field_validator, model_validator
+import bulk_supply as bulk
+import prep_day_tasks as day_tasks
+import prep_mapping as mapping
+import prep_planning as planning
+from purchase_api import serial
+
+# What is already on its way to a store before this run. Nothing is recorded as on its way yet (the
+# dated Bulk run and the scheduled request use the same rule, prep_day_tasks.preview: I = 0), so a
+# line's need is par minus on hand, the same amount the store's Bulk request asks for.
+INCOMING_RULE = 'none_recorded'
+STEP = Decimal('0.000000000001')
+
+
+def exact12(value):
+    """The value if it fits the sign-off's 12 decimal places exactly, else None."""
+    with localcontext() as ctx:
+        ctx.prec = 100
+        fitted = value.quantize(STEP)
+        return fitted if fitted == value else None
+
+
+def line_math(target_base, on_hand_base, batch_base, factor, requested_base=None):
+    """need = max(0, T - H - I) in base units, then whole batches of the recipe yield r: ceil(need / r).
+    A request from another store is already par minus its count (I = 0), so its need is the request."""
+    incoming = Decimal(0)
+    if requested_base is None:
+        plan = day_tasks.batch_plan(target_base, on_hand_base, incoming, batch_base)
+    else:
+        plan = day_tasks.batch_plan(Decimal(0), Decimal(0), incoming, batch_base, requested_base)
+    src = lambda v: day_tasks.exact_source_quantity(v, factor) if v is not None else None
+    return {'incoming_base_quantity': incoming, 'need_base_quantity': plan['need'], 'need_quantity': src(plan['need']),
+            'batch_base_yield': batch_base, 'batch_yield': src(batch_base), 'batches': plan['batches'],
+            'plan_base_quantity': plan['planned_base'], 'plan_quantity': src(plan['planned_base'])}
+
+
+def blank_math():
+    return dict.fromkeys(('incoming_base_quantity', 'need_base_quantity', 'need_quantity', 'batch_base_yield', 'batch_yield',
+                          'batches', 'plan_base_quantity', 'plan_quantity'))
+
+
+def to_par(plans):
+    """Active to-par Bulk plans; items made on a fixed schedule stay on the dated Bulk list."""
+    return [p for p in plans if p['active'] and p['track'] == 'bulk' and p['schedule'] == 'daily'], \
+        [p for p in plans if p['active'] and p['track'] == 'bulk' and p['schedule'] != 'daily']
+
+
+async def own_section(conn, store, day, setup):
+    products = {p['product_id']: p for p in setup['products']}
+    profiles = {p['id']: p for p in setup['unitProfiles']}
+    recipes = {r['id']: r for r in setup['recipes']}
+    plans, fixed = to_par(setup['plans'])
+    available = await day_tasks.counts(conn, store, day, 'bulk')
+    count = dict(available[0]) if available else None
+    counted = {}
+    if count:
+        counted = {str(l['product_id']): l['base_quantity'] for l in await conn.fetch(
+            'SELECT product_id, base_quantity FROM prep_inventory.count_observations WHERE event_id=$1', count['id'])}
+    lines = []
+    for p in sorted(plans, key=lambda p: products[p['product_id']]['name'].casefold()):
+        product = products[p['product_id']]
+        profile, recipe = profiles.get(p['unit_profile_id']), recipes.get(p['recipe_version_id'])
+        line = {'store_id': store, 'product_id': p['product_id'], 'name': product['name'], 'base_unit': product['base_unit'],
+                'planning_version_id': p['id'], 'recipe_version_id': p['recipe_version_id'], 'unit_profile_id': p['unit_profile_id'],
+                'source_unit': profile['source_unit'] if profile else None, 'factor': None, 'par': None, 'par_base_quantity': None,
+                'on_hand_base_quantity': None, 'on_hand_quantity': None, 'issue': None, **blank_math()}
+        lines.append(line)
+        if p['reviewNeeded'] or not profile or not recipe:
+            line['issue'] = 'Review this Bulk plan, its recipe or unit before prepping it'; continue
+        factor = Decimal(str(profile['base_units_per_source_unit']))
+        target = day_tasks.bulk_run_target(p, day, setup['bulk_par_mode'])
+        line.update(factor=factor, par=target, par_base_quantity=mapping.times(target, factor) if target is not None else None)
+        if target is None:
+            line['issue'] = 'Enter daily pars for this Bulk item; this store uses daily Bulk pars'; continue
+        if p['product_id'] not in counted:
+            line['issue'] = 'Not in last night\'s Bulk count; a missing count is not zero'; continue
+        on_hand = counted[p['product_id']]
+        line.update(on_hand_base_quantity=on_hand, on_hand_quantity=day_tasks.exact_source_quantity(on_hand, factor),
+                    **line_math(mapping.times(target, factor), on_hand, Decimal(str(recipe['usable_base_yield'])), factor))
+    return {'store_id': store, 'kind': 'own', 'count': {k: count[k] for k in ('id', 'business_date', 'performed_at', 'timezone_name')} if count else None,
+            'request': None, 'issue': None if count else 'No Bulk count from the night before this run. Count Bulk items first.',
+            'lines': lines, 'not_on_sheet': sorted(products[p['product_id']]['name'] for p in fixed)}
+
+
+async def live_request(conn, requester, maker, day):
+    ident = await conn.fetchval('''SELECT r.id FROM prep_inventory.bulk_requests r WHERE r.store_id=$1 AND r.maker_store_id=$2 AND r.run_date=$3
+        AND r.kind='scheduled' AND NOT EXISTS(SELECT 1 FROM prep_inventory.bulk_events e WHERE e.request_id=r.id AND e.action='cancel')''', requester, maker, day)
+    return await bulk.one(conn, ident) if ident else None
+
+
+async def made_for_section(conn, requester, maker, day, setup):
+    """Another store's Bulk made here: its sent request for this run, or, until it is sent, what that
+    request would ask (its Bulk plans and last night's Bulk count only, as the request itself carries)."""
+    yields = {}
+    recipes = {r['id']: r for r in setup['recipes']}
+    for p in to_par(setup['plans'])[0]:
+        recipe = recipes.get(p['recipe_version_id'])
+        if recipe and not p['reviewNeeded']: yields[p['product_id']] = Decimal(str(recipe['usable_base_yield']))
+    section = {'store_id': requester, 'kind': 'made_for', 'count': None, 'request': None, 'issue': None, 'lines': [], 'not_on_sheet': []}
+    request = await live_request(conn, requester, maker, day)
+    if request:
+        section['request'] = {k: request[k] for k in ('id', 'status', 'count_event_id', 'note', 'created_at')}
+        rows = request['lines']
+    else:
+        available = await day_tasks.counts(conn, requester, day, 'bulk')
+        if not available:
+            section['issue'] = 'No Bulk count from the night before this run, and no Bulk request sent yet.'
+            return section
+        section['count'] = {k: available[0][k] for k in ('id', 'business_date', 'performed_at', 'timezone_name')}
+        try:
+            preview = await bulk.preview(conn, requester, bulk.RequestIn(run_date=day, kind='scheduled', count_event_id=available[0]['id'], note='Bulk prep sheet'))
+        except HTTPException as e:
+            section['issue'] = e.detail
+            return section
+        rows = preview['review']['lines']
+    for l in rows:
+        factor = Decimal(str(l['factor']))
+        requested, on_hand, target = Decimal(str(l['requested_base_quantity'])), Decimal(str(l['counted_base_quantity'])), Decimal(str(l['target_par']))
+        line = {'store_id': requester, 'product_id': l['product_id'], 'maker_product_id': l['maker_product_id'], 'ordinal': l['ordinal'], 'name': l['name'],
+                'base_unit': l['base_unit'], 'source_unit': l['source_unit'], 'factor': factor, 'par': target, 'par_base_quantity': mapping.times(target, factor),
+                'on_hand_base_quantity': on_hand, 'on_hand_quantity': day_tasks.exact_source_quantity(on_hand, factor), 'issue': None, **blank_math()}
+        for k in ('sent_base_quantity', 'held_base_quantity', 'packaging', 'accepted_base_quantity'):
+            if k in l: line[k] = l[k]
+        batch = yields.get(l['maker_product_id'])
+        if batch is None:
+            line['issue'] = 'Review the Bulk plan and recipe for this item here before prepping it'
+            line.update(incoming_base_quantity=Decimal(0), need_base_quantity=requested, need_quantity=day_tasks.exact_source_quantity(requested, factor))
+        else:
+            line.update(line_math(None, None, batch, factor, requested))
+        section['lines'].append(line)
+    return section
+
+
+async def read(conn, store, day):
+    await bulk.ready(conn)
+    if store in bulk.MAKERS: raise HTTPException(422, 'This location\'s Bulk is made at another store; open the Bulk prep sheet there')
+    group = day_tasks.bulk_day_group(day)
+    if group is None: raise HTTPException(422, 'Bulk runs are on Tuesday or Friday')
+    setup = await planning.setup(conn, store)
+    sections = [await own_section(conn, store, day, setup)]
+    for requester in sorted(s for s, m in bulk.MAKERS.items() if m == store):
+        sections.append(await made_for_section(conn, requester, store, day, setup))
+    return serial({'store_id': store, 'run_date': day, 'day_group': group, 'par_mode': setup['bulk_par_mode'], 'incoming_rule': INCOMING_RULE,
+                   'sections': sections})
+
+
+class MadeLine(mapping.Strict):
+    ordinal: int = Field(gt=0)
+    made: Decimal = Field(ge=0, max_digits=28, decimal_places=12)  # in the request line's par unit
+    kept: Decimal = Field(default=Decimal(0), ge=0, max_digits=28, decimal_places=12)  # of it, held here for the owner
+    packaging: str | None = Field(default=None, min_length=1, max_length=500)
+
+    @field_validator('made', 'kept')
+    @classmethod
+    def finite(cls, value):
+        if not value.is_finite(): raise ValueError('Use a finite decimal')
+        return value
+
+    @model_validator(mode='after')
+    def within(self):
+        if self.kept > self.made: raise ValueError('What stays here is part of what was made')
+        return self
+
+
+class SignOffIn(mapping.Strict):
+    request_id: UUID
+    handoff: Literal['delivery', 'pickup']
+    note: str = Field(min_length=1, max_length=2000)
+    lines: list[MadeLine] = Field(min_length=1, max_length=500)
+
+
+async def sign_off_preview(conn, store, day, body):
+    """The exact Bulk supply 'fulfill' sign-off for what was made, from amounts in each line's par unit.
+    The caller sends it unchanged to bulk-requests/{id}/steps, which checks it again."""
+    await bulk.ready(conn)
+    found = await conn.fetchval('SELECT 1 FROM prep_inventory.bulk_requests WHERE id=$1 AND maker_store_id=$2 AND run_date=$3 AND kind=$4',
+                                body.request_id, store, day, 'scheduled')
+    if not found: raise HTTPException(404, 'No Bulk request for this run is made here')
+    request = await bulk.one(conn, body.request_id)
+    if request['status'] != 'requested': raise HTTPException(409, 'This Bulk request was already signed off or cancelled')
+    rows = {l['ordinal']: l for l in request['lines']}
+    if sorted(l.ordinal for l in body.lines) != sorted(rows): raise HTTPException(422, 'Enter what was made for every requested item, 0 for any not made')
+    lines = []
+    for l in sorted(body.lines, key=lambda l: l.ordinal):
+        row = rows[l.ordinal]
+        if row['factor'] is None: raise HTTPException(409, 'This request has no par unit to convert from')
+        factor = Decimal(str(row['factor']))
+        sent, held = exact12(mapping.times(l.made - l.kept, factor)), exact12(mapping.times(l.kept, factor))
+        if sent is None or held is None: raise HTTPException(422, f"{row['name']}: that amount can't be kept exactly in {row['base_unit']}; sign off in the Bulk supply panel")
+        if sent + held > 0 and not l.packaging: raise HTTPException(422, f"{row['name']}: sign off the packaging of each item made")
+        lines.append({'ordinal': l.ordinal, 'base_quantity': sent, 'held_base_quantity': held, **({'packaging': l.packaging} if l.packaging else {})})
+    step = {'action': 'fulfill', 'handoff': body.handoff, 'note': body.note, 'lines': lines}
+    bulk.StepIn(**step)  # the same shape the sign-off route takes
+    return serial({'request_id': body.request_id, 'step': step})
+
+
+def install_routes(router, context):
+    @router.get('/{store_id}/bulk-prep-sheet/{day}')
+    async def read_sheet(store_id: str, day: date, request: Request):
+        _, pool = await context(request, store_id)
+        async with pool.acquire() as conn, conn.transaction(isolation='repeatable_read', readonly=True): return await read(conn, store_id, day)
+
+    # Signing off what was made for another store is the maker's step (backend/positions.py bulk_fulfill).
+    @router.post('/{store_id}/bulk-prep-sheet/{day}/sign-off-preview')
+    async def preview_sign_off(store_id: str, day: date, body: SignOffIn, request: Request):
+        _, pool = await context(request, store_id, True, require='bulk_fulfill')
+        async with pool.acquire() as conn, conn.transaction(isolation='repeatable_read', readonly=True): return await sign_off_preview(conn, store_id, day, body)
