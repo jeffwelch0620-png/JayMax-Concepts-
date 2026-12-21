@@ -36,6 +36,7 @@ DATABASE_CASES = (
  ('staff_login','StaffLoginDatabaseTests','test_a_cook_reports_a_shortage_to_the_shift_leader'),
  ('staff_login','StaffLoginDatabaseTests','test_a_retried_pin_issue_replays'),
  ('staff_login','StaffLoginDatabaseTests','test_pins_can_be_issued_before_sign_in_is_switched_on'),
+ ('staff_login','StaffLoginDatabaseTests','test_a_night_manager_signs_in_with_a_pin_and_saves_their_stores_nightly_count'),
  ('staff_login','StaffLoginDatabaseTests','test_a_retried_first_pin_change_signs_in_instead_of_counting_as_wrong'),
  ('stations','StationDatabaseTests','test_a_cooks_queue_follows_their_station_and_named_assignments_win'),
  ('stations','StationDatabaseTests','test_every_stint_is_kept_and_one_station_at_a_time'),

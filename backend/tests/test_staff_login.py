@@ -9,6 +9,7 @@ from pydantic import ValidationError
 
 import deployment_readiness
 import positions
+import prep_observations
 import server
 import staff_login
 
@@ -55,6 +56,28 @@ class StaffLoginModelTests(unittest.TestCase):
         for path in ('/invoices/berts', '/items/berts', '/staff/berts/members', f'/staff/berts/members/{uuid4()}/pin',
                      '/staff/berts/pin', '/staff/berts/verify', '/purchases/berts/stations/board/2026-10-08'):
             self.assertFalse(server.PERSONAL_STAFF_ROUTE.fullmatch(path), path)
+
+    def test_a_night_managers_session_opens_only_its_own_stores_nightly_count(self):
+        night = {'kind': 'staff', 'duty': 'night_manager', 'store': 'berts'}
+        allowed = (('GET', '/purchases/berts/prep-observations/setup'), ('POST', '/purchases/berts/prep-observations/count/preview'),
+                   ('POST', '/purchases/berts/prep-observations/count'))
+        for method, path in allowed:
+            self.assertTrue(staff_login.night_count_request(night, method, path), path)
+            self.assertFalse(staff_login.night_count_request(night | {'store': 'rudds'}, method, path), path)    # another store
+            for duty in ('cook', 'prep_tablet', 'owner_admin', None):
+                self.assertFalse(staff_login.night_count_request(night | {'duty': duty}, method, path), (duty, path))
+            self.assertFalse(staff_login.night_count_request({'role': 'manager', 'duty': 'night_manager', 'store': 'berts'}, method, path))
+        for method, path in (('POST', '/purchases/berts/prep-observations/setup'), ('GET', '/purchases/berts/prep-observations/count'),
+                             ('POST', '/purchases/berts/prep-observations/waste'), ('POST', '/purchases/berts/prep-observations/waste/preview'),
+                             ('POST', f'/purchases/berts/prep-observations/count/{uuid4()}/changes'), ('POST', '/purchases/berts/prep-count-zones'),
+                             ('GET', f'/purchases/berts/prep-observations/count/{uuid4()}/history'), ('GET', '/purchases/berts/capabilities'),
+                             ('GET', '/purchases/berts/prep-observations/setup/extra')):
+            self.assertFalse(staff_login.night_count_request(night, method, path), (method, path))
+
+    def test_the_roster_roles_match_the_migration(self):
+        sql = (server.ROOT_DIR.parent / 'migrations/20261221_staff_roster_roles.sql').read_text(encoding='utf-8')
+        self.assertIn("CHECK (role IN ('cook', 'owner_admin', 'night_manager', 'prep_tablet'))", sql)
+        self.assertEqual(staff_login.ROLES, ('cook', 'owner_admin', 'night_manager', 'prep_tablet'))
 
     def test_a_staff_session_acts_only_as_its_own_person(self):
         me, other = uuid4(), uuid4()
@@ -260,6 +283,72 @@ class StaffLoginDatabaseTests(staff.StaffTaskTests):
         with patch.dict(os.environ, {'STAFF_PERSONAL_LOGIN_ENABLED': 'false'}):
             shared = await self.portal.post('/api/pg/staff/berts/shortages', json=body | {'pin': '4826'}, headers={'Idempotency-Key': str(uuid4())})
             self.assertEqual(shared.status_code, 403)
+
+    async def count_body(self):
+        async with self.pool.acquire() as c:
+            rows = await c.fetch('''SELECT DISTINCT ON(v.product_id) v.id,u.id AS profile_id FROM prep_inventory.product_versions v
+                JOIN prep_inventory.unit_profiles u ON u.product_version_id=v.id WHERE v.store_id='berts' ORDER BY v.product_id,v.revision DESC,u.revision DESC''')
+        return {'performed_at': '2026-10-08T22:30:00-04:00', 'business_date': '2026-10-08', 'timezone_name': 'America/New_York',
+                'calendar_date_confirmed': True, 'note': 'Invented closing count', 'complete_scope_confirmed': True,
+                'lines': [{'product_version_id': str(r['id']), 'profile_id': str(r['profile_id']), 'quantity': '3',
+                           'evidence': 'Invented closing count'} for r in rows]}
+
+    async def roster_role(self, member, role, active=True):
+        return await self.portal.put(f'/api/pg/staff/berts/members/{member}', headers={'Authorization': 'Bearer ' + self.owner},
+                                     json={'name': 'Invented cook A', 'role': role, 'active': active})
+
+    async def test_a_night_manager_signs_in_with_a_pin_and_saves_their_stores_nightly_count(self):
+        self.assertEqual((await self.roster_role(self.member, 'night_manager')).status_code, 503)   # roles awaiting the migration
+        async with self.pool.acquire() as c:
+            await c.execute((staff.fixtures.fixtures.fixtures.recovery.counts.native.ROOT / 'migrations/20261221_staff_roster_roles.sql').read_text(encoding='utf-8'))
+        changed = await self.roster_role(self.member, 'night_manager')
+        self.assertEqual((changed.status_code, changed.json()['role']), (200, 'night_manager'), changed.text)
+        self.assertEqual((await self.roster_role(self.member, 'manager')).status_code, 400)
+        self.assertEqual((await self.issue(self.member, '4821')).status_code, 200)
+        done = await self.sign_in(self.member, '4821', '7350')
+        self.assertEqual((done.status_code, done.json()['duty']), (200, 'night_manager'), done.text)
+        auth = {'Authorization': 'Bearer ' + done.json()['token']}
+        base = '/api/pg/purchases/berts/prep-observations'
+        setup = await self.portal.get(base + '/setup', headers=auth)
+        self.assertEqual(setup.status_code, 200, setup.text)
+        # Only what the count sheet reads: no observation journal, lots or raw items.
+        self.assertEqual(set(setup.json()), set(prep_observations.COUNT_SHEET))
+        self.assertTrue(setup.json()['products'])
+        full = await self.portal.get(base + '/setup', headers={'Authorization': 'Bearer ' + self.owner})
+        self.assertIn('events', full.json())
+        body = await self.count_body()
+        review = await self.portal.post(base + '/count/preview', json=body, headers=auth)
+        self.assertEqual(review.status_code, 200, review.text)
+        key = str(uuid4())
+        save = lambda: self.portal.post(base + '/count', headers=auth | {'Idempotency-Key': key},
+                                        json={'body': body, 'expected_review_hash': review.json()['reviewHash'], 'reviewed': True})
+        saved = await save()
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(saved.json()['event']['recorded_by'], f'member:{self.member}')
+        self.assertTrue((await save()).json()['replayed'])
+        self.assertEqual(set((await self.portal.get(base + '/setup', headers=auth)).json()), set(prep_observations.COUNT_SHEET))   # their own count isn't listed either
+        # Only the count: never waste, corrections, zones, other stores or manager screens.
+        event = saved.json()['event']['id']
+        for method, path, payload in (('post', base + '/waste/preview', {}), ('post', f'{base}/count/{event}/change-preview', {}),
+                                      ('get', f'{base}/count/{event}/history', None), ('post', '/api/pg/purchases/berts/prep-count-zones', {}),
+                                      ('get', '/api/pg/purchases/rudds/prep-observations/setup', None), ('get', '/api/pg/purchases/berts/capabilities', None),
+                                      ('get', '/api/pg/staff/berts/members', None), ('get', '/api/pg/items/berts', None)):
+            sent = getattr(self.portal, method)(path, headers=auth | {'Idempotency-Key': str(uuid4())}, **({'json': payload} if payload is not None else {}))
+            self.assertEqual((await sent).status_code, 403, path)
+        # A cook's session doesn't open the count, and moving the night manager back to cook ends theirs.
+        cook = await self.signed_in(self.other_member, temporary='4822', own='7351')
+        self.assertEqual((await self.portal.get(base + '/setup', headers={'Authorization': 'Bearer ' + cook})).status_code, 403)
+        self.assertEqual((await self.roster_role(self.member, 'cook')).status_code, 200)
+        self.assertEqual((await self.portal.get(base + '/setup', headers=auth)).status_code, 401)
+        # Changing the role back doesn't revive the old sign-in: it ended for good.
+        self.assertEqual((await self.roster_role(self.member, 'night_manager')).status_code, 200)
+        self.assertEqual((await self.portal.get(base + '/setup', headers=auth)).status_code, 401)
+        async with self.pool.acquire() as c:
+            self.assertEqual(await c.fetchval('SELECT end_reason FROM prep_inventory.staff_sessions WHERE staff_member_id=$1', self.member), 'role_changed')
+        self.assertEqual((await self.roster_role(self.member, 'cook')).status_code, 200)
+        again = await self.sign_in(self.member, '7350')
+        self.assertEqual((again.status_code, again.json()['duty']), (200, 'cook'))
+        self.assertEqual((await self.portal.get(base + '/setup', headers={'Authorization': 'Bearer ' + again.json()['token']})).status_code, 403)
 
     async def test_a_retried_pin_issue_replays(self):
         key = str(uuid4())

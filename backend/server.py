@@ -271,7 +271,7 @@ async def collaboration_security(request: Request, call_next):
         return JSONResponse({"detail": "Location access denied"}, status_code=403)
     role = user.get("role")
     personal = user.get("kind") == "staff"
-    if personal and not PERSONAL_STAFF_ROUTE.fullmatch(route_path):
+    if personal and not (PERSONAL_STAFF_ROUTE.fullmatch(route_path) or staff_login.night_count_request(user, request.method, route_path)):
         return JSONResponse({"detail": "Signed-in staff can use the employee screens only"}, status_code=403)
     if route_path.startswith(OWNER_PATHS) and role != "owner":
         return JSONResponse({"detail": "Owner role required"}, status_code=403)
@@ -5496,18 +5496,23 @@ def _pg_validate_staff_member(body):
     name = body.name.strip()
     if not name:
         raise HTTPException(400, "Name is required")
-    if body.role not in ("owner_admin", "cook"):
-        raise HTTPException(400, "Role must be owner_admin or cook")
+    if body.role not in staff_login.ROLES:
+        raise HTTPException(400, "Role must be cook, owner_admin, night_manager or prep_tablet")
     return name
+
+_ROLES_AWAITING = "The night manager and prep tablet roles are awaiting setup (migrations/20261221_staff_roster_roles.sql)"
 
 @pg_router.post("/staff/{store_id}/members")
 async def pg_create_staff_member(store_id: str, body: PgStaffMemberIn, request: Request):
     check_store_id(store_id)
     _require_manager(request)
     name = _pg_validate_staff_member(body)
-    row = await db_pg.pool().fetchrow(
-        "INSERT INTO staff_members (store_id, name, role, active) VALUES ($1,$2,$3,$4) RETURNING *",
-        store_id, name, body.role, body.active)
+    try:
+        row = await db_pg.pool().fetchrow(
+            "INSERT INTO staff_members (store_id, name, role, active) VALUES ($1,$2,$3,$4) RETURNING *",
+            store_id, name, body.role, body.active)
+    except asyncpg.CheckViolationError:
+        raise HTTPException(503, _ROLES_AWAITING)
     return _pg_staff_member_to_api(row)
 
 @pg_router.put("/staff/{store_id}/members/{staff_id}")
@@ -5516,14 +5521,22 @@ async def pg_update_staff_member(store_id: str, staff_id: uuid.UUID, body: PgSta
     _require_manager(request)
     name = _pg_validate_staff_member(body)
     async with db_pg.pool().acquire() as conn, conn.transaction():
-        row = await conn.fetchrow(
-            "UPDATE staff_members SET name=$3, role=$4, active=$5 WHERE id=$1 AND store_id=$2 RETURNING *",
-            staff_id, store_id, name, body.role, body.active)
+        before = await conn.fetchval("SELECT role FROM staff_members WHERE id=$1 AND store_id=$2 FOR UPDATE", staff_id, store_id)
+        try:
+            row = await conn.fetchrow(
+                "UPDATE staff_members SET name=$3, role=$4, active=$5 WHERE id=$1 AND store_id=$2 RETURNING *",
+                staff_id, store_id, name, body.role, body.active)
+        except asyncpg.CheckViolationError:
+            raise HTTPException(503, _ROLES_AWAITING)
         if not row:
             raise HTTPException(404, "Staff member not found")
-        # Deactivation ends personal sign-ins for good; reactivating needs a fresh sign-in.
-        if not body.active and await staff_login.installed(conn):
-            await staff_login.end_sessions(conn, staff_id, 'deactivated')
+        # Deactivation ends personal sign-ins for good; reactivating needs a fresh sign-in. So does a new
+        # role: changing it back later never revives the old session or what its role opened.
+        if await staff_login.installed(conn):
+            if not body.active:
+                await staff_login.end_sessions(conn, staff_id, 'deactivated')
+            elif before != body.role and await staff_login.roles_installed(conn):
+                await staff_login.end_sessions(conn, staff_id, 'role_changed')
     return _pg_staff_member_to_api(row)
 
 @pg_router.delete("/staff/{store_id}/members/{staff_id}")
@@ -5970,6 +5983,12 @@ def _purchase_actor(request, store_id, write, require=None):
     user = _decode_token(token) if token else None
     if not user:
         raise HTTPException(401, 'Authentication required')
+    if user.get('kind') == 'staff':
+        # A night manager's name + PIN session reads and saves its own store's nightly count, nothing else here.
+        if require or not staff_login.night_count_request(user, request.method, request.scope['path'].removeprefix('/api/pg')) \
+                or user.get('store') != store_id:
+            raise HTTPException(403, 'Signed-in staff can use the employee screens only')
+        return user['sub']
     role = user.get('role')
     if role not in ('owner', 'manager', 'readonly') or (write and role == 'readonly'):
         raise HTTPException(403, 'Purchase review requires manager or owner access')

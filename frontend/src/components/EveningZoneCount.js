@@ -125,16 +125,22 @@ export function ZoneCountForm({ setup, track, onPreview, onSave, now }) {
   </section>;
 }
 
-export function EveningZoneCount({ rid, track }) {
+// staff: a night manager signed in with name + PIN. They count and save with their own sign-in; zones
+// stay a manager's job.
+export function EveningZoneCount({ rid, track, staff = false }) {
   const [setup, setSetup] = useState(null), [error, setError] = useState(""), [epoch, setEpoch] = useState(0), [editing, setEditing] = useState(false);
+  const read = staff ? api.staffNightCountSetup : api.nativePrepObservationSetup;
+  const onPreview = b => staff ? api.staffNightCountPreview(rid, b) : api.previewNativePrepObservation(rid, "count", b);
+  const onSave = (b, k) => staff ? api.staffNightCountSave(rid, b, k) : api.saveNativePrepObservation(rid, "count", b, k);
   useEffect(() => {
     let active = true; setSetup(null); setError("");
-    api.nativePrepObservationSetup(rid).then(d => active && setSetup(d)).catch(e => active && setError(detail(e)));
+    Promise.resolve().then(() => read(rid)).then(d => active && setSetup(d)).catch(e => active && setError(detail(e)));
     return () => { active = false; };
-  }, [rid, epoch]);
+  }, [rid, epoch]); // eslint-disable-line react-hooks/exhaustive-deps
   if (error) return <p role="alert">{error}</p>;
   if (!setup) return <p>Loading evening count…</p>;
   if (!setup.zoneLayout && !setup.proposedZoneLayout) return <p>Count zones are awaiting setup on this server.</p>;
+  if (staff && !setup.zoneLayout) return <p role="status">The count zones aren't set up yet. Ask a manager to set them up under Prep, Evening Count.</p>;
   const reload = () => { setEditing(false); setEpoch(n => n + 1); };
   // Bert's and Rudd's count Bulk on the Bulk sheet once their layout has Backup and Line zones.
   // Daily and Salad Bar keep the zone form, for their own items when the server splits counts by flow.
@@ -146,10 +152,10 @@ export function EveningZoneCount({ rid, track }) {
       ? <ZoneLayoutForm products={setup.products} proposal={editing && setup.zoneLayout ? { zones: setup.zoneLayout.zones } : setup.proposedZoneLayout}
           onSave={async (body, key) => { const r = await api.saveNativePrepZones(rid, body, key); if (!r?.header?.id) throw new Error("Zones were not confirmed. Retry the same save."); reload(); }} />
       : <>
-        <div className="flex gap-2 items-center"><p className="text-sm">Zones (revision {setup.zoneLayout.header.revision}): {setup.zoneLayout.zones.map(z => z.name).join(" → ")}</p><button className={btnGhost} onClick={() => setEditing(true)}>Change zones</button></div>
+        <div className="flex gap-2 items-center"><p className="text-sm">Zones (revision {setup.zoneLayout.header.revision}): {setup.zoneLayout.zones.map(z => z.name).join(" → ")}</p>{!staff && <button className={btnGhost} onClick={() => setEditing(true)}>Change zones</button>}</div>
         {sheet
-          ? <BulkCountSheet key={`${setup.zoneLayout.header.id}:${epoch}`} code={code} setup={setup} onPreview={b => api.previewNativePrepObservation(rid, "count", b)} onSave={(b, k) => api.saveNativePrepObservation(rid, "count", b, k)} />
-          : <ZoneCountForm key={`${setup.zoneLayout.header.id}:${track}:${epoch}`} setup={setup} track={track} onPreview={b => api.previewNativePrepObservation(rid, "count", b)} onSave={(b, k) => api.saveNativePrepObservation(rid, "count", b, k)} />}
+          ? <BulkCountSheet key={`${setup.zoneLayout.header.id}:${epoch}`} code={code} setup={setup} onPreview={onPreview} onSave={onSave} />
+          : <ZoneCountForm key={`${setup.zoneLayout.header.id}:${track}:${epoch}`} setup={setup} track={track} onPreview={onPreview} onSave={onSave} />}
       </>}
   </div>;
 }

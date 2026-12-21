@@ -285,6 +285,18 @@ export const staffSignOut = async () => {
   endStaffSession();
   await axios.post(`${PG_API}/staff/${pgStoreId(s.rid)}/sign-out`, {}, { headers: { Authorization: ["Bearer", s.token].join(" ") } });
 };
+// A night manager's nightly count (Jeff 2026-12-20): these carry the employee's own sign-in, never a
+// manager login kept on the same device, and fail when no one is signed in.
+const staffAuth = () => {
+  const token = staffSession()?.token;
+  if (!token) throw new Error("Your sign-in has ended. Sign in again with your name and PIN.");
+  return { Authorization: ["Bearer", token].join(" ") };
+};
+export const NIGHT_MANAGER = "night_manager";
+export const PREP_TABLET = "prep_tablet";
+export const staffNightCountSetup = async (rid) => (await axios.get(`${purchaseUrl(rid)}/prep-observations/setup`, { headers: staffAuth() })).data;
+export const staffNightCountPreview = async (rid, body) => (await axios.post(`${purchaseUrl(rid)}/prep-observations/count/preview`, body, { headers: staffAuth() })).data;
+export const staffNightCountSave = async (rid, body, key) => (await axios.post(`${purchaseUrl(rid)}/prep-observations/count`, body, { headers: { ...staffAuth(), "Idempotency-Key": key } })).data;
 export const staffSignInRoster = (rid) => axios.get(`${PG_API}/staff/${pgStoreId(rid)}/members/sign-in`).then(r => r.data);
 export const issueStaffPin = (rid, memberId, pin, key) => axios.put(`${PG_API}/staff/${pgStoreId(rid)}/members/${memberId}/pin`, { pin }, { headers: { "Idempotency-Key": key } }).then(r => r.data);
 export const unlockStaffSignIn = (rid, memberId, key) => axios.post(`${PG_API}/staff/${pgStoreId(rid)}/members/${memberId}/unlock`, {}, { headers: { "Idempotency-Key": key } }).then(r => r.data);

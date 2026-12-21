@@ -351,6 +351,15 @@ async def setup(conn, store):
                    'cost': {'status': 'not_calculated', 'amount': None}})
 
 
+# What the nightly count sheet reads. A night manager's name + PIN session (actor 'member:<id>', see
+# staff_login.night_count_request) gets only this, never the observation journal, lots or raw items.
+COUNT_SHEET = ('products', 'profiles', 'policy', 'zoneLayout', 'proposedZoneLayout', 'tracks', 'scope', 'countBehavior')
+
+
+def count_sheet_view(full):
+    return {k: full[k] for k in COUNT_SHEET}
+
+
 def install_routes(router, context):
     async def ctx(request, store, write=False):
         actor, pool = await context(request, store, write)
@@ -359,9 +368,10 @@ def install_routes(router, context):
 
     @router.get('/{store_id}/prep-observations/setup')
     async def get_setup(store_id: str, request: Request):
-        _, pool = await ctx(request, store_id)
+        actor, pool = await ctx(request, store_id)
         async with pool.acquire() as conn:
-            async with conn.transaction(isolation='repeatable_read', readonly=True): return await setup(conn, store_id)
+            async with conn.transaction(isolation='repeatable_read', readonly=True): full = await setup(conn, store_id)
+        return count_sheet_view(full) if str(actor).startswith('member:') else full
 
     @router.get('/{store_id}/prep-observations/{purpose}/{root_id}/history')
     async def history(store_id: str, purpose: PURPOSE, root_id: UUID, request: Request):
