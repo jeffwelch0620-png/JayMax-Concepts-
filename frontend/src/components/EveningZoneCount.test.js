@@ -131,3 +131,29 @@ test("Bert's and Rudd's count on the Bulk sheet once the layout has Backup and L
   expect(container.textContent).toContain("Evening prep count by zone");
   expect(container.textContent).toContain("Print paper backup");
 });
+
+test("the evening count follows the chosen prep flow: Bulk gets the sheet, Daily and Salad Bar count their own items", async () => {
+  // Julienne peppers counted as a Daily item here, cucumbers as Bulk (invented flows).
+  const flows = { ...sheet, products: [...sheet.products, products[0]], profiles: [...sheet.profiles, profiles[0]], tracks: { pep: "daily", cuc: "bulk" },
+    zoneLayout: { ...sheet.zoneLayout, zones: sheet.zoneLayout.zones.map(z => z.zone_code === "backup" ? { ...z, product_ids: [...z.product_ids, "cuc"] } : z) } };
+  const daily = sheet.products[0];
+  api.nativePrepObservationSetup.mockResolvedValue(flows);
+  await render(<EveningZoneCount rid="berts" track="bulk" />);
+  expect(container.textContent).toContain("BERT'S HOMETOWN GRILL | BULK PREP COUNT");
+  await act(async () => root.render(<div />));
+  await render(<EveningZoneCount rid="berts" track="daily" />);
+  expect(container.textContent).toContain("Evening prep count by zone");
+  expect(container.textContent).not.toContain("BULK PREP COUNT"); expect(container.textContent).not.toContain("Print paper backup");
+  const counted = [...container.querySelectorAll('input[aria-label^="Count "]')].map(i => i.getAttribute("aria-label"));
+  expect(counted.length).toBeGreaterThan(0); expect(counted.every(l => l.startsWith(`Count ${daily.name} in `))).toBe(true);
+  api.previewNativePrepObservation.mockResolvedValue({ reviewHash: "b".repeat(64), review: { lines: [] } });
+  for (const l of counted) await input(l, "1");
+  for (const sel of container.querySelectorAll("select")) expect(sel.value).not.toBe("");
+  await input("Evening count note", "Closing count, invented manager");
+  await click(button("Review totals"));
+  const body = api.previewNativePrepObservation.mock.calls[0][2];
+  expect(body.track).toBe("daily"); expect(body.lines.map(l => l.product_version_id)).toEqual([daily.id]);
+  await act(async () => root.render(<div />));
+  await render(<EveningZoneCount rid="berts" track="salad" />);
+  expect(container.textContent).toContain("No items are in this prep flow yet");
+});
