@@ -132,3 +132,27 @@ test("paper items start in the paper's units every night, so the printed backup 
   const pepper = [...container.querySelectorAll(".count-print-sheet tr")].find(r => r.textContent.startsWith("Green pepper, chopped"));
   expect(pepper.textContent).toContain("5-gal bucket = 17.5 lb");
 });
+
+test("partial-container chips show only while backup is counted in the paper's container; in pounds the whole amount is entered", async () => {
+  const preview = jest.fn().mockResolvedValue({ reviewHash: "e".repeat(64), review: { lines: [] } });
+  await render(<BulkCountSheet code="BRT" setup={setup} onPreview={preview} onSave={jest.fn()} now={now} />);
+  await click(q("Partial ½ Green pepper, chopped")); expect(q("Partial ½ Green pepper, chopped").getAttribute("aria-checked")).toBe("true");
+  const unitBox = q("Unit Chopped green pepper Bulk backup");
+  await act(async () => { unitBox.value = "u-gp-lb"; unitBox.dispatchEvent(new Event("change", { bubbles: true })); });
+  expect(q("Partial bulk Green pepper, chopped")).toBeNull();
+  await input("Chopped green pepper Bulk backup", "37.5"); await input("Chopped green pepper On the line", "3");
+  await input("Ribeye 14 oz Pieces", "24"); await input("Sliced deli ham Bulk backup", "4"); await input("Sliced deli ham On the line", "1");
+  await click(button("Enter 0 for every other item")); await input("Counted by", "Invented closer"); await click(button("Mon close (for Tue run)"));
+  await click(button("Review totals"));
+  const gp = preview.mock.calls[0][0].lines.find(l => l.product_version_id === "v-gp");
+  expect(gp.zones[0]).toMatchObject({ zone_code: "backup", quantity: "37.5" });
+  // Back in buckets, the chips return with nothing picked: the earlier ½ was cleared.
+  await act(async () => { unitBox.value = "u-gp-bucket"; unitBox.dispatchEvent(new Event("change", { bubbles: true })); });
+  expect(q("Partial bulk Green pepper, chopped")).not.toBeNull();
+  expect(q("Partial ½ Green pepper, chopped").getAttribute("aria-checked")).toBe("false");
+  // With no bucket size in the app, the paper asks for pounds and prints no fractions for it.
+  const noBucket = { ...setup, profiles: profiles.filter(u => u.id !== "u-gp-bucket") };
+  await render(<PrintableCountSheet code="BRT" setup={noBucket} />);
+  const pepper = [...container.querySelectorAll(".count-print-sheet tr")].find(r => r.textContent.startsWith("Green pepper, chopped"));
+  expect(pepper.textContent).toContain("write lb"); expect(pepper.textContent).not.toContain("¼");
+});

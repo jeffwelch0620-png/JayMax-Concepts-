@@ -48,12 +48,16 @@ export function BulkCountSheet({ code, setup, onPreview, onSave, now }) {
   const unitName = id => setup.profiles.find(u => u.id === id)?.source_unit || "";
   const reset = () => { attempt.current = null; setReview(null); };
   function set(id, zone, v) { if (!/^\d*\.?\d*$/.test(v)) return; reset(); setValues(x => ({ ...x, [key(id, zone)]: v })); }
-  function setUnit(id, zone, v) { reset(); if (!lineFor(id)) remember(id, zone, v); setUnits(x => ({ ...x, [key(id, zone)]: v })); }
+  function setUnit(id, zone, v) { reset(); if (!lineFor(id)) remember(id, zone, v); if (sheetColumn(zones[zone]?.name) === "backup") setParts(x => ({ ...x, [id]: "0" })); setUnits(x => ({ ...x, [key(id, zone)]: v })); }
   const counted = products.filter(p => where(p.product_id).length);
   const missing = products.filter(p => !where(p.product_id).length);
   const notSetUp = sections.flatMap(s => s.items.filter(i => !i.product));
-  // The backup zone holds the full containers plus the part of the opened one.
-  const amount = (p, zone, line) => line?.partial && sheetColumn(zones[zone]?.name) === "backup" && parts[p.product_id] && parts[p.product_id] !== "0"
+  // The backup zone holds the full containers plus the part of the opened one. The part is a fraction
+  // of the paper's container, so it is offered only while backup is counted in that container; in any
+  // other unit (pounds, say) the closer enters the whole measured amount.
+  const partial = (p, zone, line) => !!line?.partial && sheetColumn(zones[zone]?.name) === "backup"
+    && hasUnit(setup.profiles.filter(u => u.id === unit(p.product_id, zone)), line.bulkUnits);
+  const amount = (p, zone, line) => partial(p, zone, line) && parts[p.product_id] && parts[p.product_id] !== "0"
     ? locationTotal([value(p.product_id, zone), parts[p.product_id]]) : value(p.product_id, zone);
   const blank = counted.some(p => where(p.product_id).some(z => value(p.product_id, z) === "" || !unit(p.product_id, z)));
   const lineFor = id => sheetLines.find(l => l.product.product_id === id);
@@ -123,7 +127,7 @@ export function BulkCountSheet({ code, setup, onPreview, onSave, now }) {
             {paperLabels(i, profilesFor(p)).changed && <p className="text-sm text-slate-300">The app has no {[i.bulk && !hasUnit(profilesFor(p), i.bulkUnits) && i.bulkUnits[0], !hasUnit(profilesFor(p), i.panUnits) && i.panUnits[0]].filter(Boolean).join(" or ")} size for this item yet, so count it in the unit shown. The paper backup asks for the same unit.</p>}
             <div className="flex flex-wrap gap-4 items-end">
               {places.map(z => <div key={z} className="flex gap-2 items-end">{box(p, z, zoneLabel(z, i, places.length > 1))}
-                {i.partial && sheetColumn(zones[z]?.name) === "backup" && <div role="radiogroup" aria-label={`Partial bulk ${i.name}`} className="flex gap-1 pb-1">
+                {partial(p, z, i) && <div role="radiogroup" aria-label={`Partial bulk ${i.name}`} className="flex gap-1 pb-1">
                   {PARTS.map(([v, l]) => <button type="button" key={v} role="radio" aria-checked={(parts[p.product_id] || "0") === v} aria-label={`Partial ${l} ${i.name}`}
                     className={`${(parts[p.product_id] || "0") === v ? btnAcc : btnGhost} min-w-11 text-lg`} onClick={() => { reset(); setParts(x => ({ ...x, [p.product_id]: v })); }}>{l}</button>)}</div>}
               </div>)}
@@ -172,7 +176,7 @@ export function PrintableCountSheet({ code, setup }) {
           return <tr key={`${s.title}|${i.name}|${i.products[code]}`} className={i.pieces || i.highlight ? "cps-pieces-row" : ""}>
           <td><b>{i.name}</b></td>
           <td>{i.pieces ? "—" : <>_____ <small>{l.bulk}</small></>}</td>
-          <td className="cps-center">{i.partial ? "0   ¼   ½   ¾" : "—"}</td>
+          <td className="cps-center">{l.partial ? "0   ¼   ½   ¾" : "—"}</td>
           <td>_____ {i.pieces || i.highlight ? <b>{l.pan}</b> : <small>{l.pan}</small>}{l.panNote && <small> ({l.panNote})</small>}</td>
           <td className="cps-center">___/___</td><td className="cps-center">[ &nbsp; ]</td></tr>; })])}</tbody></table>
     <div className="cps-lines"><b>THROWN OUT (item · amount · made date · why)</b><div /><div /></div>

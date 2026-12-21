@@ -93,9 +93,11 @@ export function hasUnit(profiles, preferred = []) {
 
 // Paper labels for one line, from the units the app will actually start on for this item.
 export function paperLabels(line, profiles) {
-  if (!line.product || !profiles.length) return { bulk: line.bulk, pan: line.pan, panNote: line.panNote, changed: false };
+  if (!line.product || !profiles.length) return { bulk: line.bulk, pan: line.pan, panNote: line.panNote, changed: false, partial: !!line.partial };
   const name = id => profiles.find(u => u.id === id)?.source_unit || "";
   const bulkOk = !line.bulk || hasUnit(profiles, line.bulkUnits), panOk = hasUnit(profiles, line.panUnits);
   return { bulk: bulkOk ? line.bulk : `write ${name(startUnit(profiles, line.bulkUnits))}`,
-    pan: panOk ? line.pan : `write ${name(startUnit(profiles, line.panUnits))}`, panNote: panOk ? line.panNote : "", changed: !bulkOk || !panOk };
+    pan: panOk ? line.pan : `write ${name(startUnit(profiles, line.panUnits))}`, panNote: panOk ? line.panNote : "", changed: !bulkOk || !panOk,
+    // A fraction of the opened container only means something when backup is counted in that container.
+    partial: !!line.partial && bulkOk };
 }
