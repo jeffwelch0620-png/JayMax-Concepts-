@@ -22,7 +22,7 @@ const recipe = { id: "rec-mac", reviewNeeded: false, entered_yield: "1", usable_
 
 let root, container;
 beforeEach(() => {
-  global.IS_REACT_ACT_ENVIRONMENT = true; Object.defineProperty(global, "crypto", { configurable: true, value: { randomUUID: () => "stable-key" } });
+  window.localStorage.clear(); global.IS_REACT_ACT_ENVIRONMENT = true; Object.defineProperty(global, "crypto", { configurable: true, value: { randomUUID: () => "stable-key" } });
   jest.useFakeTimers().setSystemTime(new Date("2026-12-22T15:00:00Z"));
   root = createRoot(container = document.createElement("div")); document.body.appendChild(container); jest.clearAllMocks();
 });
@@ -71,6 +71,28 @@ test("the kitchen's own made amount is saved as a production batch from the reci
   expect(api.saveNativePrepBatch).toHaveBeenCalledWith("rudds", { batch, expected_review_hash: "a".repeat(64), reviewed: true }, "stable-key");
   expect(container.textContent).toContain("Saved: 2 bucket made");
   expect(q("Made Mac sauce for Rudd's").disabled).toBe(true);
+});
+
+test("a production save whose answer was lost is replayed with the same key after leaving the sheet", async () => {
+  api.bulkPrepSheet.mockResolvedValue(sheet());
+  api.nativePrepBatchSetup.mockResolvedValue({ recipes: [recipe], policy: null });
+  api.previewNativePrepBatch.mockResolvedValue({ reviewHash: "b".repeat(64), review: {} });
+  api.saveNativePrepBatch.mockRejectedValueOnce(new Error("Network Error")).mockResolvedValueOnce({ event: { id: "batch-1" } });
+  await render(<BulkPrepSheet rid="rudds" />);
+  await input("Made Mac sauce for Rudd's", "1.5"); await input("Made by Rudd's", "Jeff");
+  await click(button("Save Rudd's made"));
+  expect(container.textContent).toContain("Network Error");
+  const first = api.saveNativePrepBatch.mock.calls[0];
+  // Leave the sheet and come back: the unconfirmed save is still there and is replayed, not made again.
+  await act(async () => root.unmount()); root = createRoot(container); await render(<BulkPrepSheet rid="rudds" />);
+  expect(q("Made Mac sauce for Rudd's").value).toBe("1.5");
+  expect(q("Made Mac sauce for Rudd's").disabled).toBe(true);
+  expect(container.textContent).toContain("A save was not confirmed");
+  await click(button("Retry the same save"));
+  expect(api.previewNativePrepBatch).toHaveBeenCalledTimes(1);
+  expect(api.saveNativePrepBatch.mock.calls[1]).toEqual(first);
+  expect(container.textContent).toContain("Saved: 1.5 bucket made");
+  expect(window.localStorage.length).toBe(0);
 });
 
 test("a recipe with another prep item in it goes to full production details", async () => {

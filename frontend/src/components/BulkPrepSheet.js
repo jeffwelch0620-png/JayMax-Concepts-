@@ -30,6 +30,13 @@ function useAttempts() {
   };
 }
 
+// A production save has no request status to refuse a second copy, so its key and exact body are kept
+// on this device until the server confirms it, across leaving the sheet or reloading, and replayed.
+const pendingKey = (rid, day, id) => `jm.bulkSheetPending.${rid}.${day}.${id}`;
+export function pendingSave(rid, day, id) { try { return JSON.parse(window.localStorage.getItem(pendingKey(rid, day, id))) || null; } catch { return null; } }
+function keepSave(rid, day, id, value) { try { window.localStorage.setItem(pendingKey(rid, day, id), JSON.stringify(value)); } catch { /* private mode: kept in memory only */ } return value; }
+function dropSave(rid, day, id) { try { window.localStorage.removeItem(pendingKey(rid, day, id)); } catch { /* nothing kept */ } }
+
 function Line({ l, made, onMade, extra, disabled, done }) {
   const blocked = !!l.issue;
   return <div className="border border-jm-line rounded-lg p-3 space-y-2" aria-label={`Prep ${l.name} for ${storeName(l.store_id)}`}>
@@ -55,16 +62,18 @@ function Line({ l, made, onMade, extra, disabled, done }) {
 // The kitchen's own Bulk: each line made becomes one production batch at this store, with the recipe
 // amounts for what was made marked as a recipe estimate (the cook's report, StaffPrepProduction).
 function OwnSection({ rid, day, section }) {
-  const [made, setMade] = useState({}), [who, setWho] = useState(""), [busy, setBusy] = useState(false), [errors, setErrors] = useState({}), [done, setDone] = useState({}), [error, setError] = useState("");
-  const attempts = useAttempts();
-  const ready = section.lines.filter(l => !done[l.product_id] && decimal(made[l.product_id] || "") && Number(made[l.product_id]) > 0);
+  const [pending, setPending] = useState(() => Object.fromEntries(section.lines.map(l => [l.product_id, pendingSave(rid, day, l.product_id)]).filter(([, v]) => v)));
+  const [made, setMade] = useState(() => Object.fromEntries(Object.entries(pending).map(([id, v]) => [id, v.made])));
+  const [who, setWho] = useState(""), [busy, setBusy] = useState(false), [errors, setErrors] = useState({}), [done, setDone] = useState({}), [error, setError] = useState("");
+  const ready = section.lines.filter(l => !done[l.product_id] && (pending[l.product_id] || (decimal(made[l.product_id] || "") && Number(made[l.product_id]) > 0)));
+  const forget = id => { dropSave(rid, day, id); setPending(x => { const y = { ...x }; delete y[id]; return y; }); };
   async function save() {
-    if (!who.trim()) { setError("Write who made it."); return; }
+    if (!who.trim() && ready.some(l => !pending[l.product_id])) { setError("Write who made it."); return; }
     setBusy(true); setError(""); setErrors({});
     let setup = null;
     for (const l of ready) {
       try {
-        let a = attempts.get(l.product_id);
+        let a = pending[l.product_id];
         if (!a) {
           setup = setup || await api.nativePrepBatchSetup(rid);
           const recipe = (setup.recipes || []).find(r => r.id === l.recipe_version_id);
@@ -74,28 +83,31 @@ function OwnSection({ rid, day, section }) {
           const blank = { recipe_version_id: recipe.id, inputs: recipe.lines.map(x => ({ recipe_line_id: x.id, quantity: "", source_unit: x.source_unit, factor: x.factor, source_batch_id: null })) };
           const batch = simpleBatch(blank, recipe, made[l.product_id], `Bulk prep sheet ${day}: ${who.trim()} made ${made[l.product_id]} ${l.source_unit}`, day, tz, undefined, { source_unit: l.source_unit, factor: l.factor });
           const p = await api.previewNativePrepBatch(rid, batch);
-          a = attempts.start(l.product_id, { batch, expected_review_hash: p.reviewHash, reviewed: true });
+          a = keepSave(rid, day, l.product_id, { key: crypto.randomUUID(), body: { batch, expected_review_hash: p.reviewHash, reviewed: true }, made: made[l.product_id] });
+          setPending(x => ({ ...x, [l.product_id]: a }));
         }
         const r = await api.saveNativePrepBatch(rid, a.body, a.key);
         if (!r?.event?.id) throw new Error("Not confirmed. Save again to retry the same record.");
-        attempts.drop(l.product_id);
-        setDone(x => ({ ...x, [l.product_id]: `Saved: ${made[l.product_id]} ${l.source_unit} made` }));
+        forget(l.product_id);
+        setDone(x => ({ ...x, [l.product_id]: `Saved: ${a.made} ${l.source_unit} made` }));
       } catch (e) {
-        if ([400, 403, 404, 409, 422].includes(e?.response?.status)) attempts.drop(l.product_id);
+        if ([400, 403, 404, 409, 422].includes(e?.response?.status)) forget(l.product_id);
         setErrors(x => ({ ...x, [l.product_id]: detail(e) }));
       }
     }
     setBusy(false);
   }
+  const waiting = Object.keys(pending).length > 0;
   return <section className="space-y-3" aria-label={`${storeName(section.store_id)} Bulk`}>
     <h4 className="font-semibold rounded px-3 py-2 bg-jm-surface-3">{storeName(section.store_id).toUpperCase()} BULK</h4>
     {section.issue && <p role="alert">{section.issue}</p>}
-    {section.lines.map(l => <Line key={l.product_id} l={l} made={made[l.product_id] ?? ""} disabled={busy || !!done[l.product_id] || !!attempts.get(l.product_id)} done={done[l.product_id]}
+    {waiting && <p role="alert">A save was not confirmed. Press the save button to retry the same record; it is not saved twice.</p>}
+    {section.lines.map(l => <Line key={l.product_id} l={l} made={made[l.product_id] ?? ""} disabled={busy || !!done[l.product_id] || !!pending[l.product_id]} done={done[l.product_id]}
       onMade={v => setMade(x => ({ ...x, [l.product_id]: v }))} extra={errors[l.product_id] && <p role="alert" className="text-sm">{errors[l.product_id]}</p>} />)}
     {!!section.not_on_sheet?.length && <p className="text-sm text-slate-400">Made on a set schedule, so on the dated Bulk list instead: {section.not_on_sheet.join(", ")}.</p>}
     {!!section.lines.length && <div className="flex flex-wrap gap-3 items-end">
       <Field label="Made by"><input aria-label={`Made by ${storeName(section.store_id)}`} className={tabletInput} value={who} onChange={e => setWho(e.target.value)} /></Field>
-      <button className={`${btnAcc} text-lg px-6 py-3`} disabled={busy || !ready.length} onClick={save}>{busy ? "Saving…" : `Save ${storeName(section.store_id)} made`}</button>
+      <button className={`${btnAcc} text-lg px-6 py-3`} disabled={busy || !ready.length} onClick={save}>{busy ? "Saving…" : waiting ? "Retry the same save" : `Save ${storeName(section.store_id)} made`}</button>
     </div>}
     {error && <p role="alert">{error}</p>}
   </section>;
