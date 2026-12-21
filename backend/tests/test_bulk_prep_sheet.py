@@ -91,3 +91,13 @@ class BulkPrepSheetDatabaseTests(supply.BulkSupplyDatabaseTests):
         line = (await self.sheet()).json()['sections'][1]['lines'][0]
         self.assertEqual((D(line['sent_base_quantity']), D(line['held_base_quantity'])), (D(18), D(2)))
         self.assertEqual((await self.sign_off(body)).status_code, 409)
+
+    async def test_kitchens_copy_of_another_stores_item_with_no_par_is_only_on_that_stores_section(self):
+        # Jeff 2026-12-21: the kitchen keeps a copy of each item it makes for another store; with no par of
+        # its own for this run it belongs on that store's section, not on the kitchen's own list.
+        r = await self.edit(self.payload(track='bulk', weekday_par='5', weekend_par='0'), version=2); self.assertEqual(r.status_code, 200, r.text)
+        await self.prep_count('2')
+        await self.rudds_count('12')
+        own, other = (await self.sheet()).json()['sections']
+        self.assertEqual(own['lines'], [])
+        self.assertEqual([D(other['lines'][0][k]) for k in ('par', 'need_base_quantity')], [D(30), D(18)])

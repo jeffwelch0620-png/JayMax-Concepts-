@@ -59,8 +59,21 @@ def to_par(plans):
         [p for p in plans if p['active'] and p['track'] == 'bulk' and p['schedule'] != 'daily']
 
 
+async def made_for_keys(conn, maker):
+    """Identity keys of the items other stores have on Bulk plans with this kitchen. The kitchen keeps its own
+    copy of each so it can make it for them (bulk_supply.maker_products); those copies belong on that store's
+    section, not on the kitchen's own list (Jeff 2026-12-21: Rudd's and Bert's menus differ)."""
+    requesters = sorted(s for s, m in bulk.MAKERS.items() if m == maker)
+    if not requesters: return set()
+    return {r['identity_key'] for r in await conn.fetch('''SELECT p.identity_key FROM prep_inventory.products p
+        JOIN LATERAL (SELECT * FROM prep_inventory.planning_versions v WHERE v.product_id=p.id ORDER BY v.revision DESC LIMIT 1) v ON true
+        WHERE p.store_id = ANY($1::text[]) AND v.active AND v.track='bulk' ''', requesters)}
+
+
 async def own_section(conn, store, day, setup):
     products = {p['product_id']: p for p in setup['products']}
+    keys = {str(r['id']): r['identity_key'] for r in await conn.fetch('SELECT id, identity_key FROM prep_inventory.products WHERE store_id=$1', store)}
+    for_others = await made_for_keys(conn, store)
     profiles = {p['id']: p for p in setup['unitProfiles']}
     recipes = {r['id']: r for r in setup['recipes']}
     plans, fixed = to_par(setup['plans'])
@@ -73,6 +86,10 @@ async def own_section(conn, store, day, setup):
     lines = []
     for p in sorted(plans, key=lambda p: products[p['product_id']]['name'].casefold()):
         product = products[p['product_id']]
+        # This kitchen's copy of another store's item, with no par of its own for this run: it is made
+        # for that store and shown on its section. A shared item this kitchen also uses (par > 0) stays.
+        if keys.get(p['product_id']) in for_others and not day_tasks.bulk_run_target(p, day, setup['bulk_par_mode']):
+            continue
         profile, recipe = profiles.get(p['unit_profile_id']), recipes.get(p['recipe_version_id'])
         line = {'store_id': store, 'product_id': p['product_id'], 'name': product['name'], 'base_unit': product['base_unit'],
                 'planning_version_id': p['id'], 'recipe_version_id': p['recipe_version_id'], 'unit_profile_id': p['unit_profile_id'],
