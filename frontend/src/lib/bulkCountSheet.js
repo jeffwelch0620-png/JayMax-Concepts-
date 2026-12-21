@@ -8,6 +8,8 @@
 // Backup containers (Jeff 2026-12-20): "Spaghetti Sauce, Ranch Dressing, Mac Sauce, All Chopped or
 // Julienned Produce except Burger Onion (Rounds), Pulled Pork, Pizza Sauce and Pastas are all in Buckets
 // for Backup." So those lines count backup in buckets, with partials.
+// Jeff 2026-12-20, rules from here forward: mac sauce bucket 20 qt; pizza sauce one batch per bucket
+// (Rudd's 12 qt, Bert's 10 qt); pulled pork bucket 20 lb; burger onion rounds backup in an 8-qt Cambro.
 
 export const STORE_CODES = { berts: "BRT", rudds: "RUD" };
 export const STORE_TITLES = { BRT: "BERT'S HOMETOWN GRILL", RUD: "RUDD'S PIES & FRIES" };
@@ -22,16 +24,16 @@ const deli = (bag) => ({ partial: false, bulkUnits: [bag], panUnits: ["sixth pan
 export const SHEET = [
   { title: "SAUCES & DRESSINGS", items: [
     { name: "Ranch", products: { BRT: "Ranch (Bert's)", RUD: "Ranch (Rudd's)" }, bulk: "5-gal bucket = 4 gal", pan: "1/6 pan deep", ...sauce(["bucket"], ["sixth pan deep", "sixth pan"]) },
-    { name: "Pizza sauce", products: { BRT: "Pizza sauce (Bert's)", RUD: "Pizza sauce (Rudd's)" }, bulk: "5-gal bucket = 2 batches", pan: "1/2 pan", panNote: "~4 qt", ...sauce(["bucket"], ["half pan"]) },
+    { name: "Pizza sauce", products: { BRT: "Pizza sauce (Bert's)", RUD: "Pizza sauce (Rudd's)" }, bulk: { BRT: "5-gal bucket = 1 batch (10 qt)", RUD: "5-gal bucket = 1 batch (12 qt)" }, pan: "1/2 pan", panNote: "~4 qt", ...sauce(["bucket"], ["half pan"]) },
     { name: "Spaghetti meat sauce", products: { BRT: "Spaghetti meat sauce" }, bulk: "5-gal bucket = 1 batch", pan: "1/2 pan", panNote: "~4 qt", ...sauce(["bucket"], ["half pan"]) },
-    { name: "Mac sauce", products: { RUD: "Mac sauce" }, bulk: "5-gal bucket", pan: "pans on line", panNote: "quarters OK", ...sauce(["bucket"], ["warmer pan", "pan"]) },
+    { name: "Mac sauce", products: { RUD: "Mac sauce" }, bulk: "5-gal bucket = 20 qt", pan: "pans on line", panNote: "quarters OK", ...sauce(["bucket"], ["warmer pan", "pan"]) },
     { name: "Tartar sauce", products: { BRT: "Tartar sauce" }, bulk: "bulk container", pan: "1/6 pan", ...sauce(["bulk container", "container"], ["sixth pan"]) }] },
   { title: "VEGETABLES & ONIONS", items: [
     { name: "Green pepper, chopped", products: { BRT: "Chopped green pepper" }, bulk: "5-gal bucket = 17.5 lb", pan: "1/3 pan", panNote: "~2.5 lb", ...veg },
     { name: "Green pepper, sliced", products: { BRT: "Julienne peppers", RUD: "Julienne peppers (Rudd's)" }, bulk: "5-gal bucket / bin = 17.5 lb", pan: "1/3 pan", panNote: "~2.5 lb", ...veg },
     { name: "White onion, chopped", products: { BRT: "Chopped white onion" }, bulk: "5-gal bucket = 20 lb", pan: "1/3 pan", panNote: "~2.5 lb", ...veg },
     { name: "Red onion, sliced", products: { BRT: "Julienne red onion", RUD: "Julienne red onion (Rudd's)" }, bulk: "5-gal bucket / bin = 15 lb", pan: "1/3 pan", ...veg },
-    { name: "Red onion, rounds", products: { BRT: "Sliced red onion", RUD: "Sliced red onion (Rudd's)" }, bulk: "5-gal bucket / bin", pan: "1/3 pan", ...veg },
+    { name: "Red onion, rounds", products: { BRT: "Sliced red onion", RUD: "Sliced red onion (Rudd's)" }, bulk: "8-qt Cambro", pan: "1/3 pan", ...veg, bulkUnits: ["8-qt cambro", "cambro"] },
     { name: "Onion, frizzled", products: { RUD: "Frizzled Onions" }, bulk: "bin", pan: "pans on line", ...veg, bulkUnits: ["bin"], panUnits: ["pan"] }] },
   { title: "PASTA (cooked)", items: [
     { name: "Spaghetti, cooked", products: { BRT: "Cooked spaghetti" }, bulk: "5-gal bucket = 1 batch", pan: "small bucket", panNote: "2 = 1 batch", partial: true, bulkUnits: ["bucket"], panUnits: ["small bucket"] },
@@ -43,8 +45,8 @@ export const SHEET = [
     { name: "Pork chops, cut (4 oz)", products: { BRT: "Pork chops" }, pieces: true, pan: "chops", panUnits: ["each"] }] },
   { title: { BRT: "OTHER MEATS", RUD: "MEATS" }, items: [
     { name: "Beef tips, trim", products: { BRT: "Beef tips" }, bulk: "bag (write lb)", pan: "1/6 pan", partial: false, bulkUnits: ["lb"], panUnits: ["sixth pan"] },
-    { name: "Pork, pulled", products: { BRT: "Pulled pork" }, bulk: "5-gal bucket", pan: "1/2 pan", partial: true, bulkUnits: ["bucket"], panUnits: ["half pan"] },
-    { name: "Pork, pulled", products: { RUD: "Pulled pork (Rudd's)" }, bulk: "5-gal bucket", pan: "portions", panNote: "5 oz each", highlight: true, partial: true, bulkUnits: ["bucket"], panUnits: ["portion"] },
+    { name: "Pork, pulled", products: { BRT: "Pulled pork" }, bulk: "5-gal bucket = 20 lb", pan: "1/2 pan", partial: true, bulkUnits: ["bucket"], panUnits: ["half pan"] },
+    { name: "Pork, pulled", products: { RUD: "Pulled pork (Rudd's)" }, bulk: "5-gal bucket = 20 lb", pan: "portions", panNote: "5 oz each", highlight: true, partial: true, bulkUnits: ["bucket"], panUnits: ["portion"] },
     { name: "Ham, deli-sliced", products: { BRT: "Sliced deli ham", RUD: "Sliced deli ham (Rudd's)" }, bulk: "2-lb bag", pan: "1/6 pan", panNote: "~1.5 lb", ...deli("2-lb bag") },
     { name: "Ham, diced", products: { BRT: "Diced pizza ham", RUD: "Diced pizza ham (Rudd's)" }, bulk: "3-lb bag", pan: "1/6 pan", panNote: "~1.5 lb", ...deli("3-lb bag") },
     { name: "Corned beef, deli-sliced", products: { BRT: "Corned beef" }, bulk: "3-lb bag", pan: "1/6 pan", panNote: "~1.5 lb", ...deli("3-lb bag") },
@@ -58,7 +60,8 @@ export const sectionTitle = (section, code) => typeof section.title === "string"
 
 // The store's sheet: its sections and lines in paper order (lines for this store only).
 export function storeSheet(code) {
-  return SHEET.map(s => ({ ...s, title: sectionTitle(s, code), items: s.items.filter(i => i.products[code]) })).filter(s => s.items.length);
+  const forStore = i => (i.bulk && typeof i.bulk === "object" ? { ...i, bulk: i.bulk[code] } : i);
+  return SHEET.map(s => ({ ...s, title: sectionTitle(s, code), items: s.items.filter(i => i.products[code]).map(forStore) })).filter(s => s.items.length);
 }
 
 // The sheet matched to the app's prepared items: each line gets the product it counts, and items
