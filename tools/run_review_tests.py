@@ -343,6 +343,14 @@ DATABASE_CASES += tuple(('agent_records','AgentRecordDatabaseTests',name) for na
  'test_an_issue_keeps_the_words_said_and_its_status_is_a_new_row'))
 
 
+# Nightly staging prep export (2026-12-21).
+OFFLINE_CLASSES += ['staging_prep_export::ExportGuardTests']
+DATABASE_CASES += tuple(('staging_prep_export','StagingPrepExportDatabaseTests',name) for name in (
+ 'test_rows_come_back_exactly_through_a_scratch_schema',
+ 'test_the_export_runs_read_only_and_refuses_secret_columns',
+ 'test_a_login_that_row_security_would_hide_rows_from_is_refused',
+ 'test_extra_reference_tables_and_missing_ones'))
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('profile',choices=('offline','database'))
