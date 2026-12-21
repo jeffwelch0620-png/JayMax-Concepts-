@@ -68,6 +68,8 @@ class CountLine(mapping.Strict):
     def one_basis(self):
         if (self.quantity is None) == (self.zones is None):
             raise ValueError('Enter either the item total or its zone quantities')
+        if self.zones and len({z.profile_id is None for z in self.zones}) > 1:
+            raise ValueError('Give every zone of an item its unit, or none')
         return self
 
 
@@ -92,6 +94,9 @@ def body_dump(body):
         if payload.get('zone_layout_id') is None: payload.pop('zone_layout_id', None)
         for line in payload['lines']:
             if line.get('zones') is None: line.pop('zones', None)
+            # Zones counted in the line's own unit keep their earlier shape and fingerprints.
+            for zone in line.get('zones') or []:
+                if zone.get('profile_id') is None: zone.pop('profile_id', None)
     return payload
 
 
@@ -222,7 +227,19 @@ async def preview(conn, store, purpose, body=None, old_id=None, change=None, con
                     where = placed.get(str(product['product_id']))
                     if not where: raise HTTPException(422, f"Add {product['name']} to a count zone first")
                     quantity = count_zones.zone_total(product['name'], where, l.zones)
-                    counted = [{'zone_code': z.zone_code, 'quantity': z.quantity} for z in sorted(l.zones, key=lambda z: where.index(z.zone_code))]
+                    ordered = sorted(l.zones, key=lambda z: where.index(z.zone_code))
+                    counted = [{'zone_code': z.zone_code, 'quantity': z.quantity} for z in ordered]
+                    if ordered[0].profile_id is not None:
+                        # Each zone in its own verified unit (a bucket in back, pans on the line):
+                        # the line is the zones' base total, exactly, in the line's unit.
+                        if not await count_zones.units_installed(conn):
+                            raise HTTPException(503, 'Counting each zone in its own unit is awaiting setup')
+                        counted = []
+                        for z in ordered:
+                            unit = await mapping.current_profile(conn, store, z.profile_id, l.product_version_id)
+                            counted.append({'zone_code': z.zone_code, 'quantity': z.quantity, 'profile_id': unit['id'], 'source_unit': unit['source_unit'],
+                                'factor': unit['base_units_per_source_unit'], 'base_quantity': mapping.times(z.quantity, unit['base_units_per_source_unit'])})
+                        quantity = count_zones.in_line_unit(product['name'], batches.exact_sum([z['base_quantity'] for z in counted]), profile)
                 resolved.append({'product': product, 'profile': profile, 'quantity': quantity, 'evidence': l.evidence, 'zones': counted})
             if len(resolved) != len(p['scope']) or sorted(str(x['product']['product_id']) for x in resolved) != p['scope']:
                 raise HTTPException(422, 'Full prep count requires every item in its declared scope once, with an explicit quantity including zero')
@@ -244,7 +261,9 @@ async def preview(conn, store, purpose, body=None, old_id=None, change=None, con
     for l in p['lines']:
         for k in ('quantity', 'factor', 'base_quantity'): l[k] = format(l[k], 'f')
     for counted in p.get('zones', {}).values():
-        for z in counted: z['quantity'] = format(z['quantity'], 'f')
+        for z in counted:
+            for k in ('quantity', 'factor', 'base_quantity'):
+                if k in z: z[k] = format(z[k], 'f')
     p = serial(p)
     return {'review': p, 'reviewHash': fingerprint(p).hex()}
 
@@ -267,8 +286,14 @@ async def persist(conn, store, plan, key, digest, actor):
             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)''', ident, store, l['line_number'], uid(l['product_id']), uid(l['product_version_id']), uid(l['profile_id']),
             l['base_unit'], Decimal(l['quantity']), Decimal(l['factor']), Decimal(l['base_quantity']), l['evidence'])
         if p.get('zones'):
-            await conn.executemany('''INSERT INTO prep_inventory.count_zone_quantities(event_id,store_id,product_id,layout_id,zone_code,quantity)
-                VALUES($1,$2,$3,$4,$5,$6)''', [(ident, store, uid(l['product_id']), uid(p['zone_layout_id']), z['zone_code'], Decimal(z['quantity'])) for z in p['zones'][l['product_id']]])
+            zones = p['zones'][l['product_id']]
+            if any('profile_id' in z for z in zones):
+                await conn.executemany('''INSERT INTO prep_inventory.count_zone_quantities(event_id,store_id,product_id,layout_id,zone_code,quantity,
+                    profile_id,factor,base_quantity) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)''', [(ident, store, uid(l['product_id']), uid(p['zone_layout_id']),
+                    z['zone_code'], Decimal(z['quantity']), uid(z['profile_id']), Decimal(z['factor']), Decimal(z['base_quantity'])) for z in zones])
+            else:
+                await conn.executemany('''INSERT INTO prep_inventory.count_zone_quantities(event_id,store_id,product_id,layout_id,zone_code,quantity)
+                    VALUES($1,$2,$3,$4,$5,$6)''', [(ident, store, uid(l['product_id']), uid(p['zone_layout_id']), z['zone_code'], Decimal(z['quantity'])) for z in zones])
     return serial({'event': dict(saved), 'replayed': False})
 
 

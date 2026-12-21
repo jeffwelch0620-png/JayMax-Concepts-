@@ -1,6 +1,6 @@
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
-import { EveningZoneCount, ZoneCountForm, ZoneLayoutForm, countStamp } from "./EveningZoneCount";
+import { EveningZoneCount, ZoneCountForm, ZoneLayoutForm, countStamp, lineUnit } from "./EveningZoneCount";
 import * as api from "../lib/api";
 
 jest.mock("../lib/api", () => ({ __esModule: true, nativePrepObservationSetup: jest.fn(), saveNativePrepZones: jest.fn(), previewNativePrepObservation: jest.fn(), saveNativePrepObservation: jest.fn() }));
@@ -12,6 +12,7 @@ const layout = { header: { id: "layout-1", revision: 1 }, zones: [
 const setup = { products, profiles, policy: null, zoneLayout: layout, proposedZoneLayout: { zones: layout.zones } };
 let root, container;
 beforeEach(() => {
+  window.localStorage.clear();
   global.IS_REACT_ACT_ENVIRONMENT = true; Object.defineProperty(global, "crypto", { configurable: true, value: { randomUUID: () => "stable-key" } });
   root = createRoot(container = document.createElement("div")); document.body.appendChild(container); jest.clearAllMocks();
 });
@@ -19,6 +20,7 @@ afterEach(async () => { await act(async () => root.unmount()); container.remove(
 const render = el => act(async () => root.render(el));
 const click = el => act(async () => el.click());
 const button = text => [...container.querySelectorAll("button")].find(b => b.textContent === text);
+async function choose(label, value) { const el = container.querySelector(`[aria-label="${label}"]`); await act(async () => { Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(el, value); el.dispatchEvent(new Event("change", { bubbles: true })); }); }
 async function input(label, value) { const el = container.querySelector(`[aria-label="${label}"]`); await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, value); el.dispatchEvent(new Event("input", { bubbles: true })); }); }
 const now = () => new Date("2026-10-06T01:30:00Z");
 
@@ -78,4 +80,40 @@ test("first visit offers zone setup from the proposal", async () => {
   await render(<EveningZoneCount rid="berts" />);
   expect(container.textContent).toContain("Set up evening count zones");
   expect(container.querySelector('[aria-label="Zone name 1"]').value).toBe("Walk-in");
+});
+
+// The tablet sheet: peppers in a bucket in back and a third pan on the line.
+const pepper = [{ id: "v-pep", product_id: "pep", name: "Julienne peppers" }];
+const pepperUnits = [{ id: "u-bucket", product_version_id: "v-pep", source_unit: "bucket", base_units_per_source_unit: "15" },
+  { id: "u-lb", product_version_id: "v-pep", source_unit: "lb", base_units_per_source_unit: "1" },
+  { id: "u-third", product_version_id: "v-pep", source_unit: "third pan", base_units_per_source_unit: "2.5" }];
+const sheet = { products: pepper, profiles: pepperUnits, policy: null, zoneLayout: { header: { id: "layout-2", revision: 2 }, zones: [
+  { zone_code: "backup", name: "Backup", walk_position: 1, product_ids: ["pep"] }, { zone_code: "line", name: "Line", walk_position: 2, product_ids: ["pep"] }] } };
+
+test("line unit: one unit for every zone keeps it; mixed units count each zone in its own and keep the line in the smallest", () => {
+  expect(lineUnit(pepperUnits, ["u-bucket", "u-bucket"])).toEqual({ profile_id: "u-bucket", perZone: false });
+  expect(lineUnit(pepperUnits, ["u-bucket", "u-third"])).toEqual({ profile_id: "u-lb", perZone: true });
+});
+
+test("each zone takes its own container, sends its unit, and the choice is kept for the next count", async () => {
+  const preview = jest.fn().mockResolvedValue({ reviewHash: "c".repeat(64), review: { lines: [{ product_id: "pep", profile_id: "u-lb", quantity: "35" }] } });
+  await render(<ZoneCountForm setup={sheet} onPreview={preview} onSave={jest.fn()} now={now} />);
+  await choose("Unit Julienne peppers in Line", "u-third");
+  await input("Count Julienne peppers in Backup", "2"); await input("Count Julienne peppers in Line", "2");
+  expect(container.textContent).toContain("Counted in 2 zones in different units; the total shows when you review");
+  await input("Evening count note", "Closing count, invented manager");
+  await click(button("Review totals"));
+  expect(preview.mock.calls[0][0].lines).toEqual([{ product_version_id: "v-pep", profile_id: "u-lb", evidence: "Counted by zone: Closing count, invented manager",
+    zones: [{ zone_code: "backup", quantity: "2", profile_id: "u-bucket" }, { zone_code: "line", quantity: "2", profile_id: "u-third" }] }]);
+  expect(container.textContent).toContain("Julienne peppers 35 lb");
+  await act(async () => root.render(<div />));
+  await render(<ZoneCountForm setup={sheet} onPreview={preview} onSave={jest.fn()} now={now} />);
+  expect(container.querySelector('[aria-label="Unit Julienne peppers in Line"]').value).toBe("u-third");
+  expect(container.querySelector('[aria-label="Unit Julienne peppers in Backup"]').value).toBe("u-bucket");
+});
+
+test("a kept unit that no longer belongs to the item falls back to its first unit", async () => {
+  window.localStorage.setItem("jm.zoneUnit.pep.line", "u-retired");
+  await render(<ZoneCountForm setup={sheet} onPreview={jest.fn()} onSave={jest.fn()} now={now} />);
+  expect(container.querySelector('[aria-label="Unit Julienne peppers in Line"]').value).toBe("u-bucket");
 });

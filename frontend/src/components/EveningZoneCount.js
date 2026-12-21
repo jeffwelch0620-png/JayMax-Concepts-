@@ -9,6 +9,8 @@ import { locationTotal } from "../lib/overviewDecimal";
 // zones never creates food.
 
 export const DEFAULT_TIMEZONE = "America/New_York"; // All three stores are in Eastern Tennessee.
+// Night counts are taken on a tablet: larger text and touch targets.
+const tabletInput = `${inpCls} text-lg py-3`;
 const detail = e => { const d = e?.response?.data?.detail; return typeof d === "string" ? d : Array.isArray(d) ? d.map(x => x.msg).join("; ") : e.message || "Request failed"; };
 
 // The count's time stamp: now, as an offset timestamp plus that day's date in the store's zone.
@@ -59,23 +61,48 @@ export function ZoneLayoutForm({ products, proposal, onSave }) {
   </section>;
 }
 
+// The unit last used for an item in a zone (a bucket in back, a pan on the line), kept on this
+// device so the next night's count starts in the same containers.
+const unitMemory = (id, zone) => `jm.zoneUnit.${id}.${zone}`;
+function remembered(id, zone) { try { return window.localStorage.getItem(unitMemory(id, zone)) || ""; } catch { return ""; } }
+function remember(id, zone, unit) { try { window.localStorage.setItem(unitMemory(id, zone), unit); } catch { /* private mode: nothing kept */ } }
+
+// Each zone of an item may be counted in its own verified unit. When the zones differ, the server
+// adds them up in base amounts (migrations/20261221_count_zone_units.sql) and the line is kept in
+// the item's smallest unit, so the total stays exact; it refuses a total it cannot keep exactly.
+export function lineUnit(profiles, chosen) {
+  const used = [...new Set(chosen)];
+  if (used.length === 1) return { profile_id: used[0], perZone: false };
+  const smallest = [...profiles].sort((a, b) => Number(a.base_units_per_source_unit) - Number(b.base_units_per_source_unit))[0];
+  return { profile_id: smallest?.id || "", perZone: true };
+}
+
 export function ZoneCountForm({ setup, onPreview, onSave, now }) {
   const layout = setup.zoneLayout, timezone = setup.policy?.timezone_name || DEFAULT_TIMEZONE;
   const byProduct = Object.fromEntries(setup.products.map(p => [p.product_id, p]));
   const profilesFor = p => setup.profiles.filter(u => u.product_version_id === p.id);
   const where = id => layout.zones.filter(z => z.product_ids.includes(id)).map(z => z.zone_code);
-  const [values, setValues] = useState({}), [units, setUnits] = useState(() => Object.fromEntries(setup.products.map(p => [p.product_id, profilesFor(p)[0]?.id || ""])));
+  const [values, setValues] = useState({}), [units, setUnits] = useState(() => Object.fromEntries(setup.products.flatMap(p => {
+    const own = profilesFor(p);
+    return where(p.product_id).map(z => { const kept = remembered(p.product_id, z); return [`${p.product_id}|${z}`, own.some(u => u.id === kept) ? kept : own[0]?.id || ""]; });
+  })));
   const [note, setNote] = useState(""), [review, setReview] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState(""), [saved, setSaved] = useState(false);
   const attempt = useRef(null);
   const value = (id, zone) => values[`${id}|${zone}`] ?? "";
+  const unit = (id, zone) => units[`${id}|${zone}`] ?? "";
+  const unitName = id => setup.profiles.find(u => u.id === id)?.source_unit || "";
   const counted = setup.products.filter(p => where(p.product_id).length);
   const missing = setup.products.filter(p => !where(p.product_id).length);
   function set(id, zone, v) { if (!/^\d*\.?\d*$/.test(v)) return; attempt.current = null; setReview(null); setValues(x => ({ ...x, [`${id}|${zone}`]: v })); }
-  const blank = counted.some(p => where(p.product_id).some(z => value(p.product_id, z) === "")) || counted.some(p => !units[p.product_id]);
+  function setUnit(id, zone, v) { attempt.current = null; setReview(null); remember(id, zone, v); setUnits(x => ({ ...x, [`${id}|${zone}`]: v })); }
+  const blank = counted.some(p => where(p.product_id).some(z => value(p.product_id, z) === "" || !unit(p.product_id, z)));
   function body() {
     return { ...countStamp(timezone, now?.()), calendar_date_confirmed: true, note: note.trim(), complete_scope_confirmed: true, zone_layout_id: layout.header.id,
-      lines: counted.map(p => ({ product_version_id: p.id, profile_id: units[p.product_id], evidence: `Counted by zone: ${note.trim()}`,
-        zones: where(p.product_id).map(z => ({ zone_code: z, quantity: value(p.product_id, z) })) })) };
+      lines: counted.map(p => {
+        const places = where(p.product_id), line = lineUnit(profilesFor(p), places.map(z => unit(p.product_id, z)));
+        return { product_version_id: p.id, profile_id: line.profile_id, evidence: `Counted by zone: ${note.trim()}`,
+          zones: places.map(z => ({ zone_code: z, quantity: value(p.product_id, z), ...(line.perZone ? { profile_id: unit(p.product_id, z) } : {}) })) };
+      }) };
   }
   async function preview() {
     setError("");
@@ -95,24 +122,25 @@ export function ZoneCountForm({ setup, onPreview, onSave, now }) {
   if (saved) return <p role="status" className={`${cardCls} p-4`}>Evening prep count saved for {review.body.business_date}. Refresh to start another count.</p>;
   return <section className={`${cardCls} p-4 space-y-3`} aria-label="Evening zone count">
     <h3 className="font-semibold">Evening prep count by zone</h3>
-    <p className="text-sm text-slate-400">Walk the zones in order. Enter what is in each zone, 0 if it is empty. Items in more than one zone are added up for you. Time and date are taken when you save ({timezone}).</p>
+    <p className="text-sm text-slate-400">Walk the zones in order. Enter what is in each zone in the container you count it in (buckets in back, pans on the line), 0 if it is empty. Items in more than one zone are added up for you. Time and date are taken when you save ({timezone}).</p>
     {!!missing.length && <p role="alert">Not in any zone yet: {missing.map(p => p.name).join(", ")}. Add them in the zone setup before counting.</p>}
     <fieldset disabled={busy || !!attempt.current} className="space-y-3">
       {layout.zones.map(z => <div key={z.zone_code} className="border border-slate-700 rounded-lg p-3 space-y-2" aria-label={`Zone ${z.name}`}>
-        <h4 className="font-semibold">{z.walk_position}. {z.name}</h4>
-        {z.product_ids.map(id => { const p = byProduct[id]; if (!p) return null; const places = where(id), profiles = profilesFor(p), total = locationTotal(places.map(c => value(id, c)));
-          return <div key={id} className="grid md:grid-cols-3 gap-3 items-end">
-            <Field label={p.name}><input aria-label={`Count ${p.name} in ${z.name}`} inputMode="decimal" className={inpCls} value={value(id, z.zone_code)} onChange={e => set(id, z.zone_code, e.target.value)} /></Field>
-            {profiles.length > 1 ? <Field label="Unit"><select aria-label={`Unit ${p.name}`} className={inpCls} value={units[id]} onChange={e => { attempt.current = null; setReview(null); setUnits(u => ({ ...u, [id]: e.target.value })); }}>{profiles.map(u => <option key={u.id} value={u.id}>{u.source_unit}</option>)}</select></Field>
-              : <p className="text-sm">{profiles[0]?.source_unit || "No verified count unit"}</p>}
-            {places.length > 1 && <p className="text-xs text-slate-400">Total {total ?? "incomplete"} {profiles.find(u => u.id === units[id])?.source_unit || ""} across {places.length} zones</p>}
+        <h4 className="font-semibold text-lg">{z.walk_position}. {z.name}</h4>
+        {z.product_ids.map(id => { const p = byProduct[id]; if (!p) return null; const places = where(id), profiles = profilesFor(p), chosen = places.map(c => unit(id, c));
+          const sameUnit = new Set(chosen).size === 1, total = sameUnit ? locationTotal(places.map(c => value(id, c))) : null;
+          return <div key={id} className="grid grid-cols-2 md:grid-cols-3 gap-3 items-end">
+            <Field label={p.name}><input aria-label={`Count ${p.name} in ${z.name}`} inputMode="decimal" className={tabletInput} value={value(id, z.zone_code)} onChange={e => set(id, z.zone_code, e.target.value)} /></Field>
+            {profiles.length > 1 ? <Field label="Unit"><select aria-label={`Unit ${p.name} in ${z.name}`} className={tabletInput} value={unit(id, z.zone_code)} onChange={e => setUnit(id, z.zone_code, e.target.value)}>{profiles.map(u => <option key={u.id} value={u.id}>{u.source_unit}</option>)}</select></Field>
+              : <p className="text-base">{profiles[0]?.source_unit || "No verified count unit"}</p>}
+            {places.length > 1 && <p className="text-xs text-slate-400 col-span-2 md:col-span-1">{sameUnit ? `Total ${total ?? "incomplete"} ${unitName(chosen[0])} across ${places.length} zones` : `Counted in ${places.length} zones in different units; the total shows when you review`}</p>}
           </div>; })}
       </div>)}
       <Field label="Count note"><input aria-label="Evening count note" className={inpCls} value={note} onChange={e => { attempt.current = null; setReview(null); setNote(e.target.value); }} placeholder="e.g. Closing count, J. Smith" /></Field>
     </fieldset>
     {error && <p role="alert">{error}</p>}
     {review ? <div className="space-y-2">
-      <p>Totals: {review.result.review.lines.map(l => `${byProduct[l.product_id]?.name || l.product_id} ${l.quantity}`).join(" · ")}</p>
+      <p>Totals: {review.result.review.lines.map(l => `${byProduct[l.product_id]?.name || l.product_id} ${l.quantity}${l.profile_id && unitName(l.profile_id) ? ` ${unitName(l.profile_id)}` : ""}`).join(" · ")}</p>
       <button className={btnAcc} disabled={busy} onClick={save}>{attempt.current ? "Retry same count save" : "Save evening count"}</button>
     </div> : <button className={btnAcc} disabled={busy || blank || !!missing.length} onClick={preview}>Review totals</button>}
   </section>;

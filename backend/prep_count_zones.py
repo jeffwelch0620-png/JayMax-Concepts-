@@ -1,6 +1,6 @@
 """Evening prep count zones: where prepared food is kept, in walk order (Bert's Salad Bar:
 Walk-in, Cooler, Below bar, Salad station). Zone quantities add up to the one count line."""
-from decimal import Decimal
+from decimal import Decimal, Inexact, localcontext
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -14,6 +14,9 @@ from purchase_parser import fingerprint
 class ZoneQuantity(mapping.Strict):
     zone_code: str = Field(min_length=1, max_length=60)
     quantity: Decimal = Field(ge=0, max_digits=28, decimal_places=12)
+    # Optional: the verified unit this zone was counted in (a bucket in back, pans on the line).
+    # Without it the zone is counted in the line's unit, as before.
+    profile_id: UUID | None = None
 
     @field_validator('quantity')
     @classmethod
@@ -40,6 +43,12 @@ class ZoneLayoutIn(mapping.Strict):
 
 async def installed(conn):
     return await conn.fetchval("SELECT to_regclass('prep_inventory.count_zone_quantities') IS NOT NULL")
+
+
+async def units_installed(conn):
+    """migrations/20261221_count_zone_units.sql: a zone may be counted in its own unit."""
+    return await conn.fetchval('''SELECT EXISTS(SELECT 1 FROM information_schema.columns WHERE table_schema='prep_inventory'
+        AND table_name='count_zone_quantities' AND column_name='profile_id')''')
 
 
 async def get_layout(conn, store, layout_id=None):
@@ -108,6 +117,21 @@ def zone_total(product_name, placed, zones):
     if len(set(given)) != len(given) or set(given) != set(placed):
         raise HTTPException(422, f'Enter one quantity (0 if empty) for each zone of {product_name}')
     return sum((z.quantity for z in zones), Decimal(0))
+
+
+def in_line_unit(product_name, base_total, profile):
+    """The zones' base total in the count line's unit. Refused when it is not an exact amount in that
+    unit, so the line never rounds what was counted (the line then needs a smaller unit)."""
+    factor = profile['base_units_per_source_unit']
+    with localcontext() as ctx:
+        ctx.prec = 80; ctx.traps[Inexact] = True
+        try: quantity = base_total / factor
+        except Inexact:
+            raise HTTPException(422, f"{product_name}: the zones do not come to an exact amount in {profile['source_unit']}. Count every zone of it in the same unit.")
+    quantity = Decimal(format(quantity.normalize(), 'f'))
+    if mapping.times(quantity, factor) != base_total or quantity.as_tuple().exponent < -12:
+        raise HTTPException(422, f"{product_name}: the zones do not come to an exact amount in {profile['source_unit']}. Count every zone of it in the same unit.")
+    return quantity
 
 
 def layout_digest(body, actor):
