@@ -1,6 +1,6 @@
 {
-  "short_name": "JayMax Tasks",
-  "name": "JayMax Concepts — Employee Tasks",
+  "short_name": "JayMax BOH",
+  "name": "JayMax BOH",
   "icons": [
     { "src": "favicon.ico", "sizes": "16x16 32x32 48x48 64x64", "type": "image/x-icon" },
     { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
