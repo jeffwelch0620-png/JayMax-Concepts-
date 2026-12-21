@@ -1,0 +1,55 @@
+name: Staging prep nightly export
+
+# Nightly copy of staging's prep counts, pars and prep item setup (every prep_inventory table except
+# the sign-in tables, plus public.stores), so real counts survive a migration test that goes wrong.
+# The repository is public: the copy leaves the runner only as one encrypted file, and the logs show
+# row counts only. See docs/STAGING_PREP_NIGHTLY_EXPORT.md for setup, keys and putting rows back.
+
+on:
+  schedule:
+    - cron: '30 8 * * *'  # 3:30 AM Eastern in winter (4:30 AM in summer), after both stores close
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-prep-export
+  cancel-in-progress: false
+
+jobs:
+  export:
+    name: Export staging prep counts and pars
+    if: github.repository == 'jeffwelch0620-png/JayMax-Concepts-'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - name: Install backend dependencies
+        run: python -m pip install -r backend/requirements.txt
+      - name: Export, verify and encrypt
+        env:
+          PYTHON_DOTENV_DISABLED: '1'
+          STAGING_PREP_EXPORT_DATABASE_URL: ${{ secrets.STAGING_PREP_EXPORT_DATABASE_URL }}
+          STAGING_PREP_EXPORT_KEY: ${{ secrets.STAGING_PREP_EXPORT_KEY }}
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/staging-prep-export"
+          python backend/staging_prep_export.py export \
+            --connection-env STAGING_PREP_EXPORT_DATABASE_URL --key-env STAGING_PREP_EXPORT_KEY \
+            --expected-project abwruoghdxnhdhxnoifw --label nightly \
+            --out "$RUNNER_TEMP/staging-prep-export" | tee "$RUNNER_TEMP/export-result.json"
+          { echo '### Staging prep export'; echo '```json'; cat "$RUNNER_TEMP/export-result.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the encrypted file for 90 days
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: staging-prep-export-${{ github.run_id }}
+          path: ${{ runner.temp }}/staging-prep-export/*.tar.gz.enc
+          if-no-files-found: error
+          retention-days: 90
+          compression-level: 0
