@@ -103,3 +103,25 @@ test("changing stores while a sign-in is pending lets the employee sign in at th
   expect(q("staff-sign-in-button").disabled).toBe(false);
   expect(api.keepStaffSession).not.toHaveBeenCalled();
 });
+
+test("the name dropdown opens as they type, arrow keys and Enter pick a name, and no match says so", async () => {
+  api.staffSignInNames.mockImplementation((rid, q) => Promise.resolve(q === "inv" ? [{ id: "m-a", name: "Invented cook A" }, { id: "m-b", name: "Invented cook B" }] : []));
+  await render(<StaffSignIn rid="rudds" setRid={() => {}} onSignedIn={() => {}} />);
+  await type("staff-name-entry", "i");
+  expect(q("staff-name-hint")).not.toBeNull();
+  await type("staff-name-entry", "inv"); await settle();
+  const box = q("staff-name-entry");
+  expect(box.getAttribute("role")).toBe("combobox");
+  expect(box.getAttribute("aria-expanded")).toBe("true");
+  expect([...q("staff-name-matches").querySelectorAll('[role="option"]')].map(o => o.textContent)).toEqual(["Invented cook A", "Invented cook B"]);
+  const key = k => act(async () => box.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true })));
+  await key("ArrowDown"); await key("ArrowDown");
+  expect(box.getAttribute("aria-activedescendant")).toBe("staff-name-option-m-b");
+  await key("Enter");
+  expect(q("staff-sign-in-name").textContent).toContain("Invented cook B");
+  expect(q("staff-pin-entry")).not.toBeNull();
+  await click("staff-not-me");
+  await type("staff-name-entry", "zz"); await settle();
+  expect(q("staff-name-matches")).toBeNull();
+  expect(q("staff-name-none").textContent).toContain("No one at this store matches");
+});

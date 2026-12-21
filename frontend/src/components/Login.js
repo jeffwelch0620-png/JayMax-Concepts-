@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { KeyRound } from "lucide-react";
 import { authLogin } from "../lib/api";
 
 export function Login({ onLogin, onOpenStaff, notice }) {
@@ -28,8 +29,10 @@ export function Login({ onLogin, onOpenStaff, notice }) {
         {error && <p className="text-sm text-red-300">{error}</p>}
         <button className="w-full rounded-lg bg-orange-500 text-slate-950 font-bold p-3" type="submit">Sign in</button>
         {onOpenStaff && (
-          <button type="button" onClick={onOpenStaff} className="w-full text-sm text-slate-400 hover:text-white transition">
-            Staff sign-in with PIN
+          // A real button for staff on the store tablet (Jeff 2026-12-21), not small grey text.
+          <button type="button" onClick={onOpenStaff} data-testid="open-staff-pin-sign-in"
+            className="w-full min-h-[44px] rounded-lg border-2 border-orange-500 text-orange-300 font-bold p-3 flex items-center justify-center gap-2 hover:bg-orange-500 hover:text-slate-950 transition">
+            <KeyRound size={16} aria-hidden="true" />Staff sign-in with PIN
           </button>
         )}
       </form>

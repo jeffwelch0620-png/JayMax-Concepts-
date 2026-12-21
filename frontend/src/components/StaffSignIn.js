@@ -18,6 +18,8 @@ export function StaffSignIn({ rid, setRid, onSignedIn }) {
   const [member, setMember] = useState(remembered ? { id: remembered.id, name: remembered.name } : null);
   const [query, setQuery] = useState("");
   const [matches, setMatches] = useState([]);
+  const [looked, setLooked] = useState("");   // the typed text the shown matches answer, so "no match" never shows early
+  const [active, setActive] = useState(-1);   // the highlighted name in the dropdown (arrow keys)
   const [pin, setPin] = useState("");
   const [newPin, setNewPin] = useState(null);   // set once the server asks for the employee's own PIN
   const [confirmPin, setConfirmPin] = useState("");
@@ -37,14 +39,27 @@ export function StaffSignIn({ rid, setRid, onSignedIn }) {
 
   useEffect(() => {
     const sequence = ++lookups.current;
-    if (!rid || member || query.trim().length < 2) { setMatches([]); return undefined; }
+    setActive(-1);
+    if (!rid || member || query.trim().length < 2) { setMatches([]); setLooked(""); return undefined; }
+    const typed = query.trim();
     const timer = setTimeout(() => {
-      api.staffSignInNames(rid, query.trim())
-        .then(names => { if (sequence === lookups.current) setMatches(names); })
-        .catch(() => { if (sequence === lookups.current) setMatches([]); });
+      api.staffSignInNames(rid, typed)
+        .then(names => { if (sequence === lookups.current) { setMatches(names); setLooked(typed); } })
+        .catch(() => { if (sequence === lookups.current) { setMatches([]); setLooked(""); } });
     }, 200);
     return () => clearTimeout(timer);
   }, [rid, member, query]);
+
+  function pick(m) { setMember(m); setMatches([]); setLooked(""); setActive(-1); setTimeout(() => pinBox.current?.focus(), 0); }
+  // The name box is a dropdown (Jeff 2026-12-21): matching names at this store open under it as they type,
+  // from 2 letters on (the store's roster is still never listed); arrows move, Enter picks, Escape closes.
+  function nameKeys(e) {
+    if (!matches.length) return;
+    if (e.key === "ArrowDown") { e.preventDefault(); setActive(i => (i + 1) % matches.length); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); setActive(i => (i <= 0 ? matches.length : i) - 1); }
+    else if (e.key === "Enter" && (active >= 0 || matches.length === 1)) { e.preventDefault(); pick(matches[Math.max(active, 0)]); }
+    else if (e.key === "Escape") { setMatches([]); setActive(-1); }
+  }
 
   function notMe() {
     attempts.current += 1; setBusy(false);
@@ -99,15 +114,21 @@ export function StaffSignIn({ rid, setRid, onSignedIn }) {
           <button className={btnGhost} onClick={notMe} data-testid="staff-not-me">Not you?</button>
         </div>
       ) : (
-        <div className="mb-3">
+        <div className="mb-3 relative">
           <input className={`${inpCls} w-full`} aria-label="Your name" placeholder="Start typing your name" autoComplete="off"
-            value={query} onChange={(e) => setQuery(e.target.value)} disabled={!rid} data-testid="staff-name-entry" />
-          {matches.length > 0 && <div className="flex flex-col gap-1 mt-2" data-testid="staff-name-matches">
-            {matches.map((m) => (
-              <button key={m.id} className={`${cardCls} p-2 text-left font-bold text-slate-100`} onClick={() => { setMember(m); setMatches([]); setTimeout(() => pinBox.current?.focus(), 0); }}
-                data-testid={`staff-name-${m.id}`}>{m.name}</button>
+            role="combobox" aria-autocomplete="list" aria-expanded={matches.length > 0} aria-controls="staff-name-options"
+            aria-activedescendant={active >= 0 && matches[active] ? `staff-name-option-${matches[active].id}` : undefined}
+            value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={nameKeys} disabled={!rid} data-testid="staff-name-entry" />
+          {matches.length > 0 && <ul id="staff-name-options" role="listbox" aria-label="Matching names"
+            className="absolute left-0 right-0 top-full mt-1 z-10 rounded-lg border border-jm-line-strong bg-jm-surface shadow-lg overflow-hidden" data-testid="staff-name-matches">
+            {matches.map((m, i) => (
+              <li key={m.id} id={`staff-name-option-${m.id}`} role="option" aria-selected={i === active}
+                className={`min-h-[44px] px-3 py-3 font-bold text-slate-100 cursor-pointer ${i === active ? "bg-jm-bg" : ""}`}
+                onMouseDown={(e) => e.preventDefault()} onClick={() => pick(m)} data-testid={`staff-name-${m.id}`}>{m.name}</li>
             ))}
-          </div>}
+          </ul>}
+          {rid && query.trim().length === 1 && <p className="text-xs text-slate-400 mt-1" data-testid="staff-name-hint">Keep typing: names show from 2 letters.</p>}
+          {rid && !matches.length && looked && looked === query.trim() && <p className="text-xs text-amber-300 mt-1" role="status" data-testid="staff-name-none">No one at this store matches. Check the spelling or the store, or ask your manager.</p>}
         </div>
       )}
       {/* The PIN box appears once a name is picked, with the cursor in it, so nothing moves under a tap (step E). */}
