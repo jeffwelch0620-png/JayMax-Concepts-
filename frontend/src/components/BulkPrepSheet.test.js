@@ -1,6 +1,6 @@
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
-import { BulkPrepSheet, PrintablePrepSheet, shown } from "./BulkPrepSheet";
+import { BulkPrepSheet, PrintablePrepSheet, shown, itemNote, signOffNote, NOTE_MAX } from "./BulkPrepSheet";
 import * as api from "../lib/api";
 
 jest.mock("../lib/api", () => ({ __esModule: true, bulkPrepSheet: jest.fn(), previewBulkSheetSignOff: jest.fn(), signBulkStep: jest.fn(),
@@ -140,5 +140,37 @@ test("the paper backup lists every line with a blank Made column", () => {
   act(() => r.render(<PrintablePrepSheet data={sheet()} />));
   expect([...box.querySelectorAll("tbody tr")].map(t => t.textContent)).toEqual(["RUDD'S BULK", "Mac sauceRudd's2 bucket0.5 bucket1.5 bucket2_______ bucket",
     "BERT'S BULK", "Mac sauceBert's3 bucket1 bucket2 bucket2_______ bucket"]);
+  expect(box.textContent).toContain("Run note");
   act(() => r.unmount());
+});
+
+test("an item comment and the run note are saved with the production record", async () => {
+  api.bulkPrepSheet.mockResolvedValue(sheet());
+  api.nativePrepBatchSetup.mockResolvedValue({ recipes: [recipe], policy: null });
+  api.previewNativePrepBatch.mockResolvedValue({ reviewHash: "a".repeat(64), review: {} });
+  api.saveNativePrepBatch.mockResolvedValue({ event: { id: "batch-1" } });
+  await render(<BulkPrepSheet rid="rudds" />);
+  await input("Made Mac sauce for Rudd's", "1"); await input("Made by Rudd's", "Jeff");
+  await input("Comment Mac sauce for Rudd's", "made 1, not 2: cheese ran out");
+  await act(async () => { const t = q("Run note"); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(t, "one cook short"); t.dispatchEvent(new Event("input", { bubbles: true })); });
+  await click(button("Save Rudd's made"));
+  expect(api.previewNativePrepBatch.mock.calls[0][1].note).toBe("Bulk prep sheet 2026-12-22: Jeff made 1 bucket\nComment: made 1, not 2: cheese ran out\nRun note: one cook short");
+});
+
+test("Bert's item comments go on the sign-off note, labeled by item", async () => {
+  const step = { action: "fulfill", handoff: "delivery", note: "x", lines: [] };
+  api.bulkPrepSheet.mockResolvedValueOnce(sheet()).mockResolvedValueOnce(sheet({ id: "req-1", status: "sent" }));
+  api.previewBulkSheetSignOff.mockResolvedValue({ request_id: "req-1", step });
+  api.signBulkStep.mockResolvedValue({ request: { id: "req-1" } });
+  await render(<BulkPrepSheet rid="rudds" />);
+  await input("Made Mac sauce for Bert's", "2"); await input("Made by Bert's", "Jeff");
+  await input("Comment Mac sauce for Bert's", "thin batch, added roux");
+  await click(button("Sign off Bert's made"));
+  expect(api.previewBulkSheetSignOff.mock.calls[0][2].note).toBe("Bulk prep sheet: made by Jeff\nMac sauce: thin batch, added roux");
+});
+
+test("notes leave out empty comments and stop at the record's limit", () => {
+  expect(itemNote("Base", "  ", "")).toBe("Base");
+  expect(signOffNote("Jeff", [{ ordinal: 1, name: "A" }, { ordinal: 2, name: "B" }], { 2: " late " }, " truck late ")).toBe("Bulk prep sheet: made by Jeff\nB: late\nRun note: truck late");
+  expect(signOffNote("Jeff", Array.from({ length: 10 }, (_, i) => ({ ordinal: i, name: `Item ${i}` })), Object.fromEntries(Array.from({ length: 10 }, (_, i) => [i, "x".repeat(300)])), "").length).toBeGreaterThan(NOTE_MAX);
 });

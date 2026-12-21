@@ -94,6 +94,7 @@
   .count-print-sheet .cps-pieces-row td { background: lightyellow; }
   .count-print-sheet .cps-lines { margin-top: 6pt; }
   .count-print-sheet .cps-lines div { border-bottom: 0.5pt solid darkgray; height: 15pt; }
+  .count-print-sheet .cps-comment { width: 26%; }
   .count-print-sheet .cps-foot { text-align: center; color: dimgray; font-size: 7pt; margin-top: 6pt; }
 }
 
