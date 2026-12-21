@@ -20,6 +20,7 @@ export function StaffSignIn({ rid, setRid, onSignedIn }) {
   const [matches, setMatches] = useState([]);
   const [looked, setLooked] = useState("");   // the typed text the shown matches answer, so "no match" never shows early
   const [active, setActive] = useState(-1);   // the highlighted name in the dropdown (arrow keys)
+  const [open, setOpen] = useState(true);     // Escape hides the dropdown without forgetting the matches
   const [pin, setPin] = useState("");
   const [newPin, setNewPin] = useState(null);   // set once the server asks for the employee's own PIN
   const [confirmPin, setConfirmPin] = useState("");
@@ -39,7 +40,7 @@ export function StaffSignIn({ rid, setRid, onSignedIn }) {
 
   useEffect(() => {
     const sequence = ++lookups.current;
-    setActive(-1);
+    setActive(-1); setOpen(true);
     if (!rid || member || query.trim().length < 2) { setMatches([]); setLooked(""); return undefined; }
     const typed = query.trim();
     const timer = setTimeout(() => {
@@ -55,10 +56,13 @@ export function StaffSignIn({ rid, setRid, onSignedIn }) {
   // from 2 letters on (the store's roster is still never listed); arrows move, Enter picks, Escape closes.
   function nameKeys(e) {
     if (!matches.length) return;
-    if (e.key === "ArrowDown") { e.preventDefault(); setActive(i => (i + 1) % matches.length); }
-    else if (e.key === "ArrowUp") { e.preventDefault(); setActive(i => (i <= 0 ? matches.length : i) - 1); }
-    else if (e.key === "Enter" && (active >= 0 || matches.length === 1)) { e.preventDefault(); pick(matches[Math.max(active, 0)]); }
-    else if (e.key === "Escape") { setMatches([]); setActive(-1); }
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (!open) { setOpen(true); setActive(e.key === "ArrowDown" ? 0 : matches.length - 1); return; }
+      setActive(i => e.key === "ArrowDown" ? (i + 1) % matches.length : (i <= 0 ? matches.length : i) - 1);
+    }
+    else if (e.key === "Enter" && open && (active >= 0 || matches.length === 1)) { e.preventDefault(); pick(matches[Math.max(active, 0)]); }
+    else if (e.key === "Escape") { setOpen(false); setActive(-1); }
   }
 
   function notMe() {
@@ -116,10 +120,10 @@ export function StaffSignIn({ rid, setRid, onSignedIn }) {
       ) : (
         <div className="mb-3 relative">
           <input className={`${inpCls} w-full`} aria-label="Your name" placeholder="Start typing your name" autoComplete="off"
-            role="combobox" aria-autocomplete="list" aria-expanded={matches.length > 0} aria-controls="staff-name-options"
-            aria-activedescendant={active >= 0 && matches[active] ? `staff-name-option-${matches[active].id}` : undefined}
+            role="combobox" aria-autocomplete="list" aria-expanded={open && matches.length > 0} aria-controls="staff-name-options"
+            aria-activedescendant={open && active >= 0 && matches[active] ? `staff-name-option-${matches[active].id}` : undefined}
             value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={nameKeys} disabled={!rid} data-testid="staff-name-entry" />
-          {matches.length > 0 && <ul id="staff-name-options" role="listbox" aria-label="Matching names"
+          {open && matches.length > 0 && <ul id="staff-name-options" role="listbox" aria-label="Matching names"
             className="absolute left-0 right-0 top-full mt-1 z-10 rounded-lg border border-jm-line-strong bg-jm-surface shadow-lg overflow-hidden" data-testid="staff-name-matches">
             {matches.map((m, i) => (
               <li key={m.id} id={`staff-name-option-${m.id}`} role="option" aria-selected={i === active}

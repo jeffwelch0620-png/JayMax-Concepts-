@@ -125,3 +125,22 @@ test("the name dropdown opens as they type, arrow keys and Enter pick a name, an
   expect(q("staff-name-matches")).toBeNull();
   expect(q("staff-name-none").textContent).toContain("No one at this store matches");
 });
+
+test("Escape closes the dropdown without saying no one matches, and an arrow key reopens it", async () => {
+  api.staffSignInNames.mockResolvedValue([{ id: "m-a", name: "Invented cook A" }]);
+  await render(<StaffSignIn rid="berts" setRid={() => {}} onSignedIn={() => {}} />);
+  await type("staff-name-entry", "inv"); await settle();
+  const box = q("staff-name-entry");
+  const key = k => act(async () => box.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true })));
+  await key("Escape");
+  expect(q("staff-name-matches")).toBeNull();
+  expect(q("staff-name-none")).toBeNull();
+  expect(box.getAttribute("aria-expanded")).toBe("false");
+  await key("Enter");
+  expect(q("staff-sign-in-name")).toBeNull();                // Enter on a closed dropdown picks nothing
+  await key("ArrowDown");
+  expect(q("staff-name-matches")).not.toBeNull();
+  expect(box.getAttribute("aria-activedescendant")).toBe("staff-name-option-m-a");
+  await key("Enter");
+  expect(q("staff-sign-in-name").textContent).toContain("Invented cook A");
+});
