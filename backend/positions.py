@@ -40,8 +40,8 @@ POSITIONS = {
 # Who may do what (DECISIONS.md, 2026-10-29 and 2026-10-30).
 PERMISSIONS = {
     'set_pars': {'OWN', 'OPS'},                          # establish or change pars
-    'par_exception': {'OWN', 'OPS', 'GM'},               # prep above or below par for a day
-    'bulk_par_exception': {'OWN', 'OPS'},                # the same on a Bulk run (Bulk reports to the Ops Lead)
+    'par_exception': {'OWN', 'OPS', 'GM', 'BPM'},        # prep above or below par for a day; the Prep Manager too (Jeff 2026-12-21)
+    'bulk_par_exception': {'OWN', 'OPS', 'BPM'},         # the same on a Bulk run (Bulk reports to the Ops Lead; Prep Manager, Jeff 2026-12-21)
     'see_wages': {'OWN', 'OPS', 'GM'},                   # others see gross labor only
     'accept_staff_work': {'OWN', 'OPS', 'GM', 'KM', 'BPM', 'SL-BOH'},  # task lists, checklists, nightly counts
     'edit_staff_work': {'OWN', 'OPS', 'GM', 'KM', 'BPM'},              # review, edit or reassign
@@ -67,8 +67,8 @@ LEGACY = {
 
 DENIED = {
     'set_pars': 'Only owners and the Operations & Integration Lead can establish or change pars',
-    'par_exception': 'Preparing more or less than par needs sign-off from the General Manager, the Operations & Integration Lead or an owner',
-    'bulk_par_exception': 'Bulk prep above or below par needs sign-off from the Operations & Integration Lead or an owner',
+    'par_exception': 'Preparing more or less than par needs sign-off from the General Manager, the Prep Manager, the Operations & Integration Lead or an owner',
+    'bulk_par_exception': 'Bulk prep above or below par needs sign-off from the Prep Manager, the Operations & Integration Lead or an owner',
     'see_wages': 'Wages are visible to the General Manager and above',
     'accept_staff_work': 'Accepting staff work needs a BOH Shift Leader or above',
     'edit_staff_work': 'Editing or reassigning staff work needs a Kitchen Manager or above',

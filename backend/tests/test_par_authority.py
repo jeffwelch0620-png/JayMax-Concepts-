@@ -29,7 +29,7 @@ class ParAuthorityTests(unittest.TestCase):
             self.assertEqual((e.status_code, e.detail), (403, server.PAR_OWNER_MESSAGE))
 
     def test_prepping_above_or_below_par_needs_a_gm_or_above(self):
-        for req in (request('owner'), request('owner', position='OPS'), request('manager', position='GM')):
+        for req in (request('owner'), request('owner', position='OPS'), request('manager', position='GM'), request('manager', position='BPM')):
             self.assertTrue(server._purchase_actor(req, 'berts', True, 'par_exception'))
         for req in (request('manager'), request('manager', position='KM'), request('manager', position='SL-BOH')):
             e = denied(req, 'par_exception')
@@ -37,6 +37,8 @@ class ParAuthorityTests(unittest.TestCase):
 
     def test_bulk_runs_above_or_below_par_need_the_ops_lead_or_an_owner(self):
         self.assertTrue(server._purchase_actor(request('owner', position='OPS'), 'rudds', True, 'bulk_par_exception'))
+        # The Prep Manager signs off Bulk and Daily prep above or below par at both stores (Jeff 2026-12-21).
+        self.assertTrue(server._purchase_actor(request('manager', ('rudds',), position='BPM'), 'rudds', True, 'bulk_par_exception'))
         e = denied(request('manager', ('rudds',), position='GM'), 'bulk_par_exception', 'rudds')
         self.assertIn('Operations & Integration Lead', e.detail)
 
