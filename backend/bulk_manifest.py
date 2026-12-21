@@ -24,7 +24,6 @@ from fastapi.responses import Response
 import bulk_prep_sheet as sheet
 import bulk_supply as bulk
 import prep_day_tasks as day_tasks
-import prep_planning as planning
 from bulk_quick_count import STORE_ZONE
 
 # How each store reads on the page when public.stores has no name for it.
@@ -130,6 +129,27 @@ async def count_units(conn):
     return {r['unit_code'] for r in await conn.fetch("SELECT unit_code FROM purchasing.base_units WHERE dimension='count'")}
 
 
+async def conversions_at(conn, store, at):
+    """The store's prepared products, unit conversions, recipes and plans as they stood at a moment (the sign-off), so a
+    manifest keeps reading the shipment the way it was signed off after a conversion or recipe yield changes. Only the
+    fields container_for and maker_yields read; each table keeps every revision with the time it was saved."""
+    products = await conn.fetch('''SELECT DISTINCT ON(product_id) id, product_id FROM prep_inventory.product_versions
+        WHERE store_id=$1 AND confirmed_at<=$2 ORDER BY product_id, revision DESC''', store, at)
+    profiles = await conn.fetch('''SELECT DISTINCT ON(product_version_id, source_unit) product_version_id, source_unit, base_units_per_source_unit
+        FROM prep_inventory.unit_profiles WHERE store_id=$1 AND confirmed_at<=$2 ORDER BY product_version_id, source_unit, revision DESC''', store, at)
+    recipes = await conn.fetch('''SELECT DISTINCT ON(product_id) id, usable_base_yield FROM prep_inventory.recipe_versions
+        WHERE store_id=$1 AND recorded_at<=$2 ORDER BY product_id, revision DESC''', store, at)
+    plans = await conn.fetch('''SELECT DISTINCT ON(product_id) product_id, recipe_version_id, track, schedule, active FROM prep_inventory.planning_versions
+        WHERE store_id=$1 AND recorded_at<=$2 ORDER BY product_id, revision DESC''', store, at)
+    ids = {str(r['id']) for r in recipes}
+    return {'products': [{'id': str(r['id']), 'product_id': str(r['product_id'])} for r in products],
+            'unitProfiles': [{'product_version_id': str(r['product_version_id']), 'source_unit': r['source_unit'],
+                              'base_units_per_source_unit': r['base_units_per_source_unit']} for r in profiles],
+            'recipes': [{'id': str(r['id']), 'usable_base_yield': r['usable_base_yield']} for r in recipes],
+            'plans': [dict(r, product_id=str(r['product_id']), recipe_version_id=str(r['recipe_version_id']),
+                           reviewNeeded=str(r['recipe_version_id']) not in ids) for r in plans]}
+
+
 async def manifest(conn, store, request_id):
     """Everything the PDF prints, read from the signed-off request."""
     await bulk.ready(conn)
@@ -141,7 +161,8 @@ async def manifest(conn, store, request_id):
     accept = next((e for e in reversed(request['events']) if e['action'] == 'accept'), None)
     owner, maker = request['store_id'], request['maker_store_id']
     names = await store_names(conn, (owner, maker))
-    theirs, ours = await planning.setup(conn, owner), await planning.setup(conn, maker)
+    at = fulfill['created_at'] if not isinstance(fulfill['created_at'], str) else datetime.fromisoformat(fulfill['created_at'])
+    theirs, ours = await conversions_at(conn, owner, at), await conversions_at(conn, maker, at)  # as signed off, not as today
     yields, counted = sheet.maker_yields(ours), await count_units(conn)
     signed = local(fulfill['created_at'])
     made = min(date.fromisoformat(str(request['run_date'])), signed.date())  # the earlier day, so a use-by is never late

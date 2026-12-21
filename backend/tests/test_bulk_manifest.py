@@ -147,3 +147,26 @@ class BulkManifestDatabaseTests(sheet_tests.BulkPrepSheetDatabaseTests):
         self.assertEqual((data['received']['note'], data['lines'][0]['received']), ('Invented GM checked it in', ('0.63 batches', '30 lb')))
         text = pdf_text((await self.pdf('rudds', sent['id'])).content)
         self.assertIn(squash('Received note: Invented GM checked it in'), squash(text)); self.assertIn('30lb', squash(text))
+
+    async def test_a_later_recipe_change_does_not_change_a_signed_off_manifest(self):
+        sent = await self.scheduled(await self.rudds_count('12'))
+        body = dict(request_id=sent['id'], handoff='delivery', note='Bulk prep sheet: made by Invented cook',
+                    lines=[dict(ordinal=1, made='1', kept='0.25', batch_base_yield='48', packaging='4 x 5 lb bags')])
+        p = await self.sign_off(body); self.assertEqual(p.status_code, 200, p.text)
+        self.assertEqual((await self.step('berts', sent['id'], p.json()['step'])).status_code, 200)
+        maker_product = sent['lines'][0]['maker_product_id']
+        # After sign-off the kitchen doubles the recipe (48 lb to 96 lb) and repoints its Bulk plan at it.
+        async with self.pool.acquire() as c, c.transaction():
+            await c.execute('SET LOCAL session_replication_role = replica')
+            old = await c.fetchrow("SELECT * FROM prep_inventory.recipe_versions WHERE product_id=$1 ORDER BY revision DESC LIMIT 1", maker_product)
+            new = await c.fetchval("""INSERT INTO prep_inventory.recipe_versions SELECT (jsonb_populate_record(NULL::prep_inventory.recipe_versions,
+                to_jsonb(r) || jsonb_build_object('id', gen_random_uuid(), 'revision', r.revision + 1, 'predecessor_id', r.id, 'usable_base_yield', 96,
+                'request_key', gen_random_uuid(), 'recorded_at', clock_timestamp()))).* FROM prep_inventory.recipe_versions r WHERE r.id=$1 RETURNING id""", old['id'])
+            await c.execute("""INSERT INTO prep_inventory.planning_versions SELECT (jsonb_populate_record(NULL::prep_inventory.planning_versions,
+                to_jsonb(v) || jsonb_build_object('id', gen_random_uuid(), 'revision', v.revision + 1, 'predecessor_id', v.id, 'recipe_version_id', $2::uuid,
+                'request_key', gen_random_uuid(), 'recorded_at', clock_timestamp()))).* FROM (SELECT * FROM prep_inventory.planning_versions
+                WHERE product_id=$1 ORDER BY revision DESC LIMIT 1) v""", maker_product, new)
+        async with self.pool.acquire() as c:
+            data = await manifest.manifest(c, 'berts', sent['id'])
+        # Still the batches signed off: 36 lb of the 48 lb recipe, not 0.38 of the new one.
+        self.assertEqual((data['lines'][0]['sent'], data['lines'][0]['kept']), (('0.75 batches', '36 lb'), ('0.25 batches', '12 lb')))
