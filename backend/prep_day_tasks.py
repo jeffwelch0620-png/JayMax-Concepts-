@@ -74,10 +74,14 @@ class CommitIn(mapping.Strict):
         return value
 
 
-async def counts(conn,store,day):
+async def counts(conn,store,day,track=None):
+    """The previous day's current prep counts, newest first. With a track: only counts that cover it,
+    a whole-store count or a count for that prep flow (prep_observations.CountIn.track), so a Salad Bar
+    count never stands in for the Bulk count, or the other way round."""
     return await conn.fetch('''SELECT o.* FROM prep_inventory.observations o WHERE store_id=$1 AND purpose='count'
         AND business_date=$2 AND kind<>'void' AND NOT EXISTS(SELECT 1 FROM prep_inventory.observations c WHERE c.predecessor_id=o.id)
-        ORDER BY performed_at DESC,id''',store,day-timedelta(days=1))
+        AND ($3::text IS NULL OR coalesce(o.review_snapshot->'body'->>'track',$3)=$3)
+        ORDER BY performed_at DESC,id''',store,day-timedelta(days=1),track)
 
 
 async def latest(conn,store,day,track):
@@ -154,7 +158,7 @@ async def preview(conn,store,day,body,expected):
     by_id={p['id']:p for p in plans}
     if any(str(o.planning_version_id) not in by_id for o in body.overrides):raise HTTPException(409,'An overridden standing plan changed, retired or belongs to another track/location')
     overrides={str(o.planning_version_id):o for o in body.overrides}
-    prior_counts=await counts(conn,store,day)
+    prior_counts=await counts(conn,store,day,body.track)
     count=None;count_lines={}
     if body.count_event_id:
         if not prior_counts or prior_counts[0]['id']!=body.count_event_id:raise HTTPException(409,'Choose the latest current physical prep count from the previous calendar day; corrected, voided or older counts are held')
@@ -215,7 +219,7 @@ async def preview(conn,store,day,body,expected):
 
 async def read(conn,store,day,track):
     await ready(conn);setup=await planning.setup(conn,store)
-    current=await latest(conn,store,day,track);available_counts=await counts(conn,store,day)
+    current=await latest(conn,store,day,track);available_counts=await counts(conn,store,day,track)
     if current:
         review=current['review_snapshot'];scope=sorted(p['id'] for p in setup['plans'] if p['active'] and p['track']==track)
         saved_count=review['inputs']['count_event_id']

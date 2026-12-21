@@ -10,6 +10,8 @@ const detail = e => { const d = e?.response?.data?.detail; return typeof d === "
 export function PrepObservations({ restaurantId }) {
   const [data, setData] = useState(null), [purpose, setPurpose] = useState("waste"), [mode, setMode] = useState("initial"), [eventId, setEventId] = useState(""), [reason, setReason] = useState("");
   const [time, setTime] = useState(stamp), [waste, setWaste] = useState(blankWaste), [lines, setLines] = useState([]), [complete, setComplete] = useState(false);
+  // A count for one prep flow (the nightly Bulk count) is corrected on the same flow.
+  const [track, setTrack] = useState(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [message, setMessage] = useState(""), [review, setReview] = useState(null), [confirmed, setConfirmed] = useState(false), [history, setHistory] = useState(null);
   const pending = useRef(null), alive = useRef(true);
   function freshLines(d) { return d.products.map(p => ({ product_id: p.product_id, product_version_id: p.id, profile_id: "", quantity: "", evidence: "" })); }
@@ -22,13 +24,14 @@ export function PrepObservations({ restaurantId }) {
   const product = data?.products.find(p => p.id === waste.product_version_id);
   const profiles = data?.profiles.filter(u => u.product_version_id === waste.product_version_id) || [];
   function change(fn) { fn(); setReview(null); setConfirmed(false); setHistory(null); setMessage(""); }
-  function reset(d = data) { setTime(stamp()); setWaste(blankWaste()); setLines(d ? freshLines(d) : []); setComplete(false); setEventId(""); setReason(""); }
+  function reset(d = data) { setTime(stamp()); setWaste(blankWaste()); setLines(d ? freshLines(d) : []); setComplete(false); setEventId(""); setReason(""); setTrack(null); }
   function selectEvent(id) {
     const e = data.events.find(x => x.id === id);
     change(() => {
-      setEventId(id); setReason(""); setComplete(false);
+      setEventId(id); setReason(""); setComplete(false); setTrack(null);
       if (!e?.review_snapshot.body) return;
       const b = e.review_snapshot.body;
+      if (purpose === "count") setTrack(b.track || null);
       setTime({ performed_at: b.performed_at, business_date: b.business_date, timezone_name: b.timezone_name, calendar_date_confirmed: false, note: b.note });
       if (purpose === "waste") {
         const w = { ...b }; ["performed_at", "business_date", "timezone_name", "calendar_date_confirmed", "note"].forEach(k => delete w[k]);
@@ -42,7 +45,7 @@ export function PrepObservations({ restaurantId }) {
   }
   function body() {
     if (purpose === "waste") return { ...time, ...waste, raw_item_code: waste.raw_item_code || null, product_version_id: waste.product_version_id || null, profile_id: waste.profile_id || null, source_batch_id: waste.source_batch_id || null };
-    return { ...time, complete_scope_confirmed: complete, lines: lines.map(({ product_id, ...l }) => l) };
+    return { ...time, complete_scope_confirmed: complete, ...(track ? { track } : {}), lines: lines.map(({ product_id, ...l }) => l) };
   }
   async function refresh() {
     if (pending.current) return;

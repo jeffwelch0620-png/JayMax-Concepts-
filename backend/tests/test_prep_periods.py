@@ -32,6 +32,38 @@ class PeriodBoundaryTests(unittest.TestCase):
             self.assertEqual(int(left)+int(right),1)
 
 
+    def test_flow_counts_set_aside_other_flows_activity_and_keep_checking_their_own(self):
+        """Two Bulk counts with Salad Bar production between them (invented quantities)."""
+        start,end=[datetime.fromisoformat(x) for x in ['2026-12-20T22:00:00-05:00','2026-12-21T22:00:00-05:00']]
+        bulk,salad=str(uuid4()),str(uuid4())
+        def snap(qty,track='bulk'):
+            return {'scope':[bulk],'body':{'track':track} if track else {},'definitions':[{'product':{'product_id':bulk,'name':'Invented Bulk item'}}],
+                    'lines':[{'product_id':bulk,'base_unit':'oz','base_quantity':qty}]}
+        def count(at,qty,track='bulk'):
+            return {'id':uuid4(),'root_id':uuid4(),'revision':1,'kind':'original','performed_at':at,'review_hash':'0'*64,
+                    'timezone_name':'America/New_York','store_id':'berts','review_snapshot':snap(qty,track)}
+        def batch(pid,qty,unit='oz'):
+            return {'id':uuid4(),'root_id':uuid4(),'revision':1,'kind':'original','performed_at':datetime.fromisoformat('2026-12-21T09:00:00-05:00'),
+                    'review_hash':'1'*64,'review_snapshot':{'inputs':[],'movements':[{'side':'apply','kind':'output','product_id':pid,'raw_item_code':None,'base_unit':unit,'quantity':qty}]}}
+        body=periods.PeriodIn(opening_count_id=uuid4(),closing_count_id=uuid4(),opening_cutoff='after_all',closing_cutoff='before_all',cutoffs_confirmed=True)
+        a,b=count(start,'100'),count(end,'90')
+        other,own=batch(salad,'64'),batch(bulk,'40')
+        report=periods.calculate(body,a,b,[other,own])['report']
+        self.assertEqual(report['flow'],'bulk')
+        self.assertEqual([e['id'] for e in report['otherFlowEvents']],[str(other['id'])])
+        self.assertEqual([e['id'] for e in report['includedEvents']],[str(own['id'])])
+        self.assertEqual(report['prepared'][0]['recordedProduction'],'40');self.assertEqual(report['prepared'][0]['observedDepletion'],'50')
+        # A counted item in another unit is still refused, and so are counts of different flows.
+        with self.assertRaises(periods.HTTPException) as e:periods.calculate(body,a,b,[batch(bulk,'2','lb')])
+        self.assertEqual(e.exception.status_code,409)
+        with self.assertRaises(periods.HTTPException) as e:periods.calculate(body,a,count(end,'90','daily'),[])
+        self.assertEqual(e.exception.status_code,409)
+        # Counts without a flow keep the old rule: activity outside the counted scope is refused.
+        plain=count(start,'100',None),count(end,'90',None)
+        with self.assertRaises(periods.HTTPException) as e:periods.calculate(body,*plain,[other])
+        self.assertEqual(e.exception.status_code,409)
+        self.assertNotIn('flow',periods.calculate(body,*plain,[own])['report'])
+
 @unittest.skipUnless(os.getenv('NATIVE_PURCHASE_TEST_DSN'),'Disposable PG required')
 class PrepPeriodTests(unittest.IsolatedAsyncioTestCase):
     asyncSetUp=fixtures.PrepObservationTests.asyncSetUp

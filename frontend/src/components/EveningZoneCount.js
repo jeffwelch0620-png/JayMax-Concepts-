@@ -2,24 +2,18 @@ import React, { useEffect, useRef, useState } from "react";
 import * as api from "../lib/api";
 import { Field, cardCls, inpCls, btnAcc, btnGhost } from "./common";
 import { locationTotal } from "../lib/overviewDecimal";
+import { DEFAULT_TIMEZONE, countStamp, lineUnit, remember, remembered, tabletInput } from "../lib/zoneCount";
+import { BulkCountSheet, PrintableCountSheet } from "./BulkCountSheet";
+import { STORE_CODES, sheetColumn } from "../lib/bulkCountSheet";
+
+export { DEFAULT_TIMEZONE, countStamp, lineUnit };
 
 // The closing manager's evening prep count, walked zone by zone (Bert's Salad Bar: Walk-in,
 // Cooler, Below bar, Salad station). Each prepared item is counted in every zone it is kept
 // in; the server adds the zones up into the one prep count line, so moving a pan between
 // zones never creates food.
 
-export const DEFAULT_TIMEZONE = "America/New_York"; // All three stores are in Eastern Tennessee.
 const detail = e => { const d = e?.response?.data?.detail; return typeof d === "string" ? d : Array.isArray(d) ? d.map(x => x.msg).join("; ") : e.message || "Request failed"; };
-
-// The count's time stamp: now, as an offset timestamp plus that day's date in the store's zone.
-export function countStamp(timezone, now = new Date()) {
-  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" })
-    .formatToParts(now).map(p => [p.type, p.value]));
-  const local = `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}`;
-  const offset = Math.round((Date.parse(`${local}Z`) - Math.floor(now.getTime() / 1000) * 1000) / 60000);
-  const sign = offset < 0 ? "-" : "+", abs = Math.abs(offset);
-  return { performed_at: `${local}${sign}${String(Math.floor(abs / 60)).padStart(2, "0")}:${String(abs % 60).padStart(2, "0")}`, business_date: local.slice(0, 10), timezone_name: timezone };
-}
 
 export function ZoneLayoutForm({ products, proposal, onSave }) {
   const [zones, setZones] = useState(() => proposal.zones.map(z => ({ name: z.name, product_ids: [...z.product_ids] })));
@@ -59,23 +53,34 @@ export function ZoneLayoutForm({ products, proposal, onSave }) {
   </section>;
 }
 
-export function ZoneCountForm({ setup, onPreview, onSave, now }) {
+// With prep flows from the server (setup.tracks), the count covers one flow's items and names it.
+export function ZoneCountForm({ setup, track, onPreview, onSave, now }) {
+  const byFlow = !!(setup.tracks && track), products = byFlow ? setup.products.filter(p => setup.tracks[p.product_id] === track) : setup.products;
   const layout = setup.zoneLayout, timezone = setup.policy?.timezone_name || DEFAULT_TIMEZONE;
-  const byProduct = Object.fromEntries(setup.products.map(p => [p.product_id, p]));
+  const byProduct = Object.fromEntries(products.map(p => [p.product_id, p]));
   const profilesFor = p => setup.profiles.filter(u => u.product_version_id === p.id);
   const where = id => layout.zones.filter(z => z.product_ids.includes(id)).map(z => z.zone_code);
-  const [values, setValues] = useState({}), [units, setUnits] = useState(() => Object.fromEntries(setup.products.map(p => [p.product_id, profilesFor(p)[0]?.id || ""])));
+  const [values, setValues] = useState({}), [units, setUnits] = useState(() => Object.fromEntries(products.flatMap(p => {
+    const own = profilesFor(p);
+    return where(p.product_id).map(z => { const kept = remembered(p.product_id, z); return [`${p.product_id}|${z}`, own.some(u => u.id === kept) ? kept : own[0]?.id || ""]; });
+  })));
   const [note, setNote] = useState(""), [review, setReview] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState(""), [saved, setSaved] = useState(false);
   const attempt = useRef(null);
   const value = (id, zone) => values[`${id}|${zone}`] ?? "";
-  const counted = setup.products.filter(p => where(p.product_id).length);
-  const missing = setup.products.filter(p => !where(p.product_id).length);
+  const unit = (id, zone) => units[`${id}|${zone}`] ?? "";
+  const unitName = id => setup.profiles.find(u => u.id === id)?.source_unit || "";
+  const counted = products.filter(p => where(p.product_id).length);
+  const missing = products.filter(p => !where(p.product_id).length);
   function set(id, zone, v) { if (!/^\d*\.?\d*$/.test(v)) return; attempt.current = null; setReview(null); setValues(x => ({ ...x, [`${id}|${zone}`]: v })); }
-  const blank = counted.some(p => where(p.product_id).some(z => value(p.product_id, z) === "")) || counted.some(p => !units[p.product_id]);
+  function setUnit(id, zone, v) { attempt.current = null; setReview(null); remember(id, zone, v); setUnits(x => ({ ...x, [`${id}|${zone}`]: v })); }
+  const blank = counted.some(p => where(p.product_id).some(z => value(p.product_id, z) === "" || !unit(p.product_id, z)));
   function body() {
-    return { ...countStamp(timezone, now?.()), calendar_date_confirmed: true, note: note.trim(), complete_scope_confirmed: true, zone_layout_id: layout.header.id,
-      lines: counted.map(p => ({ product_version_id: p.id, profile_id: units[p.product_id], evidence: `Counted by zone: ${note.trim()}`,
-        zones: where(p.product_id).map(z => ({ zone_code: z, quantity: value(p.product_id, z) })) })) };
+    return { ...countStamp(timezone, now?.()), calendar_date_confirmed: true, note: note.trim(), complete_scope_confirmed: true, zone_layout_id: layout.header.id, ...(byFlow ? { track } : {}),
+      lines: counted.map(p => {
+        const places = where(p.product_id), line = lineUnit(profilesFor(p), places.map(z => unit(p.product_id, z)));
+        return { product_version_id: p.id, profile_id: line.profile_id, evidence: `Counted by zone: ${note.trim()}`,
+          zones: places.map(z => ({ zone_code: z, quantity: value(p.product_id, z), ...(line.perZone ? { profile_id: unit(p.product_id, z) } : {}) })) };
+      }) };
   }
   async function preview() {
     setError("");
@@ -92,33 +97,35 @@ export function ZoneCountForm({ setup, onPreview, onSave, now }) {
     catch (e) { if ([409, 422].includes(e?.response?.status)) { attempt.current = null; setReview(null); } setError(detail(e)); }
     finally { setBusy(false); }
   }
+  if (!products.length) return <p className={`${cardCls} p-4`}>No items are in this prep flow yet, so there is nothing to count here.</p>;
   if (saved) return <p role="status" className={`${cardCls} p-4`}>Evening prep count saved for {review.body.business_date}. Refresh to start another count.</p>;
   return <section className={`${cardCls} p-4 space-y-3`} aria-label="Evening zone count">
     <h3 className="font-semibold">Evening prep count by zone</h3>
-    <p className="text-sm text-slate-400">Walk the zones in order. Enter what is in each zone, 0 if it is empty. Items in more than one zone are added up for you. Time and date are taken when you save ({timezone}).</p>
+    <p className="text-sm text-slate-400">Walk the zones in order. Enter what is in each zone in the container you count it in (buckets in back, pans on the line), 0 if it is empty. Items in more than one zone are added up for you. Time and date are taken when you save ({timezone}).</p>
     {!!missing.length && <p role="alert">Not in any zone yet: {missing.map(p => p.name).join(", ")}. Add them in the zone setup before counting.</p>}
     <fieldset disabled={busy || !!attempt.current} className="space-y-3">
-      {layout.zones.map(z => <div key={z.zone_code} className="border border-slate-700 rounded-lg p-3 space-y-2" aria-label={`Zone ${z.name}`}>
-        <h4 className="font-semibold">{z.walk_position}. {z.name}</h4>
-        {z.product_ids.map(id => { const p = byProduct[id]; if (!p) return null; const places = where(id), profiles = profilesFor(p), total = locationTotal(places.map(c => value(id, c)));
-          return <div key={id} className="grid md:grid-cols-3 gap-3 items-end">
-            <Field label={p.name}><input aria-label={`Count ${p.name} in ${z.name}`} inputMode="decimal" className={inpCls} value={value(id, z.zone_code)} onChange={e => set(id, z.zone_code, e.target.value)} /></Field>
-            {profiles.length > 1 ? <Field label="Unit"><select aria-label={`Unit ${p.name}`} className={inpCls} value={units[id]} onChange={e => { attempt.current = null; setReview(null); setUnits(u => ({ ...u, [id]: e.target.value })); }}>{profiles.map(u => <option key={u.id} value={u.id}>{u.source_unit}</option>)}</select></Field>
-              : <p className="text-sm">{profiles[0]?.source_unit || "No verified count unit"}</p>}
-            {places.length > 1 && <p className="text-xs text-slate-400">Total {total ?? "incomplete"} {profiles.find(u => u.id === units[id])?.source_unit || ""} across {places.length} zones</p>}
+      {layout.zones.filter(z => z.product_ids.some(id => byProduct[id])).map(z => <div key={z.zone_code} className="border border-slate-700 rounded-lg p-3 space-y-2" aria-label={`Zone ${z.name}`}>
+        <h4 className="font-semibold text-lg">{z.walk_position}. {z.name}</h4>
+        {z.product_ids.map(id => { const p = byProduct[id]; if (!p) return null; const places = where(id), profiles = profilesFor(p), chosen = places.map(c => unit(id, c));
+          const sameUnit = new Set(chosen).size === 1, total = sameUnit ? locationTotal(places.map(c => value(id, c))) : null;
+          return <div key={id} className="grid grid-cols-2 md:grid-cols-3 gap-3 items-end">
+            <Field label={p.name}><input aria-label={`Count ${p.name} in ${z.name}`} inputMode="decimal" className={tabletInput} value={value(id, z.zone_code)} onChange={e => set(id, z.zone_code, e.target.value)} /></Field>
+            {profiles.length > 1 ? <Field label="Unit"><select aria-label={`Unit ${p.name} in ${z.name}`} className={tabletInput} value={unit(id, z.zone_code)} onChange={e => setUnit(id, z.zone_code, e.target.value)}>{profiles.map(u => <option key={u.id} value={u.id}>{u.source_unit}</option>)}</select></Field>
+              : <p className="text-base">{profiles[0]?.source_unit || "No verified count unit"}</p>}
+            {places.length > 1 && <p className="text-xs text-slate-400 col-span-2 md:col-span-1">{sameUnit ? `Total ${total ?? "incomplete"} ${unitName(chosen[0])} across ${places.length} zones` : `Counted in ${places.length} zones in different units; the total shows when you review`}</p>}
           </div>; })}
       </div>)}
       <Field label="Count note"><input aria-label="Evening count note" className={inpCls} value={note} onChange={e => { attempt.current = null; setReview(null); setNote(e.target.value); }} placeholder="e.g. Closing count, J. Smith" /></Field>
     </fieldset>
     {error && <p role="alert">{error}</p>}
     {review ? <div className="space-y-2">
-      <p>Totals: {review.result.review.lines.map(l => `${byProduct[l.product_id]?.name || l.product_id} ${l.quantity}`).join(" · ")}</p>
+      <p>Totals: {review.result.review.lines.map(l => `${byProduct[l.product_id]?.name || l.product_id} ${l.quantity}${l.profile_id && unitName(l.profile_id) ? ` ${unitName(l.profile_id)}` : ""}`).join(" · ")}</p>
       <button className={btnAcc} disabled={busy} onClick={save}>{attempt.current ? "Retry same count save" : "Save evening count"}</button>
     </div> : <button className={btnAcc} disabled={busy || blank || !!missing.length} onClick={preview}>Review totals</button>}
   </section>;
 }
 
-export function EveningZoneCount({ rid }) {
+export function EveningZoneCount({ rid, track }) {
   const [setup, setSetup] = useState(null), [error, setError] = useState(""), [epoch, setEpoch] = useState(0), [editing, setEditing] = useState(false);
   useEffect(() => {
     let active = true; setSetup(null); setError("");
@@ -129,13 +136,20 @@ export function EveningZoneCount({ rid }) {
   if (!setup) return <p>Loading evening count…</p>;
   if (!setup.zoneLayout && !setup.proposedZoneLayout) return <p>Count zones are awaiting setup on this server.</p>;
   const reload = () => { setEditing(false); setEpoch(n => n + 1); };
+  // Bert's and Rudd's count Bulk on the Bulk sheet once their layout has Backup and Line zones.
+  // Daily and Salad Bar keep the zone form, for their own items when the server splits counts by flow.
+  const code = STORE_CODES[rid], columns = (setup.zoneLayout?.zones || []).map(z => sheetColumn(z.name)), bulk = !track || track === "bulk";
+  const sheet = bulk && !!code && !editing && columns.includes("backup") && columns.includes("line");
   return <div className="space-y-4" data-testid="evening-zone-count">
+    {code && bulk && !sheet && <div className="flex justify-end"><button type="button" className={btnGhost} onClick={() => window.print()}>Print paper backup</button><PrintableCountSheet code={code} setup={setup} /></div>}
     {!setup.zoneLayout || editing
       ? <ZoneLayoutForm products={setup.products} proposal={editing && setup.zoneLayout ? { zones: setup.zoneLayout.zones } : setup.proposedZoneLayout}
           onSave={async (body, key) => { const r = await api.saveNativePrepZones(rid, body, key); if (!r?.header?.id) throw new Error("Zones were not confirmed. Retry the same save."); reload(); }} />
       : <>
         <div className="flex gap-2 items-center"><p className="text-sm">Zones (revision {setup.zoneLayout.header.revision}): {setup.zoneLayout.zones.map(z => z.name).join(" → ")}</p><button className={btnGhost} onClick={() => setEditing(true)}>Change zones</button></div>
-        <ZoneCountForm key={`${setup.zoneLayout.header.id}:${epoch}`} setup={setup} onPreview={b => api.previewNativePrepObservation(rid, "count", b)} onSave={(b, k) => api.saveNativePrepObservation(rid, "count", b, k)} />
+        {sheet
+          ? <BulkCountSheet key={`${setup.zoneLayout.header.id}:${epoch}`} code={code} setup={setup} onPreview={b => api.previewNativePrepObservation(rid, "count", b)} onSave={(b, k) => api.saveNativePrepObservation(rid, "count", b, k)} />
+          : <ZoneCountForm key={`${setup.zoneLayout.header.id}:${track}:${epoch}`} setup={setup} track={track} onPreview={b => api.previewNativePrepObservation(rid, "count", b)} onSave={(b, k) => api.saveNativePrepObservation(rid, "count", b, k)} />}
       </>}
   </div>;
 }

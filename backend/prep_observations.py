@@ -68,12 +68,18 @@ class CountLine(mapping.Strict):
     def one_basis(self):
         if (self.quantity is None) == (self.zones is None):
             raise ValueError('Enter either the item total or its zone quantities')
+        if self.zones and len({z.profile_id is None for z in self.zones}) > 1:
+            raise ValueError('Give every zone of an item its unit, or none')
         return self
 
 
 class CountIn(Stamp):
     complete_scope_confirmed: Literal[True]
     zone_layout_id: UUID | None = None
+    # A count for one prep flow (Jeff 2026-12-20: the nightly Bulk count covers Bulk items only; salad
+    # items go to the Salad Bar flow). Its scope is the store's items whose current plan is on that
+    # track. None: every prepared item at the store, as before.
+    track: Literal['daily', 'bulk', 'salad'] | None = None
     lines: list[CountLine] = Field(min_length=1, max_length=500)
 
     @model_validator(mode='after')
@@ -90,8 +96,12 @@ def body_dump(body):
     payload = body.model_dump(mode='json')
     if isinstance(body, CountIn):
         if payload.get('zone_layout_id') is None: payload.pop('zone_layout_id', None)
+        if payload.get('track') is None: payload.pop('track', None)
         for line in payload['lines']:
             if line.get('zones') is None: line.pop('zones', None)
+            # Zones counted in the line's own unit keep their earlier shape and fingerprints.
+            for zone in line.get('zones') or []:
+                if zone.get('profile_id') is None: zone.pop('profile_id', None)
     return payload
 
 
@@ -209,7 +219,14 @@ async def preview(conn, store, purpose, body=None, old_id=None, change=None, con
             p['movements'].append({k: p[k] for k in ('raw_item_code', 'product_id', 'base_unit', 'source_batch_id')} |
                                   {'side': 'apply', 'quantity': p['baseQuantity'].copy_negate(), 'reverses_movement_id': None})
         else:
-            products = await conn.fetch('SELECT * FROM prep_inventory.products WHERE store_id=$1 ORDER BY id::text', store)
+            if old and (old['review_snapshot'].get('body') or {}).get('track') != body.track:
+                raise HTTPException(422, 'A count correction keeps the original prep flow')
+            if body.track:
+                if not await flows_installed(conn): raise HTTPException(503, 'Counting by prep flow is awaiting setup')
+                products = await track_products(conn, store, body.track)
+                if not products: raise HTTPException(422, f'No prepared items are planned on the {body.track} flow here')
+            else:
+                products = await conn.fetch('SELECT * FROM prep_inventory.products WHERE store_id=$1 ORDER BY id::text', store)
             p['scope'] = old['review_snapshot']['scope'] if old else [str(x['id']) for x in products]
             resolved = []
             layout = await count_zones.get_layout(conn, store, body.zone_layout_id) if body.zone_layout_id else None
@@ -222,7 +239,19 @@ async def preview(conn, store, purpose, body=None, old_id=None, change=None, con
                     where = placed.get(str(product['product_id']))
                     if not where: raise HTTPException(422, f"Add {product['name']} to a count zone first")
                     quantity = count_zones.zone_total(product['name'], where, l.zones)
-                    counted = [{'zone_code': z.zone_code, 'quantity': z.quantity} for z in sorted(l.zones, key=lambda z: where.index(z.zone_code))]
+                    ordered = sorted(l.zones, key=lambda z: where.index(z.zone_code))
+                    counted = [{'zone_code': z.zone_code, 'quantity': z.quantity} for z in ordered]
+                    if ordered[0].profile_id is not None:
+                        # Each zone in its own verified unit (a bucket in back, pans on the line):
+                        # the line is the zones' base total, exactly, in the line's unit.
+                        if not await count_zones.units_installed(conn):
+                            raise HTTPException(503, 'Counting each zone in its own unit is awaiting setup')
+                        counted = []
+                        for z in ordered:
+                            unit = await mapping.current_profile(conn, store, z.profile_id, l.product_version_id)
+                            counted.append({'zone_code': z.zone_code, 'quantity': z.quantity, 'profile_id': unit['id'], 'source_unit': unit['source_unit'],
+                                'factor': unit['base_units_per_source_unit'], 'base_quantity': mapping.times(z.quantity, unit['base_units_per_source_unit'])})
+                        quantity = count_zones.in_line_unit(product['name'], batches.exact_sum([z['base_quantity'] for z in counted]), profile)
                 resolved.append({'product': product, 'profile': profile, 'quantity': quantity, 'evidence': l.evidence, 'zones': counted})
             if len(resolved) != len(p['scope']) or sorted(str(x['product']['product_id']) for x in resolved) != p['scope']:
                 raise HTTPException(422, 'Full prep count requires every item in its declared scope once, with an explicit quantity including zero')
@@ -244,9 +273,37 @@ async def preview(conn, store, purpose, body=None, old_id=None, change=None, con
     for l in p['lines']:
         for k in ('quantity', 'factor', 'base_quantity'): l[k] = format(l[k], 'f')
     for counted in p.get('zones', {}).values():
-        for z in counted: z['quantity'] = format(z['quantity'], 'f')
+        for z in counted:
+            for k in ('quantity', 'factor', 'base_quantity'):
+                if k in z: z[k] = format(z[k], 'f')
     p = serial(p)
     return {'review': p, 'reviewHash': fingerprint(p).hex()}
+
+
+async def track_products(conn, store, track):
+    """The store's prepared items whose current plan is on this prep flow (active or not, so a paused
+    item is still counted while it is on hand)."""
+    if not await conn.fetchval("SELECT to_regclass('prep_inventory.planning_versions') IS NOT NULL"):
+        raise HTTPException(503, 'Counting by prep flow needs prep planning')
+    return await conn.fetch('''SELECT p.* FROM prep_inventory.products p WHERE p.store_id=$1 AND $2=(SELECT v.track FROM prep_inventory.planning_versions v
+        WHERE v.product_id=p.id ORDER BY v.revision DESC LIMIT 1) ORDER BY p.id::text''', store, track)
+
+
+async def flows_installed(conn):
+    """migrations/20261221_count_flows.sql: the dated draft and Bulk request guards take the latest
+    count covering their flow. Until it is applied, a flow count could not feed a run."""
+    return bool(await conn.fetchval("""SELECT bool_and(position('body''->>''track' in p.prosrc) > 0) FROM pg_proc p
+        JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='prep_inventory' AND p.proname IN ('guard_day_version','guard_bulk_request')
+        HAVING count(*)=2"""))
+
+
+async def tracks(conn, store):
+    """Each prepared item's current prep flow, for the count screens; None until counting by flow is
+    set up (the screens then count the whole store)."""
+    if not await conn.fetchval("SELECT to_regclass('prep_inventory.planning_versions') IS NOT NULL") or not await flows_installed(conn): return None
+    rows = await conn.fetch('''SELECT DISTINCT ON (v.product_id) v.product_id::text AS product_id, v.track FROM prep_inventory.planning_versions v
+        JOIN prep_inventory.products p ON p.id=v.product_id WHERE p.store_id=$1 ORDER BY v.product_id, v.revision DESC''', store)
+    return {r['product_id']: r['track'] for r in rows}
 
 
 async def persist(conn, store, plan, key, digest, actor):
@@ -267,8 +324,14 @@ async def persist(conn, store, plan, key, digest, actor):
             VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)''', ident, store, l['line_number'], uid(l['product_id']), uid(l['product_version_id']), uid(l['profile_id']),
             l['base_unit'], Decimal(l['quantity']), Decimal(l['factor']), Decimal(l['base_quantity']), l['evidence'])
         if p.get('zones'):
-            await conn.executemany('''INSERT INTO prep_inventory.count_zone_quantities(event_id,store_id,product_id,layout_id,zone_code,quantity)
-                VALUES($1,$2,$3,$4,$5,$6)''', [(ident, store, uid(l['product_id']), uid(p['zone_layout_id']), z['zone_code'], Decimal(z['quantity'])) for z in p['zones'][l['product_id']]])
+            zones = p['zones'][l['product_id']]
+            if any('profile_id' in z for z in zones):
+                await conn.executemany('''INSERT INTO prep_inventory.count_zone_quantities(event_id,store_id,product_id,layout_id,zone_code,quantity,
+                    profile_id,factor,base_quantity) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)''', [(ident, store, uid(l['product_id']), uid(p['zone_layout_id']),
+                    z['zone_code'], Decimal(z['quantity']), uid(z['profile_id']), Decimal(z['factor']), Decimal(z['base_quantity'])) for z in zones])
+            else:
+                await conn.executemany('''INSERT INTO prep_inventory.count_zone_quantities(event_id,store_id,product_id,layout_id,zone_code,quantity)
+                    VALUES($1,$2,$3,$4,$5,$6)''', [(ident, store, uid(l['product_id']), uid(p['zone_layout_id']), z['zone_code'], Decimal(z['quantity'])) for z in zones])
     return serial({'event': dict(saved), 'replayed': False})
 
 
@@ -283,6 +346,7 @@ async def setup(conn, store):
                    'lots': batch['lots'], 'policy': batch['policy'], 'events': [dict(x) for x in events],
                    'zoneLayout': await count_zones.get_layout(conn, store) if zoned else None,
                    'proposedZoneLayout': await count_zones.proposed_layout(conn, store) if zoned else None,
+                   'tracks': await tracks(conn, store),
                    'scope': 'Full prepared inventory; purchased items excluded', 'countBehavior': 'Observation only; no balance reset',
                    'cost': {'status': 'not_calculated', 'amount': None}})
 

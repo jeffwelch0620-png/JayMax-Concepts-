@@ -241,3 +241,106 @@ class BulkSupplyDatabaseTests(day.PrepDayTaskTests):
         done = await self.catalog.post(f'/api/pg/purchases/berts/prep-execution/{RUN}/commands', params={'track': 'bulk'}, headers={'If-Match': '0', 'Idempotency-Key': str(uuid4())},
                                        json=dict(command=command, expected_review_hash=ok.json()['reviewHash'], reviewed=True))
         self.assertEqual(done.status_code, 200, done.text)  # the database release guard lets a covering run through
+
+
+@unittest.skipUnless(os.getenv('NATIVE_PURCHASE_TEST_DSN'), 'Disposable PG required')
+class BulkFlowCountTests(BulkSupplyDatabaseTests):
+    """Jeff 2026-12-20: the nightly Bulk count covers Bulk items only; salad items go to the Salad Bar flow."""
+    for _name in [n for n in dir(BulkSupplyDatabaseTests) if n.startswith('test_')]:
+        locals()[_name] = None
+    del _name
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        async with self.pool.acquire() as c:
+            await c.execute((day.recovery.counts.native.ROOT / 'migrations/20261221_count_flows.sql').read_text(encoding='utf-8'))
+
+    def flow_body(self, track='bulk', stamp='2026-10-08T22:00:00-04:00'):
+        return dict(performed_at=stamp, business_date=stamp[:10], timezone_name='America/New_York', calendar_date_confirmed=True,
+                    note='Invented Bulk count', complete_scope_confirmed=True, lines=[dict(product_version_id=self.p['id'], profile_id=self.u['id'],
+                    quantity='2', evidence='Measured')], **({'track': track} if track else {}))
+
+    async def save_count(self, body):
+        p = await self.catalog.post('/api/pg/purchases/berts/prep-observations/count/preview', json=body)
+        self.assertEqual(p.status_code, 200, p.text)
+        r = await self.catalog.post('/api/pg/purchases/berts/prep-observations/count', json={'body': body, 'expected_review_hash': p.json()['reviewHash'], 'reviewed': True},
+                                    headers={'Idempotency-Key': str(uuid4())})
+        self.assertEqual(r.status_code, 200, r.text)
+        return p.json()['review'], r.json()['event']
+
+    async def later_salad_count(self, store='berts'):
+        """A later Salad Bar count the same night, written directly (the fixture has no salad plan)."""
+        event = uuid4()
+        async with self.pool.acquire() as c, c.transaction():
+            await c.execute('SET LOCAL session_replication_role = replica')
+            await c.execute('''INSERT INTO prep_inventory.observations(id,store_id,purpose,root_id,revision,kind,performed_at,business_date,timezone_name,
+                reason,review_snapshot,review_hash,recorded_by,request_key,request_fingerprint)
+                VALUES($1,$4,'count',$1,1,'initial','2026-10-08T23:30:00-04:00','2026-10-08','America/New_York','Invented salad count',
+                '{"body":{"track":"salad"}}'::jsonb,$2,'tester',$3,$2)''', event, b'\x02' * 32, uuid4(), store)
+        return event
+
+    async def test_a_bulk_count_covers_only_bulk_items_and_a_full_count_still_covers_all(self):
+        other = await self.product('Invented salad item'); await self.profile(other)
+        review, bulk_count = await self.save_count(self.flow_body())
+        self.assertEqual(review['scope'], [self.p['product_id']])
+        self.assertEqual(review['body']['track'], 'bulk')
+        full = await self.catalog.post('/api/pg/purchases/berts/prep-observations/count/preview', json=self.flow_body(track=None, stamp='2026-10-08T22:30:00-04:00'))
+        self.assertEqual(full.status_code, 422, full.text)
+        none = await self.catalog.post('/api/pg/purchases/berts/prep-observations/count/preview', json=self.flow_body(track='salad', stamp='2026-10-08T22:30:00-04:00'))
+        self.assertEqual(none.status_code, 422, none.text)
+        self.assertIn('No prepared items are planned on the salad flow', none.text)
+        # A correction keeps its flow.
+        change = {'kind': 'replacement', 'replacement': self.flow_body(track=None), 'reason': 'Invented recount'}
+        moved = await self.catalog.post(f"/api/pg/purchases/berts/prep-observations/count/{bulk_count['id']}/change-preview", json=change)
+        self.assertEqual(moved.status_code, 422, moved.text)
+        kept = await self.catalog.post(f"/api/pg/purchases/berts/prep-observations/count/{bulk_count['id']}/change-preview",
+                                       json=change | {'replacement': self.flow_body()})
+        self.assertEqual(kept.status_code, 200, kept.text)
+        self.assertEqual(kept.json()['review']['scope'], [self.p['product_id']])
+
+    async def test_the_bulk_run_reads_the_bulk_count_not_a_later_salad_count(self):
+        _, bulk_count = await self.save_count(self.flow_body())
+        salad = await self.later_salad_count()
+        async with self.pool.acquire() as c:
+            self.assertEqual((await tasks.counts(c, 'berts', date.fromisoformat(RUN)))[0]['id'], salad)
+            self.assertEqual((await tasks.counts(c, 'berts', date.fromisoformat(RUN), 'bulk'))[0]['id'], UUID(bulk_count['id']))
+            self.assertEqual([r['id'] for r in await tasks.counts(c, 'berts', date.fromisoformat(RUN), 'salad')], [salad])
+        p = await self.preview_day(self.draft_body(track='bulk', day_group='weekend', count_event_id=bulk_count['id']))
+        self.assertEqual(p.status_code, 200, p.text)
+        self.assertEqual(p.json()['review']['count']['id'], bulk_count['id'])
+        # The database guard takes the same count, so the reviewed Bulk run saves.
+        saved = await self.write_day(self.draft_body(track='bulk', day_group='weekend', count_event_id=bulk_count['id']))
+        self.assertEqual(saved.status_code, 200, saved.text)
+        # A draft on the salad flow cannot take the Bulk count.
+        async with self.pool.acquire() as c:
+            with self.assertRaises(asyncpg.PostgresError):
+                async with c.transaction():
+                    await c.execute("INSERT INTO prep_inventory.day_lists(store_id,prep_date,track) VALUES('berts',$1,'salad')", date.fromisoformat(RUN))
+                    lid = await c.fetchval("SELECT id FROM prep_inventory.day_lists WHERE store_id='berts' AND prep_date=$1 AND track='salad'", date.fromisoformat(RUN))
+                    await c.execute('''INSERT INTO prep_inventory.day_list_versions(list_id,store_id,revision,count_event_id,day_group,note,actor,review_snapshot,review_hash,
+                        request_key,request_fingerprint) VALUES($1,'berts',1,$2,'weekend','x','tester',$3,$4,$5,$4)''', lid, UUID(bulk_count['id']),
+                        {'store_id': 'berts', 'prep_date': RUN, 'track': 'salad', 'base_revision': 0, 'inputs': {'track': 'salad', 'day_group': 'weekend',
+                         'count_event_id': bulk_count['id'], 'note': 'x', 'overrides': []}, 'status': 'draft', 'execution_ready': False, 'tasks': []}, b'\x03' * 32, uuid4())
+
+    async def test_a_scheduled_request_reads_the_latest_count_covering_bulk(self):
+        whole = await self.rudds_count('12')
+        await self.later_salad_count('rudds')
+        sent = await self.scheduled(whole)
+        self.assertEqual(sent['count_event_id'], str(whole))
+
+
+@unittest.skipUnless(os.getenv('NATIVE_PURCHASE_TEST_DSN'), 'Disposable PG required')
+class BulkFlowAwaitingSetupTests(BulkSupplyDatabaseTests):
+    """Until migrations/20261221_count_flows.sql is applied, a flow count could not feed a run, so none is taken."""
+    for _name in [n for n in dir(BulkSupplyDatabaseTests) if n.startswith('test_')]:
+        locals()[_name] = None
+    del _name
+
+    async def test_a_flow_count_waits_for_its_migration_and_the_setup_reports_no_flows(self):
+        body = BulkFlowCountTests.flow_body(self)
+        held = await self.catalog.post('/api/pg/purchases/berts/prep-observations/count/preview', json=body)
+        self.assertEqual(held.status_code, 503, held.text)
+        setup = (await self.catalog.get('/api/pg/purchases/berts/prep-observations/setup')).json()
+        self.assertIsNone(setup['tracks'])
+        body.pop('track')
+        self.assertEqual((await self.catalog.post('/api/pg/purchases/berts/prep-observations/count/preview', json=body)).status_code, 200)

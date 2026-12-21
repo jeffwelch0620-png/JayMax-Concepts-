@@ -56,10 +56,16 @@ def calculate(body, opening, closing, events):
     left, right = opening['review_snapshot'], closing['review_snapshot']
     if left['scope'] != right['scope']:
         raise HTTPException(409, 'Prep count scopes differ; a reviewed scope handoff is required before comparing them')
+    # Counts taken for one prep flow (Daily, Bulk, Salad Bar) cover only that flow's items. Between two
+    # counts of the same flow, activity that touches only other flows' items is set aside (and listed),
+    # not refused; activity on a counted item is still checked as before.
+    track = (left.get('body') or {}).get('track')
+    if track != (right.get('body') or {}).get('track'):
+        raise HTTPException(409, 'Prep counts are from different prep flows; compare counts of the same flow')
     left_lines = {l['product_id']: l for l in left['lines']}
     right_lines = {l['product_id']: l for l in right['lines']}
     names = {str(d['product']['product_id']): d['product']['name'] for d in right.get('definitions', [])}
-    rows, raw, included, boundary = {}, {}, [], {'opening': [], 'closing': []}
+    rows, raw, included, other_flows, boundary = {}, {}, [], [], {'opening': [], 'closing': []}
     for pid in left['scope']:
         a, b = left_lines[pid], right_lines[pid]
         if a['base_unit'] != b['base_unit']:
@@ -74,12 +80,16 @@ def calculate(body, opening, closing, events):
         if instant == start: boundary['opening'].append(ref)
         if instant == end: boundary['closing'].append(ref)
         if not in_period(instant, start, end, body.opening_cutoff, body.closing_cutoff): continue
+        touched = {m['product_id'] for m in p['movements'] if m['side'] == 'apply' and m['product_id']}
+        if track and touched and not touched & rows.keys():
+            other_flows.append(ref); continue
         included.append(ref)
         for m in p['movements']:
             if m['side'] != 'apply': continue  # latest effective generation only
             qty = Decimal(m['quantity'])
             pid, code = m['product_id'], m['raw_item_code']
             if pid:
+                if track and pid not in rows: continue  # another flow's item in a shared event
                 if pid not in rows or rows[pid]['base_unit'] != m['base_unit']:
                     raise HTTPException(409, 'Period activity falls outside the common counted scope or canonical unit; reconcile the counts')
                 if event.get('purpose') == 'waste': bucket = 'waste'; qty = qty.copy_negate()
@@ -126,7 +136,8 @@ def calculate(body, opening, closing, events):
         'coverage': {'status': 'partial', 'recordedProductionCompleteness': 'not_verified', 'serviceUse': 'not_captured', 'sales': 'not_connected',
                      'finalVarianceAvailable': False},
         'cost': {'status': 'not_calculated', 'amount': None}, 'track1Writeback': False,
-        'basis': 'Current effective facts by performed time; historical corrections/backfill change a refreshed comparison; no saved period closure'})
+        'basis': 'Current effective facts by performed time; historical corrections/backfill change a refreshed comparison; no saved period closure'}
+        | ({'flow': track, 'otherFlowEvents': sorted(other_flows, key=lambda x: str(x['id']))} if track else {}))
     return {'report': result, 'reportHash': fingerprint(result).hex()}
 
 

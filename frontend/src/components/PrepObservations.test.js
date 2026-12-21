@@ -98,3 +98,16 @@ test("void observation submits no replacement quantities and requires a separate
   await render(); await input("Observation action", "void"); await input("Current observation", "old"); await input("Observation correction reason", "Entered in error"); await approve(); await click(button("Save reviewed observation"));
   expect(api.saveNativePrepObservationChange.mock.calls[0][3].change).toEqual({ kind: "void", reason: "Entered in error", replacement: null });
 });
+
+test("correcting a Bulk count keeps its flow", async () => {
+  const event = { id: "old", root_id: "root", purpose: "count", kind: "initial", revision: 1, business_date: "2026-10-05", review_snapshot: {
+    body: { performed_at: "2026-10-05T22:00:00-04:00", business_date: "2026-10-05", timezone_name: "America/New_York", note: "Invented Bulk count", track: "bulk" },
+    lines: [{ product_id: "protein", product_version_id: "pv", profile_id: "pu", quantity: "42", evidence: "Weighed" }] } };
+  api.nativePrepObservationSetup.mockResolvedValue({ ...data, events: [event] });
+  api.previewNativePrepObservationChange.mockResolvedValue({ reviewHash: "changed-hash", review: { purpose: "count", kind: "replacement", business_date: "2026-10-05", lines: [] } });
+  api.saveNativePrepObservationChange.mockResolvedValue({ event: { id: "new", store_id: "berts", purpose: "count", kind: "replacement", predecessor_id: "old", review_hash: "changed-hash" } });
+  await render(); await input("Observation journal", "count"); await input("Observation action", "replacement"); await input("Current observation", "old");
+  await input("Physical prep quantity 1", "40"); await input("Observation correction reason", "Bulk recount");
+  await click(container.querySelector('[aria-label="Confirm observation calendar day"]')); await click(container.querySelector('[aria-label="Confirm full prep scope"]')); await approve(); await click(button("Save reviewed observation"));
+  expect(api.saveNativePrepObservationChange.mock.calls[0][3].change.replacement.track).toBe("bulk");
+});

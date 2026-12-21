@@ -78,6 +78,23 @@
   .recipe-print-card .print-muted { color: #555 !important; background: #f5f5f5 !important; }
   .recipe-cost-col, .recipe-card-controls, header, .no-print { display: none !important; }
   @page { margin: 0.45in; }
+  /* The Bulk count paper backup (BulkCountSheet.js): black on white, one page. */
+  .count-print-sheet, .count-print-sheet * { visibility: visible !important; }
+  .count-print-sheet { position: absolute !important; left: 0; top: 0; width: 100%; background: white; color: black; font: 9pt/1.25 Helvetica, Arial, sans-serif; }
+  .count-print-sheet .cps-title { background: black; color: white; font-weight: 700; font-size: 14pt; padding: 6pt 8pt; }
+  .count-print-sheet .cps-info { display: flex; gap: 18pt; margin-top: 5pt; }
+  .count-print-sheet .cps-how { color: dimgray; font-size: 7.8pt; margin: 4pt 0; }
+  .count-print-sheet .cps-table { width: 100%; border-collapse: collapse; }
+  .count-print-sheet .cps-table th { background: black; color: white; text-align: left; padding: 3pt 4pt; font-size: 8.5pt; }
+  .count-print-sheet .cps-table td { border: 0.5pt solid darkgray; padding: 2.5pt 4pt; }
+  .count-print-sheet .cps-table small { color: dimgray; font-size: 6.8pt; }
+  .count-print-sheet .cps-center { text-align: center; }
+  .count-print-sheet .cps-section td { background: whitesmoke; font-weight: 700; font-size: 8.5pt; }
+  .count-print-sheet .cps-pieces td { background: gold; }
+  .count-print-sheet .cps-pieces-row td { background: lightyellow; }
+  .count-print-sheet .cps-lines { margin-top: 6pt; }
+  .count-print-sheet .cps-lines div { border-bottom: 0.5pt solid darkgray; height: 15pt; }
+  .count-print-sheet .cps-foot { text-align: center; color: dimgray; font-size: 7pt; margin-top: 6pt; }
 }
 
 @layer base {
