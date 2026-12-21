@@ -2,26 +2,18 @@ import React, { useEffect, useRef, useState } from "react";
 import * as api from "../lib/api";
 import { Field, cardCls, inpCls, btnAcc, btnGhost } from "./common";
 import { locationTotal } from "../lib/overviewDecimal";
+import { DEFAULT_TIMEZONE, countStamp, lineUnit, remember, remembered, tabletInput } from "../lib/zoneCount";
+import { BulkCountSheet, PrintableCountSheet } from "./BulkCountSheet";
+import { STORE_CODES, sheetColumn } from "../lib/bulkCountSheet";
+
+export { DEFAULT_TIMEZONE, countStamp, lineUnit };
 
 // The closing manager's evening prep count, walked zone by zone (Bert's Salad Bar: Walk-in,
 // Cooler, Below bar, Salad station). Each prepared item is counted in every zone it is kept
 // in; the server adds the zones up into the one prep count line, so moving a pan between
 // zones never creates food.
 
-export const DEFAULT_TIMEZONE = "America/New_York"; // All three stores are in Eastern Tennessee.
-// Night counts are taken on a tablet: larger text and touch targets.
-const tabletInput = `${inpCls} text-lg py-3`;
 const detail = e => { const d = e?.response?.data?.detail; return typeof d === "string" ? d : Array.isArray(d) ? d.map(x => x.msg).join("; ") : e.message || "Request failed"; };
-
-// The count's time stamp: now, as an offset timestamp plus that day's date in the store's zone.
-export function countStamp(timezone, now = new Date()) {
-  const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" })
-    .formatToParts(now).map(p => [p.type, p.value]));
-  const local = `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}`;
-  const offset = Math.round((Date.parse(`${local}Z`) - Math.floor(now.getTime() / 1000) * 1000) / 60000);
-  const sign = offset < 0 ? "-" : "+", abs = Math.abs(offset);
-  return { performed_at: `${local}${sign}${String(Math.floor(abs / 60)).padStart(2, "0")}:${String(abs % 60).padStart(2, "0")}`, business_date: local.slice(0, 10), timezone_name: timezone };
-}
 
 export function ZoneLayoutForm({ products, proposal, onSave }) {
   const [zones, setZones] = useState(() => proposal.zones.map(z => ({ name: z.name, product_ids: [...z.product_ids] })));
@@ -59,22 +51,6 @@ export function ZoneLayoutForm({ products, proposal, onSave }) {
     {error && <p role="alert">{error}</p>}
     <button className={btnAcc} disabled={busy || !zones.some(z => z.product_ids.length)} onClick={save}>{attempt.current ? "Retry saving zones" : "Save count zones"}</button>
   </section>;
-}
-
-// The unit last used for an item in a zone (a bucket in back, a pan on the line), kept on this
-// device so the next night's count starts in the same containers.
-const unitMemory = (id, zone) => `jm.zoneUnit.${id}.${zone}`;
-function remembered(id, zone) { try { return window.localStorage.getItem(unitMemory(id, zone)) || ""; } catch { return ""; } }
-function remember(id, zone, unit) { try { window.localStorage.setItem(unitMemory(id, zone), unit); } catch { /* private mode: nothing kept */ } }
-
-// Each zone of an item may be counted in its own verified unit. When the zones differ, the server
-// adds them up in base amounts (migrations/20261221_count_zone_units.sql) and the line is kept in
-// the item's smallest unit, so the total stays exact; it refuses a total it cannot keep exactly.
-export function lineUnit(profiles, chosen) {
-  const used = [...new Set(chosen)];
-  if (used.length === 1) return { profile_id: used[0], perZone: false };
-  const smallest = [...profiles].sort((a, b) => Number(a.base_units_per_source_unit) - Number(b.base_units_per_source_unit))[0];
-  return { profile_id: smallest?.id || "", perZone: true };
 }
 
 export function ZoneCountForm({ setup, onPreview, onSave, now }) {
@@ -157,13 +133,19 @@ export function EveningZoneCount({ rid }) {
   if (!setup) return <p>Loading evening count…</p>;
   if (!setup.zoneLayout && !setup.proposedZoneLayout) return <p>Count zones are awaiting setup on this server.</p>;
   const reload = () => { setEditing(false); setEpoch(n => n + 1); };
+  // Bert's and Rudd's count on the Bulk sheet once their layout has Backup and Line zones.
+  const code = STORE_CODES[rid], columns = (setup.zoneLayout?.zones || []).map(z => sheetColumn(z.name));
+  const sheet = !!code && !editing && columns.includes("backup") && columns.includes("line");
   return <div className="space-y-4" data-testid="evening-zone-count">
+    {code && !sheet && <div className="flex justify-end"><button type="button" className={btnGhost} onClick={() => window.print()}>Print paper backup</button><PrintableCountSheet code={code} /></div>}
     {!setup.zoneLayout || editing
       ? <ZoneLayoutForm products={setup.products} proposal={editing && setup.zoneLayout ? { zones: setup.zoneLayout.zones } : setup.proposedZoneLayout}
           onSave={async (body, key) => { const r = await api.saveNativePrepZones(rid, body, key); if (!r?.header?.id) throw new Error("Zones were not confirmed. Retry the same save."); reload(); }} />
       : <>
         <div className="flex gap-2 items-center"><p className="text-sm">Zones (revision {setup.zoneLayout.header.revision}): {setup.zoneLayout.zones.map(z => z.name).join(" → ")}</p><button className={btnGhost} onClick={() => setEditing(true)}>Change zones</button></div>
-        <ZoneCountForm key={`${setup.zoneLayout.header.id}:${epoch}`} setup={setup} onPreview={b => api.previewNativePrepObservation(rid, "count", b)} onSave={(b, k) => api.saveNativePrepObservation(rid, "count", b, k)} />
+        {sheet
+          ? <BulkCountSheet key={`${setup.zoneLayout.header.id}:${epoch}`} code={code} setup={setup} onPreview={b => api.previewNativePrepObservation(rid, "count", b)} onSave={(b, k) => api.saveNativePrepObservation(rid, "count", b, k)} />
+          : <ZoneCountForm key={`${setup.zoneLayout.header.id}:${epoch}`} setup={setup} onPreview={b => api.previewNativePrepObservation(rid, "count", b)} onSave={(b, k) => api.saveNativePrepObservation(rid, "count", b, k)} />}
       </>}
   </div>;
 }

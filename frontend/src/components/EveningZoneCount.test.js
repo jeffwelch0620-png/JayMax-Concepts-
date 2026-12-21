@@ -117,3 +117,17 @@ test("a kept unit that no longer belongs to the item falls back to its first uni
   await render(<ZoneCountForm setup={sheet} onPreview={jest.fn()} onSave={jest.fn()} now={now} />);
   expect(container.querySelector('[aria-label="Unit Julienne peppers in Line"]').value).toBe("u-bucket");
 });
+
+test("Bert's and Rudd's count on the Bulk sheet once the layout has Backup and Line; other layouts keep the zone form", async () => {
+  api.nativePrepObservationSetup.mockResolvedValue(sheet);
+  await render(<EveningZoneCount rid="berts" />);
+  expect(container.textContent).toContain("BERT'S HOMETOWN GRILL | BULK PREP COUNT");
+  await act(async () => root.render(<div />));
+  await render(<EveningZoneCount rid="papa" />);
+  expect(container.textContent).toContain("Evening prep count by zone");
+  api.nativePrepObservationSetup.mockResolvedValue(setup);
+  await act(async () => root.render(<div />));
+  await render(<EveningZoneCount rid="rudds" />);
+  expect(container.textContent).toContain("Evening prep count by zone");
+  expect(container.textContent).toContain("Print paper backup");
+});
