@@ -222,6 +222,7 @@ async def preview(conn, store, purpose, body=None, old_id=None, change=None, con
             if old and (old['review_snapshot'].get('body') or {}).get('track') != body.track:
                 raise HTTPException(422, 'A count correction keeps the original prep flow')
             if body.track:
+                if not await flows_installed(conn): raise HTTPException(503, 'Counting by prep flow is awaiting setup')
                 products = await track_products(conn, store, body.track)
                 if not products: raise HTTPException(422, f'No prepared items are planned on the {body.track} flow here')
             else:
@@ -288,9 +289,18 @@ async def track_products(conn, store, track):
         WHERE v.product_id=p.id ORDER BY v.revision DESC LIMIT 1) ORDER BY p.id::text''', store, track)
 
 
+async def flows_installed(conn):
+    """migrations/20261221_count_flows.sql: the dated draft and Bulk request guards take the latest
+    count covering their flow. Until it is applied, a flow count could not feed a run."""
+    return bool(await conn.fetchval("""SELECT bool_and(position('body''->>''track' in p.prosrc) > 0) FROM pg_proc p
+        JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='prep_inventory' AND p.proname IN ('guard_day_version','guard_bulk_request')
+        HAVING count(*)=2"""))
+
+
 async def tracks(conn, store):
-    """Each prepared item's current prep flow, for the count screens; empty without prep planning."""
-    if not await conn.fetchval("SELECT to_regclass('prep_inventory.planning_versions') IS NOT NULL"): return {}
+    """Each prepared item's current prep flow, for the count screens; None until counting by flow is
+    set up (the screens then count the whole store)."""
+    if not await conn.fetchval("SELECT to_regclass('prep_inventory.planning_versions') IS NOT NULL") or not await flows_installed(conn): return None
     rows = await conn.fetch('''SELECT DISTINCT ON (v.product_id) v.product_id::text AS product_id, v.track FROM prep_inventory.planning_versions v
         JOIN prep_inventory.products p ON p.id=v.product_id WHERE p.store_id=$1 ORDER BY v.product_id, v.revision DESC''', store)
     return {r['product_id']: r['track'] for r in rows}
