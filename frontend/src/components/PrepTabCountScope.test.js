@@ -10,6 +10,7 @@ jest.mock("../lib/api", () => ({ __esModule: true, listPrepItems: jest.fn().mock
 jest.mock("./EveningZoneCount", () => ({ EveningZoneCount: ({ rid, track }) => <p data-testid="zone-count">{`${rid}:${track}`}</p> }));
 jest.mock("./StaffPrepCounts", () => ({ StaffPrepCountReview: () => null }));
 jest.mock("./BulkSupply", () => ({ BulkSupply: () => null }));
+jest.mock("./BulkPrepSheet", () => ({ BulkPrepSheet: ({ rid, initialDay }) => <p data-testid="bulk-sheet">{`${rid}:${initialDay}`}</p> }));
 let root, container;
 beforeEach(() => { global.IS_REACT_ACT_ENVIRONMENT = true; api.listPrepItems.mockResolvedValue([]); api.prepDayDraft.mockReturnValue(new Promise(() => {})); container = document.createElement("div"); document.body.appendChild(container); root = createRoot(container); });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); });
@@ -32,4 +33,9 @@ test("Bert's managers keep the Bulk flow for pars, requests and counts, but no B
   await act(async () => root.render(<PrepTab rid="berts" items={[]} dishes={[]} prepStock={[]} prepLogs={[]} drafts={new Map()}/>));
   await click(q("prep-track-bulk"));
   expect(q("prep-subtab-sheet")).toBeNull();
+});
+
+test("following prep progress into the Bulk prep sheet keeps the overview's run date", async () => {
+  await act(async () => root.render(<PrepTab rid="rudds" initialContext={{ rid: "rudds", day: "2026-12-18", track: "bulk", sub: "sheet" }} items={[]} dishes={[]} prepStock={[]} prepLogs={[]} drafts={new Map()}/>));
+  expect(q("bulk-sheet").textContent).toBe("rudds:2026-12-18");
 });

@@ -25,7 +25,7 @@ OFFLINE_CLASSES = ('staff_login::StaffLoginModelTests stations::StationModelTest
 OFFLINE_CLASSES += ['reviewed_par_install::ParInstallGuards','reviewed_par_install::ParInstallReceiptTests',
                     's1_observation_pg::CollectorFixtureSafetyTests',
                     'par_role_preflight::ParRolePreflightGuards','deployment_readiness::ReadinessBatchTests',
-                    'batched_fingerprints::BatchedFingerprintGuards','analytics::AnalyticsModelTests','bulk_prep_sheet::SheetModelTests']
+                    'batched_fingerprints::BatchedFingerprintGuards','analytics::AnalyticsModelTests','bulk_prep_sheet::SheetModelTests','prep_progress_view::ProgressModelTests']
 DATABASE_CASES = (
  ('analytics','AnalyticsDatabaseTests','test_a_short_bulk_run_and_a_delivery_accepted_short'),
  ('staff_login','StaffLoginDatabaseTests','test_an_owner_issues_the_first_pin_and_the_employee_replaces_it'),
@@ -71,6 +71,10 @@ DATABASE_CASES = (
  ('bulk_prep_sheet','BulkPrepSheetDatabaseTests','test_sheet_lists_both_stores_with_par_on_hand_need_and_batches'),
  ('bulk_prep_sheet','BulkPrepSheetDatabaseTests','test_made_for_another_store_signs_off_through_bulk_supply'),
  ('bulk_prep_sheet','BulkPrepSheetDatabaseTests','test_kitchens_copy_of_another_stores_item_with_no_par_is_only_on_that_stores_section'),
+ ('prep_progress_view','BulkProgressDatabaseTests','test_making_store_sees_its_own_bulk_and_the_other_stores_part_with_comments'),
+ ('prep_progress_view','BulkProgressDatabaseTests','test_requesting_store_reads_only_its_own_read_only_copy'),
+ ('prep_progress_view','DatedProgressDatabaseTests','test_dated_task_progress_exceptions_and_comments'),
+ ('prep_progress_view','DatedProgressDatabaseTests','test_without_task_progress_the_page_still_reads'),
  ('prep_count_zones','PrepCountZoneTests','test_zone_count_adds_up_zones_and_keeps_the_breakdown'),
  ('prep_count_zones','PrepCountZoneTests','test_zones_must_match_the_layout'),
  ('prep_count_zones','PrepCountZoneTests','test_layout_places_every_item_and_replays_by_key'),

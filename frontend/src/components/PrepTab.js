@@ -74,7 +74,8 @@ export function PrepTab({ initialContext, drafts, showError = () => {}, rid, ite
   const entry = initialContext?.rid === rid && validOverviewDay(initialContext.day) && allowed(initialContext.track) ? initialContext : null;
   const [chosenTrack, setTrack] = useState(entry?.track || "daily");
   const track = allowed(chosenTrack) ? chosenTrack : "daily";
-  const [sub, setSub] = useState("list");
+  // The overview's prep progress can open a subtab directly (acceptance queue, Bulk prep sheet, Bulk requests).
+  const [sub, setSub] = useState(SUBS.some(s => s.id === entry?.sub) ? entry.sub : "list");
   // The evening count: one walkthrough of every flow (Jeff 2026-12-21), or just the flow picked above.
   const [countAll, setCountAll] = useState(true);
   // The tablet Bulk prep sheet is for the kitchen that makes Bulk (Rudd's makes Bert's too).
@@ -128,7 +129,7 @@ export function PrepTab({ initialContext, drafts, showError = () => {}, rid, ite
       {sub === "history" && api.isPostgres && <HistoricalPrepLists key={rid} rid={rid} />}
       {sub === "stations" && api.prepDayTasksEnabled && <StationBoard key={`stations:${rid}`} rid={rid} />}
       {sub === "accept" && api.prepDayTasksEnabled && <AcceptanceQueue key={`accept:${rid}`} rid={rid} drafts={drafts} />}
-      {sub === "sheet" && bulkSheet && <BulkPrepSheet key={`sheet:${rid}`} rid={rid} />}
+      {sub === "sheet" && bulkSheet && <BulkPrepSheet key={`sheet:${rid}`} rid={rid} initialDay={entry?.day} />}
     </div>
   );
 }

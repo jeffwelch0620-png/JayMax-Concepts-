@@ -212,8 +212,9 @@ function MadeForSection({ rid, day, maker, section, onSaved, runNote }) {
   </section>;
 }
 
-export function BulkPrepSheet({ rid }) {
-  const [day, setDay] = useState(() => nextRunDate()), [data, setData] = useState(null), [error, setError] = useState(""), [epoch, setEpoch] = useState(0);
+// initialDay: the run the manager overview's prep progress was showing, so following an exception opens that run.
+export function BulkPrepSheet({ rid, initialDay }) {
+  const [day, setDay] = useState(() => initialDay || nextRunDate()), [data, setData] = useState(null), [error, setError] = useState(""), [epoch, setEpoch] = useState(0);
   const [notes, setNotes] = useState({}), runNote = notes[day] || "";
   useEffect(() => {
     let active = true; setError("");

@@ -6,7 +6,8 @@ export const POSITIONS = [
   { code: "GM", label: "General Manager", role: "manager", group: "Managers" },
   { code: "KM", label: "Kitchen Manager", role: "manager", group: "Managers" },
   { code: "FOHM", label: "FOH Manager", role: "manager", group: "Managers" },
-  { code: "BPM", label: "Bulk Prep Manager (both stores)", role: "manager", group: "Managers" },
+  // Jeff 2026-12-21: the Prep Manager covers Bulk and Daily prep at both stores (code kept as BPM).
+  { code: "BPM", label: "Prep Manager (Bulk and Daily, both stores)", role: "manager", group: "Managers" },
   { code: "SL-BOH", label: "BOH Shift Leader", role: "manager", group: "Shift leaders" },
   { code: "SL-FOH", label: "FOH Shift Leader", role: "manager", group: "Shift leaders" },
   { code: "BPC", label: "Bulk Prep Cook (both stores)", role: "staff", group: "Team" },
