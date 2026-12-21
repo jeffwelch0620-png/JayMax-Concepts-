@@ -2,7 +2,7 @@ import React, { useRef, useState } from "react";
 import { Field, cardCls, inpCls, btnAcc, btnGhost } from "./common";
 import { locationTotal } from "../lib/overviewDecimal";
 import { DEFAULT_TIMEZONE, countStamp, lineUnit, remember, remembered, tabletInput } from "../lib/zoneCount";
-import { COUNT_TIMES, STORE_TITLES, matchSheet, sheetColumn, startUnit, storeSheet } from "../lib/bulkCountSheet";
+import { COUNT_TIMES, STORE_TITLES, hasUnit, matchSheet, paperLabels, sheetColumn, startUnit } from "../lib/bulkCountSheet";
 
 // The nightly Bulk count on a tablet, laid out like the Dec 17 paper sheet (Jeff 2026-12-20):
 // sections in paper order; for each item the full bulk backup containers, the partial one
@@ -115,6 +115,7 @@ export function BulkCountSheet({ code, setup, onPreview, onSave, now }) {
           return <div key={p.product_id} className={`border rounded-lg p-3 space-y-2 ${i.pieces || i.highlight ? "border-[var(--jm-accent)]" : "border-jm-line"}`} aria-label={`Count ${i.name}`}>
             <div className="flex flex-wrap justify-between gap-2"><p className="font-semibold text-lg">{i.name}</p>
               <p className="text-xs text-slate-400">{[i.bulk && `Bulk: ${i.bulk}`, `Line: ${i.pan}${i.panNote ? ` (${i.panNote})` : ""}`].filter(Boolean).join(" · ")}</p></div>
+            {paperLabels(i, profilesFor(p)).changed && <p className="text-sm text-slate-300">The app has no {[i.bulk && !hasUnit(profilesFor(p), i.bulkUnits) && i.bulkUnits[0], !hasUnit(profilesFor(p), i.panUnits) && i.panUnits[0]].filter(Boolean).join(" or ")} size for this item yet, so count it in the unit shown. The paper backup asks for the same unit.</p>}
             <div className="flex flex-wrap gap-4 items-end">
               {places.map(z => <div key={z} className="flex gap-2 items-end">{box(p, z, zoneLabel(z, i, places.length > 1))}
                 {i.partial && sheetColumn(zones[z]?.name) === "backup" && <div role="radiogroup" aria-label={`Partial bulk ${i.name}`} className="flex gap-1 pb-1">
@@ -144,14 +145,16 @@ export function BulkCountSheet({ code, setup, onPreview, onSave, now }) {
       <p>Totals: {review.result.review.lines.map(l => `${setup.products.find(p => p.product_id === l.product_id)?.name || l.product_id} ${l.quantity}${unitName(l.profile_id) ? ` ${unitName(l.profile_id)}` : ""}`).join(" · ")}</p>
       <button className={btnAcc} disabled={busy} onClick={save}>{attempt.current ? "Retry same count save" : "Save Bulk count"}</button>
     </div> : <button className={`${btnAcc} text-lg px-6 py-3`} disabled={busy || blank || !!missing.length} onClick={preview}>Review totals</button>}
-    <PrintableCountSheet code={code} />
+    <PrintableCountSheet code={code} setup={setup} />
   </section>;
 }
 
 // The paper backup: the same sheet, blank, for printing (the browser's print dialog also saves a PDF).
-// Shown only when printing; see .count-print-sheet in index.css.
-export function PrintableCountSheet({ code }) {
-  const sections = storeSheet(code), items = sections.reduce((n, s) => n + s.items.length, 0);
+// Shown only when printing; see .count-print-sheet in index.css. With the store's setup, each column
+// names the unit the app counts that item in, so numbers copied from paper mean the same thing.
+export function PrintableCountSheet({ code, setup }) {
+  const { sections } = matchSheet(code, setup?.products || []), items = sections.reduce((n, s) => n + s.items.length, 0);
+  const profilesFor = p => p ? (setup?.profiles || []).filter(u => u.product_version_id === p.id) : [];
   return <div className="count-print-sheet hidden print:block" aria-hidden="true">
     <div className="cps-title">{STORE_TITLES[code]} | BULK PREP COUNT</div>
     <div className="cps-info"><span><b>Date</b> ____/____/______</span><span><b>Counted by</b> ____________________</span><span><b>Time</b> ________</span></div>
@@ -160,12 +163,13 @@ export function PrintableCountSheet({ code }) {
     <table className="cps-table"><thead><tr><th>Item</th><th>Bulk backup<br /><small>full, unopened: how many</small></th><th>Partial bulk<br /><small>circle one</small></th>
       <th>Panned / on the line<br /><small>how many</small></th><th>Oldest made<br /><small>label date</small></th><th>Low?</th></tr></thead>
       <tbody>{sections.flatMap(s => [<tr key={s.title} className={s.pieces && code === "BRT" ? "cps-section cps-pieces" : "cps-section"}><td colSpan={6}>{s.title}</td></tr>,
-        ...s.items.map(i => <tr key={`${s.title}|${i.name}|${i.products[code]}`} className={i.pieces || i.highlight ? "cps-pieces-row" : ""}>
+        ...s.items.map(i => { const l = paperLabels(i, profilesFor(i.product));
+          return <tr key={`${s.title}|${i.name}|${i.products[code]}`} className={i.pieces || i.highlight ? "cps-pieces-row" : ""}>
           <td><b>{i.name}</b></td>
-          <td>{i.pieces ? "—" : <>_____ <small>{i.bulk}</small></>}</td>
+          <td>{i.pieces ? "—" : <>_____ <small>{l.bulk}</small></>}</td>
           <td className="cps-center">{i.partial ? "0   ¼   ½   ¾" : "—"}</td>
-          <td>_____ {i.pieces || i.highlight ? <b>{i.pan}</b> : <small>{i.pan}</small>}{i.panNote && <small> ({i.panNote})</small>}</td>
-          <td className="cps-center">___/___</td><td className="cps-center">[ &nbsp; ]</td></tr>)])}</tbody></table>
+          <td>_____ {i.pieces || i.highlight ? <b>{l.pan}</b> : <small>{l.pan}</small>}{l.panNote && <small> ({l.panNote})</small>}</td>
+          <td className="cps-center">___/___</td><td className="cps-center">[ &nbsp; ]</td></tr>; })])}</tbody></table>
     <div className="cps-lines"><b>THROWN OUT (item · amount · made date · why)</b><div /><div /></div>
     <div className="cps-lines"><b>QUALITY ISSUES / NOTES</b><div /><div /></div>
     <p className="cps-foot">Paper backup for the app count: enter the same numbers in the app. · {items} items</p>

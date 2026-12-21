@@ -82,6 +82,17 @@ test("the paper backup prints the store's sheet blank, with the print button", a
   await render(<BulkCountSheet code="BRT" setup={setup} onPreview={jest.fn()} onSave={jest.fn()} now={now} />);
   await click(button("Print paper backup")); expect(print).toHaveBeenCalled();
   print.mockRestore();
+  // Bert's ham has no 2-lb bag size in the app, so the paper asks for pounds, as the screen does.
+  await render(<PrintableCountSheet code="BRT" setup={setup} />);
+  const bert = container.querySelector(".count-print-sheet");
+  const ham = [...bert.querySelectorAll("tr")].find(r => r.textContent.startsWith("Ham, deli-sliced"));
+  expect(ham.textContent).toContain("write lb"); expect(ham.textContent).not.toContain("2-lb bag");
+  expect(ham.textContent).toContain("1/6 pan");
+  const pepper = [...bert.querySelectorAll("tr")].find(r => r.textContent.startsWith("Green pepper, chopped"));
+  expect(pepper.textContent).toContain("5-gal bucket = 17.5 lb");
+  await render(<BulkCountSheet code="BRT" setup={setup} onPreview={jest.fn()} onSave={jest.fn()} now={now} />);
+  expect(q("Count Ham, deli-sliced").textContent).toContain("The app has no 2-lb bag size for this item yet");
+  expect(q("Count Green pepper, chopped").textContent).not.toContain("The app has no");
   await render(<PrintableCountSheet code="RUD" />);
   const sheet = container.querySelector(".count-print-sheet");
   expect(sheet.textContent).toContain("RUDD'S PIES & FRIES | BULK PREP COUNT");

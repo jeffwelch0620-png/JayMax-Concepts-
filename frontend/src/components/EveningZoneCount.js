@@ -137,7 +137,7 @@ export function EveningZoneCount({ rid }) {
   const code = STORE_CODES[rid], columns = (setup.zoneLayout?.zones || []).map(z => sheetColumn(z.name));
   const sheet = !!code && !editing && columns.includes("backup") && columns.includes("line");
   return <div className="space-y-4" data-testid="evening-zone-count">
-    {code && !sheet && <div className="flex justify-end"><button type="button" className={btnGhost} onClick={() => window.print()}>Print paper backup</button><PrintableCountSheet code={code} /></div>}
+    {code && !sheet && <div className="flex justify-end"><button type="button" className={btnGhost} onClick={() => window.print()}>Print paper backup</button><PrintableCountSheet code={code} setup={setup} /></div>}
     {!setup.zoneLayout || editing
       ? <ZoneLayoutForm products={setup.products} proposal={editing && setup.zoneLayout ? { zones: setup.zoneLayout.zones } : setup.proposedZoneLayout}
           onSave={async (body, key) => { const r = await api.saveNativePrepZones(rid, body, key); if (!r?.header?.id) throw new Error("Zones were not confirmed. Retry the same save."); reload(); }} />
