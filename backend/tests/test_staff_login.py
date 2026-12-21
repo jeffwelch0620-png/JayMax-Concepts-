@@ -333,6 +333,12 @@ class StaffLoginDatabaseTests(staff.StaffTaskTests):
         self.assertEqual((await self.portal.get(base + '/setup', headers={'Authorization': 'Bearer ' + cook})).status_code, 403)
         self.assertEqual((await self.roster_role(self.member, 'cook')).status_code, 200)
         self.assertEqual((await self.portal.get(base + '/setup', headers=auth)).status_code, 401)
+        # Changing the role back doesn't revive the old sign-in: it ended for good.
+        self.assertEqual((await self.roster_role(self.member, 'night_manager')).status_code, 200)
+        self.assertEqual((await self.portal.get(base + '/setup', headers=auth)).status_code, 401)
+        async with self.pool.acquire() as c:
+            self.assertEqual(await c.fetchval('SELECT end_reason FROM prep_inventory.staff_sessions WHERE staff_member_id=$1', self.member), 'role_changed')
+        self.assertEqual((await self.roster_role(self.member, 'cook')).status_code, 200)
         again = await self.sign_in(self.member, '7350')
         self.assertEqual((again.status_code, again.json()['duty']), (200, 'cook'))
         self.assertEqual((await self.portal.get(base + '/setup', headers={'Authorization': 'Bearer ' + again.json()['token']})).status_code, 403)

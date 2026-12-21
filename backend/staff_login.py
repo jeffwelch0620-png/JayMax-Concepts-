@@ -57,6 +57,12 @@ async def installed(conn):
     return await conn.fetchval("SELECT to_regclass('prep_inventory.staff_sessions') IS NOT NULL")
 
 
+async def roles_installed(conn):
+    """Whether migrations/20261221_staff_roster_roles.sql is in (a sign-in can end for a changed role)."""
+    return bool(await conn.fetchval('''SELECT 1 FROM pg_constraint WHERE conrelid=to_regclass('prep_inventory.staff_sessions')
+        AND conname='staff_sessions_end_reason_check' AND pg_get_constraintdef(oid) LIKE '%role_changed%' '''))
+
+
 async def setup_ready(conn):
     """PINs can be issued and unlocked once the migration is in, before sign-in is switched on."""
     if not await installed(conn): raise HTTPException(503, 'Personal staff sign-in migration is awaiting setup')
@@ -216,8 +222,8 @@ async def _check(pool, store, body):
 
 
 async def check_session(pool, user):
-    """Whether a personal staff session is still open; each use counts as activity. A changed roster role
-    ends it, so a night manager moved back to cook loses the nightly count at once."""
+    """Whether a personal staff session is still open; each use counts as activity. A session whose roster
+    role no longer matches is refused too (the roster edit also ends it for good)."""
     try:
         session, member = UUID(str(user.get('sid'))), UUID(str(user.get('sub', '')).removeprefix('member:'))
     except ValueError:

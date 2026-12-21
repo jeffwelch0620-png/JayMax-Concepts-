@@ -5521,6 +5521,7 @@ async def pg_update_staff_member(store_id: str, staff_id: uuid.UUID, body: PgSta
     _require_manager(request)
     name = _pg_validate_staff_member(body)
     async with db_pg.pool().acquire() as conn, conn.transaction():
+        before = await conn.fetchval("SELECT role FROM staff_members WHERE id=$1 AND store_id=$2 FOR UPDATE", staff_id, store_id)
         try:
             row = await conn.fetchrow(
                 "UPDATE staff_members SET name=$3, role=$4, active=$5 WHERE id=$1 AND store_id=$2 RETURNING *",
@@ -5529,9 +5530,13 @@ async def pg_update_staff_member(store_id: str, staff_id: uuid.UUID, body: PgSta
             raise HTTPException(503, _ROLES_AWAITING)
         if not row:
             raise HTTPException(404, "Staff member not found")
-        # Deactivation ends personal sign-ins for good; reactivating needs a fresh sign-in.
-        if not body.active and await staff_login.installed(conn):
-            await staff_login.end_sessions(conn, staff_id, 'deactivated')
+        # Deactivation ends personal sign-ins for good; reactivating needs a fresh sign-in. So does a new
+        # role: changing it back later never revives the old session or what its role opened.
+        if await staff_login.installed(conn):
+            if not body.active:
+                await staff_login.end_sessions(conn, staff_id, 'deactivated')
+            elif before != body.role and await staff_login.roles_installed(conn):
+                await staff_login.end_sessions(conn, staff_id, 'role_changed')
     return _pg_staff_member_to_api(row)
 
 @pg_router.delete("/staff/{store_id}/members/{staff_id}")
