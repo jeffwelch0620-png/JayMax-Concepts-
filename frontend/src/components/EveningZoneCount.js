@@ -5,6 +5,7 @@ import { locationTotal } from "../lib/overviewDecimal";
 import { DEFAULT_TIMEZONE, countStamp, lineUnit, remember, remembered, tabletInput } from "../lib/zoneCount";
 import { BulkCountSheet, PrintableCountSheet } from "./BulkCountSheet";
 import { STORE_CODES, sheetColumn } from "../lib/bulkCountSheet";
+import { NIGHTLY_WALKTHROUGH, prepTrackLabel, walkthroughFlows } from "../lib/prepTracks";
 
 export { DEFAULT_TIMEZONE, countStamp, lineUnit };
 
@@ -144,18 +145,33 @@ export function EveningZoneCount({ rid, track, staff = false }) {
   const reload = () => { setEditing(false); setEpoch(n => n + 1); };
   // Bert's and Rudd's count Bulk on the Bulk sheet once their layout has Backup and Line zones.
   // Daily and Salad Bar keep the zone form, for their own items when the server splits counts by flow.
-  const code = STORE_CODES[rid], columns = (setup.zoneLayout?.zones || []).map(z => sheetColumn(z.name)), bulk = !track || track === "bulk";
-  const sheet = bulk && !!code && !editing && columns.includes("backup") && columns.includes("line");
+  // The nightly walkthrough (track "all", Jeff 2026-12-21) counts every flow in one visit, Bulk first, each
+  // flow saved as its own count. Without flows from the server it is the one whole-store count, as before.
+  const flows = track === NIGHTLY_WALKTHROUGH && setup.tracks ? walkthroughFlows(rid).filter(f => setup.products.some(p => setup.tracks[p.product_id] === f)) : null;
+  const one = track === NIGHTLY_WALKTHROUGH ? undefined : track;
+  const code = STORE_CODES[rid], columns = (setup.zoneLayout?.zones || []).map(z => sheetColumn(z.name)), bulk = !one || one === "bulk";
+  const sheetReady = !!code && !editing && columns.includes("backup") && columns.includes("line");
+  const sheet = bulk && sheetReady, bulkSheetShown = sheetReady && (flows ? flows.includes("bulk") : bulk);
+  const flowCount = (f, n) => <section key={f} className="space-y-2" aria-label={`Nightly count: ${prepTrackLabel(f)}`}>
+    <h3 className="font-semibold text-lg">{n + 1} of {flows.length}: {prepTrackLabel(f)}</h3>
+    {f === "bulk" && sheetReady
+      ? <BulkCountSheet key={`${setup.zoneLayout.header.id}:${epoch}`} code={code} setup={setup} onPreview={onPreview} onSave={onSave} />
+      : <ZoneCountForm key={`${setup.zoneLayout.header.id}:${f}:${epoch}`} setup={setup} track={f} onPreview={onPreview} onSave={onSave} />}
+  </section>;
   return <div className="space-y-4" data-testid="evening-zone-count">
-    {code && bulk && !sheet && <div className="flex justify-end"><button type="button" className={btnGhost} onClick={() => window.print()}>Print paper backup</button><PrintableCountSheet code={code} setup={setup} /></div>}
+    {code && bulk && !bulkSheetShown && <div className="flex justify-end"><button type="button" className={btnGhost} onClick={() => window.print()}>Print paper backup</button><PrintableCountSheet code={code} setup={setup} /></div>}
     {!setup.zoneLayout || editing
       ? <ZoneLayoutForm products={setup.products} proposal={editing && setup.zoneLayout ? { zones: setup.zoneLayout.zones } : setup.proposedZoneLayout}
           onSave={async (body, key) => { const r = await api.saveNativePrepZones(rid, body, key); if (!r?.header?.id) throw new Error("Zones were not confirmed. Retry the same save."); reload(); }} />
       : <>
         <div className="flex gap-2 items-center"><p className="text-sm">Zones (revision {setup.zoneLayout.header.revision}): {setup.zoneLayout.zones.map(z => z.name).join(" → ")}</p>{!staff && <button className={btnGhost} onClick={() => setEditing(true)}>Change zones</button>}</div>
-        {sheet
+        {flows ? (flows.length ? <>
+            <p className="text-sm">One walkthrough of tonight's count: {flows.map(prepTrackLabel).join(", then ")}. Save each part when it is counted.</p>
+            {flows.map(flowCount)}
+          </> : <p>No prepared items are planned on any flow here yet, so there is nothing to count.</p>)
+          : sheet
           ? <BulkCountSheet key={`${setup.zoneLayout.header.id}:${epoch}`} code={code} setup={setup} onPreview={onPreview} onSave={onSave} />
-          : <ZoneCountForm key={`${setup.zoneLayout.header.id}:${track}:${epoch}`} setup={setup} track={track} onPreview={onPreview} onSave={onSave} />}
+          : <ZoneCountForm key={`${setup.zoneLayout.header.id}:${one}:${epoch}`} setup={setup} track={one} onPreview={onPreview} onSave={onSave} />}
       </>}
   </div>;
 }
