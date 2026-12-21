@@ -149,6 +149,32 @@ function CancelButton({ rid, request, onDone }) {
   return <>{s.error && <p role="alert">{s.error}</p>}<button className={btnGhost} disabled={s.busy} onClick={() => s.submit(() => ({ action: "cancel", note: "Cancelled by requesting manager" }), (b, k) => api.signBulkStep(rid, request.id, b, k))}>Cancel request</button></>;
 }
 
+// Delivery manifest (Jeff 2026-12-21: "for now issue a pdf that I can manually send"): once the Bulk kitchen has signed
+// off what it made, both the kitchen and the requesting store's managers can download it (backend/bulk_manifest.py).
+export const manifestName = request => `${storeName(request.store_id).replace(/[^A-Za-z0-9]/g, "")}-Manifest-${request.run_date}${request.kind === "spot" ? "-spot" : ""}.pdf`;
+export const hasManifest = request => ["sent", "accepted"].includes(request?.status);
+const blobText = b => typeof b?.text === "function" ? b.text() : new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result); r.onerror = reject; r.readAsText(b); });
+export function ManifestButton({ rid, request }) {
+  const [busy, setBusy] = useState(false), [error, setError] = useState("");
+  async function download() {
+    setBusy(true); setError("");
+    try {
+      const { blob, name } = await api.bulkManifestPdf(rid, request.id);
+      const url = URL.createObjectURL(blob), link = document.createElement("a");
+      link.href = url; link.download = name || manifestName(request); document.body.appendChild(link); link.click(); link.remove(); URL.revokeObjectURL(url);
+    } catch (e) {
+      let text = detail(e);
+      // A blob response carries the server's message as JSON text.
+      try { const d = JSON.parse(await blobText(e?.response?.data)); if (typeof d?.detail === "string") text = d.detail; } catch { /* keep the first message */ }
+      setError(text);
+    } finally { setBusy(false); }
+  }
+  return <span className="inline-flex flex-wrap gap-2 items-center">
+    <button type="button" className={btnGhost} disabled={busy} onClick={download}>{busy ? "Preparing…" : "Download manifest (PDF)"}</button>
+    {error && <span role="alert" className="text-sm">{error}</span>}
+  </span>;
+}
+
 export function RequestCard({ rid, store, request, onChange }) {
   const [open, setOpen] = useState(false);
   const making = request.maker_store_id === store, asking = request.store_id === store;
@@ -159,6 +185,7 @@ export function RequestCard({ rid, store, request, onChange }) {
       <tbody>{request.lines.map(l => <tr key={l.ordinal}><td>{l.name}</td><td>{amount(l.requested_base_quantity, l.base_unit)}</td><td>{amount(l.sent_base_quantity, l.base_unit)}</td><td>{amount(l.held_base_quantity, l.base_unit)}</td><td>{l.packaging || "—"}</td><td>{amount(l.accepted_base_quantity, l.base_unit)}</td><td>{l.shortfall_base_quantity != null && Number(l.shortfall_base_quantity) > 0 ? <strong>{amount(l.shortfall_base_quantity, l.base_unit)}</strong> : "—"}</td></tr>)}</tbody></table></div>
     {can && (open ? <StepForm rid={rid} request={request} action={can} onDone={() => { setOpen(false); onChange(); }} /> : <button className={btnAcc} onClick={() => setOpen(true)}>{can === "fulfill" ? "Sign off what was made" : "Accept delivery"}</button>)}
     {asking && request.status === "requested" && <CancelButton rid={rid} request={request} onDone={onChange} />}
+    {hasManifest(request) && <ManifestButton rid={rid} request={request} />}
   </div>;
 }
 

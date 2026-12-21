@@ -1,9 +1,9 @@
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
-import { BulkSupply, RequestCard, nextRunDate, storeName } from "./BulkSupply";
+import { BulkSupply, RequestCard, nextRunDate, storeName, manifestName } from "./BulkSupply";
 import * as api from "../lib/api";
 
-jest.mock("../lib/api", () => ({ __esModule: true, bulkSupply: jest.fn(), prepPlanning: jest.fn(), prepDayDraft: jest.fn(), previewBulkRequest: jest.fn(), sendBulkRequest: jest.fn(), signBulkStep: jest.fn() }));
+jest.mock("../lib/api", () => ({ __esModule: true, bulkSupply: jest.fn(), prepPlanning: jest.fn(), prepDayDraft: jest.fn(), previewBulkRequest: jest.fn(), sendBulkRequest: jest.fn(), signBulkStep: jest.fn(), bulkManifestPdf: jest.fn() }));
 const line = { ordinal: 1, product_id: "ranch-b", name: "Ranch", base_unit: "bucket", requested_base_quantity: "5", sent_base_quantity: null, held_base_quantity: null, packaging: null, accepted_base_quantity: null, shortfall_base_quantity: null };
 const request = (changes = {}) => ({ id: "req-1", store_id: "berts", maker_store_id: "rudds", run_date: "2026-11-05", kind: "scheduled", status: "requested", events: [], lines: [line], ...changes });
 let root, container;
@@ -112,4 +112,26 @@ test("store ids read as names, and a save in flight says Saving, not Retry", asy
   expect(button("Saving…").disabled).toBe(true);
   expect(button("Retry the same sign-off")).toBeUndefined();
   await act(async () => finish({ request: request({ status: "sent" }) }));
+});
+
+test("once the Bulk kitchen signs off, both stores can download the delivery manifest", async () => {
+  await render(<RequestCard rid="berts" store="berts" request={request()} onChange={() => {}} />);
+  expect(button("Download manifest (PDF)")).toBeUndefined(); // nothing made yet
+  const sent = request({ status: "sent", events: [{ action: "fulfill", handoff: "delivery" }], lines: [{ ...line, sent_base_quantity: "3", held_base_quantity: "0", packaging: "3 buckets" }] });
+  URL.createObjectURL = jest.fn(() => "blob:manifest"); URL.revokeObjectURL = jest.fn();
+  const clicked = jest.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function () { clicked.file = this.download; });
+  api.bulkManifestPdf.mockResolvedValueOnce({ blob: new Blob(["%PDF"]), name: null });
+  await render(<RequestCard rid="berts" store="berts" request={sent} onChange={() => {}} />);
+  await click(button("Download manifest (PDF)"));
+  expect(api.bulkManifestPdf).toHaveBeenCalledWith("berts", "req-1");
+  expect(clicked.file).toBe("Berts-Manifest-2026-11-05.pdf"); // the server's name when it gives one, else the same pattern
+  expect(manifestName({ store_id: "berts", run_date: "2026-11-06", kind: "spot" })).toBe("Berts-Manifest-2026-11-06-spot.pdf");
+  // The making kitchen gets it too; a refusal shows the server's reason.
+  const refused = Object.assign(new Error("Request failed"), { response: { status: 409, data: new Blob([JSON.stringify({ detail: "Nothing has been signed off" })], { type: "application/json" }) } });
+  api.bulkManifestPdf.mockRejectedValueOnce(refused);
+  await render(<RequestCard rid="rudds" store="rudds" request={request({ status: "accepted", lines: [{ ...line, sent_base_quantity: "3", held_base_quantity: "0", accepted_base_quantity: "3", shortfall_base_quantity: "0" }] })} onChange={() => {}} />);
+  await click(button("Download manifest (PDF)"));
+  for (let i = 0; i < 5 && !container.querySelector('[role="alert"]'); i++) await act(async () => { await new Promise(r => setTimeout(r, 10)); }); // the reason is read from the blob
+  expect(container.querySelector('[role="alert"]').textContent).toBe("Nothing has been signed off");
+  clicked.mockRestore();
 });

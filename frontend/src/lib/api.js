@@ -89,6 +89,9 @@ export const bulkQuickCount = (rid, night) => axios.get(`${purchaseUrl(rid)}/bul
 export const saveBulkQuickCount = (rid, body, version, key) => axios.post(`${purchaseUrl(rid)}/bulk-quick-counts`, body, { headers: { "If-Match": `"${version}"`, "Idempotency-Key": key } }).then(r => r.data);
 export const signBulkStep = (rid, id, body, key) => axios.post(`${purchaseUrl(rid)}/bulk-requests/${encodeURIComponent(id)}/steps`, body, { headers: { "Idempotency-Key": key } }).then(r => r.data);
 // The tablet Bulk Prep Sheet for one run (backend/bulk_prep_sheet.py) and its made sign-off preview.
+// The delivery manifest PDF for one signed-off Bulk request (backend/bulk_manifest.py), with the file name the server gives it.
+export const bulkManifestPdf = (rid, id) => axios.get(`${purchaseUrl(rid)}/bulk-requests/${encodeURIComponent(id)}/manifest.pdf`, { responseType: "blob" })
+  .then(r => ({ blob: r.data, name: /filename="([^"]+)"/.exec(r.headers?.["content-disposition"] || "")?.[1] || null }));
 export const bulkPrepSheet = (rid, day) => axios.get(`${purchaseUrl(rid)}/bulk-prep-sheet/${encodeURIComponent(day)}`).then(r => r.data);
 export const previewBulkSheetSignOff = (rid, day, body) => axios.post(`${purchaseUrl(rid)}/bulk-prep-sheet/${encodeURIComponent(day)}/sign-off-preview`, body).then(r => r.data);
 // Prep progress for the Prep Manager and store managers (backend/prep_progress.py): read only.
