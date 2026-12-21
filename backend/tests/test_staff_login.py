@@ -9,6 +9,7 @@ from pydantic import ValidationError
 
 import deployment_readiness
 import positions
+import prep_observations
 import server
 import staff_login
 
@@ -310,6 +311,11 @@ class StaffLoginDatabaseTests(staff.StaffTaskTests):
         base = '/api/pg/purchases/berts/prep-observations'
         setup = await self.portal.get(base + '/setup', headers=auth)
         self.assertEqual(setup.status_code, 200, setup.text)
+        # Only what the count sheet reads: no observation journal, lots or raw items.
+        self.assertEqual(set(setup.json()), set(prep_observations.COUNT_SHEET))
+        self.assertTrue(setup.json()['products'])
+        full = await self.portal.get(base + '/setup', headers={'Authorization': 'Bearer ' + self.owner})
+        self.assertIn('events', full.json())
         body = await self.count_body()
         review = await self.portal.post(base + '/count/preview', json=body, headers=auth)
         self.assertEqual(review.status_code, 200, review.text)
@@ -320,6 +326,7 @@ class StaffLoginDatabaseTests(staff.StaffTaskTests):
         self.assertEqual(saved.status_code, 200, saved.text)
         self.assertEqual(saved.json()['event']['recorded_by'], f'member:{self.member}')
         self.assertTrue((await save()).json()['replayed'])
+        self.assertEqual(set((await self.portal.get(base + '/setup', headers=auth)).json()), set(prep_observations.COUNT_SHEET))   # their own count isn't listed either
         # Only the count: never waste, corrections, zones, other stores or manager screens.
         event = saved.json()['event']['id']
         for method, path, payload in (('post', base + '/waste/preview', {}), ('post', f'{base}/count/{event}/change-preview', {}),
