@@ -12,7 +12,7 @@ import { EveningZoneCount } from "./EveningZoneCount";
 import { enablePushNotifications, disablePushNotifications, pushSupported } from "../lib/push";
 import { inpCls, btnAcc, btnGhost, cardCls, Pill } from "./common";
 import { useCountSheet, CountSheetControls, CountSheetBanner, CountSheetList, SaveAllCountsButton } from "./CountSheet";
-import { prepTracks, validPrepTrack } from "../lib/prepTracks";
+import { staffPrepTracks, validStaffPrepTrack, NIGHTLY_WALKTHROUGH } from "../lib/prepTracks";
 
 const TRACKS = [
   { id: "daily", label: "Daily Prep" },
@@ -27,8 +27,9 @@ const VIEWS = [
   { id: "prep", label: "Prep", icon: ChefHat },
   { id: "counts", label: "Counts", icon: ClipboardList },
 ];
-// A night manager (roster role, Jeff 2026-12-20) signs in straight onto their store's nightly Bulk count.
-const NIGHT_VIEW = { id: "night", label: "Nightly Bulk count", icon: ClipboardCheck };
+// A night manager (roster role, Jeff 2026-12-20) signs in straight onto their store's nightly count:
+// one walkthrough of every flow, counted every night for now (Jeff 2026-12-21).
+const NIGHT_VIEW = { id: "night", label: "Nightly count", icon: ClipboardCheck };
 const nightCount = duty => duty === api.NIGHT_MANAGER && api.prepObservationsEnabled;
 // Where a personal sign-in lands: the nightly count for a night manager, else their shift (Prep).
 const landing = duty => nightCount(duty) ? "night" : api.staffPrepTasksEnabled ? "prep" : "tasks";
@@ -43,10 +44,10 @@ export function StaffSheet({ onClose, onPersonalLogin, drafts }) {
   const resumed = personal ? api.currentStaffSession() : null;
   const [rid, setRid] = useState(resumed?.rid || "");
   const [duty, setDuty] = useState(resumed?.duty || null);
-  // The prep tablet at the store where Bulk is made opens on Bulk prep.
+  // The prep tablet opens on Bulk prep where Bulk is made; at Bert's (Bulk made at Rudd's) it opens on Daily.
   const [chosenTrack, setTrack] = useState(resumed?.duty === api.PREP_TABLET ? "bulk" : "daily");
   // Salad Bar is a native-only track at Bert's; anywhere else fall back to Daily.
-  const track = validPrepTrack(rid, chosenTrack) && (chosenTrack !== "salad" || api.staffPrepTasksEnabled) ? chosenTrack : "daily";
+  const track = validStaffPrepTrack(rid, chosenTrack) && (chosenTrack !== "salad" || api.staffPrepTasksEnabled) ? chosenTrack : "daily";
   const [pin, setPin] = useState("");
   const [err, setErr] = useState("");
   const [unlocked, setUnlocked] = useState(!!resumed);
@@ -323,7 +324,7 @@ export function StaffSheet({ onClose, onPersonalLogin, drafts }) {
               <p className="text-sm">Give all supplier invoices, receipts and credits to your manager for Invoice Master. Your manager retains the complete source, verifies what arrived and the date received, then posts the purchase. Prep and task completion do not record a purchase.</p>
             </div>}
 
-            {view === "night" && nightCount(duty) && <EveningZoneCount key={`night:${rid}`} rid={rid} track="bulk" staff />}
+            {view === "night" && nightCount(duty) && <EveningZoneCount key={`night:${rid}`} rid={rid} track={NIGHTLY_WALKTHROUGH} staff />}
 
             {view === "tasks" && (
               <TasksView restaurant={restaurant} tasks={tasks} onRefresh={refreshTasks}
@@ -333,7 +334,7 @@ export function StaffSheet({ onClose, onPersonalLogin, drafts }) {
 
             {view === "prep" && (
               api.staffPrepTasksEnabled && personal ? <MyShift rid={rid} staffId={staffId} staffName={staffName} track={track} setTrack={setTrack} drafts={prepCountDrafts}/>
-              : api.staffPrepTasksEnabled ? <><select aria-label="Staff prep track" className={inpCls} value={track} onChange={e=>setTrack(e.target.value)}>{prepTracks(rid).map(t=><option key={t.id} value={t.id}>{t.label}</option>)}</select><StaffPrepTaskPlan key={rid} rid={rid} pin={pin} staffId={staffId} track={track} drafts={prepCountDrafts}/></> : <PrepView restaurant={restaurant} track={track} setTrack={setTrack} sheet={sheet} onRefresh={loadPrep}
+              : api.staffPrepTasksEnabled ? <><select aria-label="Staff prep track" className={inpCls} value={track} onChange={e=>setTrack(e.target.value)}>{staffPrepTracks(rid).map(t=><option key={t.id} value={t.id}>{t.label}</option>)}</select><StaffPrepTaskPlan key={rid} rid={rid} pin={pin} staffId={staffId} track={track} drafts={prepCountDrafts}/></> : <PrepView restaurant={restaurant} track={track} setTrack={setTrack} sheet={sheet} onRefresh={loadPrep}
                 expanded={expanded} setExpanded={setExpanded}
                 onComplete={(t) => { setCompleting(t); setBatches(t.remaining); setName(staffName); setErr(""); }} />
             )}
@@ -439,7 +440,7 @@ function PrepView({ restaurant, track, setTrack, sheet, onRefresh, expanded, set
   return (
     <>
       <div className="flex gap-2 mb-4 flex-wrap" data-testid="staff-track-selector">
-        {TRACKS.map((t) => (
+        {TRACKS.filter(t => staffPrepTracks(restaurant?.id).some(x => x.id === t.id)).map((t) => (
           <button key={t.id} onClick={() => setTrack(t.id)} data-testid={`staff-track-${t.id}`}
             className={t.id === track ? btnAcc : btnGhost}>
             {t.label}

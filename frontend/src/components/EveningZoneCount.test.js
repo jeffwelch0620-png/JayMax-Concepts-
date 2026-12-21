@@ -191,3 +191,28 @@ test("a night manager sees the Bulk sheet, and is sent to a manager when the zon
   await render(<EveningZoneCount rid="berts" track="bulk" staff />);
   expect(container.textContent).toContain("Your sign-in has ended");
 });
+
+test("the nightly walkthrough counts every flow in one visit, Bulk first, each saved as its own flow", async () => {
+  // Invented flows: cucumbers Bulk, the sheet's first item Daily; Bert's also runs Salad Bar (nothing planned on it here).
+  const flows = { ...sheet, products: [...sheet.products, products[0]], profiles: [...sheet.profiles, profiles[0]], tracks: { [sheet.products[0].product_id]: "daily", cuc: "bulk" },
+    zoneLayout: { ...sheet.zoneLayout, zones: sheet.zoneLayout.zones.map(z => z.zone_code === "backup" ? { ...z, product_ids: [...z.product_ids, "cuc"] } : z) } };
+  api.staffNightCountSetup.mockResolvedValue(flows);
+  api.staffNightCountPreview.mockResolvedValue({ reviewHash: "d".repeat(64), review: { lines: [] } });
+  await render(<EveningZoneCount rid="berts" track="all" staff />);
+  expect([...container.querySelectorAll("h3")].map(h => h.textContent).filter(t => / of /.test(t))).toEqual(["1 of 2: Bulk Prep", "2 of 2: Daily Prep"]);
+  expect(container.textContent).toContain("BERT'S HOMETOWN GRILL | BULK PREP COUNT");
+  const daily = container.querySelector('[aria-label="Nightly count: Daily Prep"]');
+  const counted = [...daily.querySelectorAll('input[aria-label^="Count "]')].map(i => i.getAttribute("aria-label"));
+  expect(counted.length).toBeGreaterThan(0);
+  for (const l of counted) await input(l, "1");
+  await input("Evening count note", "Closing count, invented night manager");
+  await click([...daily.querySelectorAll("button")].find(b => b.textContent === "Review totals"));
+  expect(api.staffNightCountPreview.mock.calls[0][1].track).toBe("daily");
+});
+
+test("without flows from the server the walkthrough is the one whole-store count, as before", async () => {
+  api.nativePrepObservationSetup.mockResolvedValue(setup);
+  await render(<EveningZoneCount rid="rudds" track="all" />);
+  expect(container.textContent).toContain("Evening prep count by zone");
+  expect(container.textContent).not.toContain(" of ");
+});

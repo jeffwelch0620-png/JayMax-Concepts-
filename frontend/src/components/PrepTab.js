@@ -15,7 +15,7 @@ import { HistoricalPrepLists } from "./HistoricalPrepLists";
 import { StaffPrepCountReview } from "./StaffPrepCounts";
 import { PrepContainers } from "./PrepContainers";
 import { PageTitle, EmptyState, Field, SectionLabel, Pill, cardCls, inpCls, btnAcc, btnGhost, btnDanger } from "./common";
-import { prepTracks } from "../lib/prepTracks";
+import { prepTracks, NIGHTLY_WALKTHROUGH } from "../lib/prepTracks";
 
 function tomorrowISO() {
   const d = new Date();
@@ -76,6 +76,8 @@ export function PrepTab({ initialContext, drafts, showError = () => {}, rid, ite
   const track = allowed(chosenTrack) ? chosenTrack : "daily";
   // The overview's prep progress can open a subtab directly (acceptance queue, Bulk prep sheet, Bulk requests).
   const [sub, setSub] = useState(SUBS.some(s => s.id === entry?.sub) ? entry.sub : "list");
+  // The evening count: one walkthrough of every flow (Jeff 2026-12-21), or just the flow picked above.
+  const [countAll, setCountAll] = useState(true);
   // The tablet Bulk prep sheet is for the kitchen that makes Bulk (Rudd's makes Bert's too).
   const bulkSheet = track === "bulk" && rid !== "berts" && api.prepDayTasksEnabled && ["owner", "manager"].includes(api.currentSession?.()?.user?.role);
   useEffect(() => { if (sub === "sheet" && !bulkSheet) setSub("list"); }, [sub, bulkSheet]);
@@ -114,7 +116,13 @@ export function PrepTab({ initialContext, drafts, showError = () => {}, rid, ite
       </div>
       {sub === "list" && track === "bulk" && api.prepDayTasksEnabled && ["berts", "rudds"].includes(rid) && ["owner", "manager"].includes(api.currentSession?.()?.user?.role) && <BulkSupply key={`bulk:${rid}`} rid={rid} />}
       {sub === "list" && (api.prepDayTasksEnabled ? <PrepDayDrafts initialDay={entry?.day} rid={rid} track={track} drafts={drafts} showToast={showToast}/> : prepCapabilities?.listsAvailable === false ? <p data-testid="prep-list-unavailable">Historical prep lists are retained for review. Use reviewed dated prep tasks for current work.</p> : <PrepListView rid={rid} track={track} items={items} dishes={dishes} prepItems={prepItems} reloadPrepItems={reloadPrepItems} applyPrepResult={applyPrepResult} showToast={showToast} />)}
-      {sub === "count" && api.prepObservationsEnabled && ["owner", "manager"].includes(api.currentSession?.()?.user?.role) && <EveningZoneCount key={`zones:${rid}:${track}`} rid={rid} track={track} />}
+      {sub === "count" && api.prepObservationsEnabled && ["owner", "manager"].includes(api.currentSession?.()?.user?.role) && <>
+        <div className="flex gap-2 mb-3 flex-wrap" data-testid="prep-count-scope">
+          <button className={countAll ? btnAcc : btnGhost} onClick={() => setCountAll(true)} data-testid="prep-count-everything">Everything (nightly walkthrough)</button>
+          <button className={countAll ? btnGhost : btnAcc} onClick={() => setCountAll(false)} data-testid="prep-count-one-flow">{tracks.find(t => t.id === track)?.label} only</button>
+        </div>
+        <EveningZoneCount key={`zones:${rid}:${countAll ? NIGHTLY_WALKTHROUGH : track}`} rid={rid} track={countAll ? NIGHTLY_WALKTHROUGH : track} />
+      </>}
       {sub === "count" && (api.staffPrepCountsEnabled ? <StaffPrepCountReview key={rid} rid={rid} drafts={drafts}/> : prepCapabilities?.countsAvailable === false ? <p data-testid="prep-count-unavailable">Historical count sessions are retained for review. Ask your manager to issue a reviewed prep count sheet.</p> : <EveningCount rid={rid} track={track} showToast={showToast} />)}
       {sub === "inventory" && (api.prepContainersEnabled ? <PrepContainers key={rid} rid={rid} drafts={drafts} /> : prepReadStatus?.available === false ? <p data-testid="prep-inventory-unavailable">{prepReadStatus.message || "Prep balances are unavailable here. Use reviewed prep counts, production and period reports."}</p> : <InventoryLog drafts={drafts} showError={showError} rid={rid} items={items} dishes={dishes} persistDishes={persistDishes} prepItems={prepItems} prepStock={prepStock} prepLogs={prepLogs} applyPrepResult={applyPrepResult} salesPeriod={salesPeriod} showToast={showToast} />)}
       {sub === "planning" && <Planning drafts={drafts} showError={showError} rid={rid} dishes={dishes} prepItems={prepItems} prepCapabilities={prepCapabilities} persistDishes={persistDishes} showToast={showToast} />}
