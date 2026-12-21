@@ -91,6 +91,8 @@ export const signBulkStep = (rid, id, body, key) => axios.post(`${purchaseUrl(ri
 // The tablet Bulk Prep Sheet for one run (backend/bulk_prep_sheet.py) and its made sign-off preview.
 export const bulkPrepSheet = (rid, day) => axios.get(`${purchaseUrl(rid)}/bulk-prep-sheet/${encodeURIComponent(day)}`).then(r => r.data);
 export const previewBulkSheetSignOff = (rid, day, body) => axios.post(`${purchaseUrl(rid)}/bulk-prep-sheet/${encodeURIComponent(day)}/sign-off-preview`, body).then(r => r.data);
+// Prep progress for the Prep Manager and store managers (backend/prep_progress.py): read only.
+export const prepProgress = (rid, day, track) => axios.get(`${purchaseUrl(rid)}/prep-progress/${encodeURIComponent(day)}`, { params: { track } }).then(r => r.data);
 export const acceptanceQueue = (rid, day) => axios.get(`${purchaseUrl(rid)}/acceptance-queue/${day}`).then(r => r.data);
 export const stationBoard = (rid, day) => axios.get(`${purchaseUrl(rid)}/stations/board/${day}`).then(r => r.data);
 export const moveStation = (rid, day, body, key) => axios.post(`${purchaseUrl(rid)}/stations/board/${day}/moves`, body, { headers: { "Idempotency-Key": key } }).then(r => r.data);

@@ -14,7 +14,8 @@ POSITIONS = {
     'GM': ('manager', 'General Manager', 3),
     'KM': ('manager', 'Kitchen Manager', 4),
     'FOHM': ('manager', 'FOH Manager', 4),
-    'BPM': ('manager', 'Bulk Prep Manager', 4),
+    # The Prep Manager (Jeff 2026-12-21): Bulk and Daily prep at both stores, read and write. Code kept as BPM.
+    'BPM': ('manager', 'Prep Manager (Bulk and Daily)', 4),
     'SL-BOH': ('manager', 'BOH Shift Leader', 5),
     'SL-FOH': ('manager', 'FOH Shift Leader', 5),
     'BPC': ('staff', 'Bulk Prep Cook', 5),
@@ -71,7 +72,7 @@ DENIED = {
     'see_wages': 'Wages are visible to the General Manager and above',
     'accept_staff_work': 'Accepting staff work needs a BOH Shift Leader or above',
     'edit_staff_work': 'Editing or reassigning staff work needs a Kitchen Manager or above',
-    'bulk_fulfill': 'Only the Bulk Prep Manager, the Operations & Integration Lead or an owner signs off Bulk prep made',
+    'bulk_fulfill': 'Only the Prep Manager, the Operations & Integration Lead or an owner signs off Bulk prep made',
     'bulk_request': "Only the store's Kitchen Manager or General Manager, the Operations & Integration Lead or an owner sends or accepts Bulk requests",
     'issue_pins': 'Only an owner or the Operations & Integration Lead issues staff PINs',
     'unlock_pins': 'Unlocking staff sign-in needs a manager or above',

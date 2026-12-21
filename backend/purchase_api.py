@@ -566,4 +566,6 @@ def create_router(pool_factory, store_check, authorize):
     install_quick_count_routes(router,context)
     from bulk_prep_sheet import install_routes as install_bulk_prep_sheet_routes
     install_bulk_prep_sheet_routes(router,context)
+    from prep_progress import install_routes as install_prep_progress_routes
+    install_prep_progress_routes(router,context)
     return router

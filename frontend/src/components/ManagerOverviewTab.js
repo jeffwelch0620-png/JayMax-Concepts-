@@ -3,6 +3,7 @@ import * as api from "../lib/api";
 import { RESTAURANTS, todayISO } from "../lib/calc";
 import { loadManagerOverview, overviewContext, overviewStorage, rememberedOverview } from "../lib/managerOverview";
 import { ManagerPrepDetail } from "./ManagerPrepDetail";
+import { PrepProgress } from "./PrepProgress";
 import { prepTrackLabel } from "../lib/prepTracks";
 import { PageTitle, cardCls, inpCls, btnGhost } from "./common";
 
@@ -71,6 +72,9 @@ export function ManagerOverviewTab({ rid, user, onOpenCounts, onOpenPrep, onOpen
       </div>
       {readApi.managerHandoffEnabled && <button className={`${btnGhost} mt-4`} onClick={() => onOpenHandoff?.({ rid, day: selection.day, track: selection.track })}>Open dated manager handoff</button>}
       <p className="mt-4 text-sm text-slate-400">Counts and task history are shown as currently recorded, including corrections. They do not reconstruct what was known on a past date.</p>
+      {/* Prep progress for the Prep Manager and the store's managers (Jeff 2026-12-21): exceptions and comments, read only. */}
+      <PrepProgress rid={rid} day={selection.day} track={selection.track} generation={refresh} readApi={readApi}
+        onOpenPrep={onOpenPrep}/>
       <ManagerPrepDetail rid={rid} day={selection.day} track={selection.track} user={user} generation={refresh} readApi={readApi}/>
     </>}
   </div>;

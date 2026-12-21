@@ -74,7 +74,8 @@ export function PrepTab({ initialContext, drafts, showError = () => {}, rid, ite
   const entry = initialContext?.rid === rid && validOverviewDay(initialContext.day) && allowed(initialContext.track) ? initialContext : null;
   const [chosenTrack, setTrack] = useState(entry?.track || "daily");
   const track = allowed(chosenTrack) ? chosenTrack : "daily";
-  const [sub, setSub] = useState("list");
+  // The overview's prep progress can open a subtab directly (acceptance queue, Bulk prep sheet, Bulk requests).
+  const [sub, setSub] = useState(SUBS.some(s => s.id === entry?.sub) ? entry.sub : "list");
   // The tablet Bulk prep sheet is for the kitchen that makes Bulk (Rudd's makes Bert's too).
   const bulkSheet = track === "bulk" && rid !== "berts" && api.prepDayTasksEnabled && ["owner", "manager"].includes(api.currentSession?.()?.user?.role);
   useEffect(() => { if (sub === "sheet" && !bulkSheet) setSub("list"); }, [sub, bulkSheet]);
