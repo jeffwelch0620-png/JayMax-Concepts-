@@ -129,7 +129,7 @@ export function PrepTab({ initialContext, drafts, showError = () => {}, rid, ite
       {sub === "history" && api.isPostgres && <HistoricalPrepLists key={rid} rid={rid} />}
       {sub === "stations" && api.prepDayTasksEnabled && <StationBoard key={`stations:${rid}`} rid={rid} />}
       {sub === "accept" && api.prepDayTasksEnabled && <AcceptanceQueue key={`accept:${rid}`} rid={rid} drafts={drafts} />}
-      {sub === "sheet" && bulkSheet && <BulkPrepSheet key={`sheet:${rid}`} rid={rid} />}
+      {sub === "sheet" && bulkSheet && <BulkPrepSheet key={`sheet:${rid}`} rid={rid} initialDay={entry?.day} />}
     </div>
   );
 }

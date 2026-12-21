@@ -163,7 +163,7 @@ async def dated_track(conn, store, day, track, made_today, linked, waiting, shor
             item['not_linked'] = amount(total(dec(b['output'] or 0) for b in loose), factor, base_unit, source_unit)
             item['exceptions'].append(exception('not_linked', 'Production was recorded today but is not linked to this task yet.'))
             item['comments'] += production_comments(loose)
-        reports = [w for w in waiting if w.get('task_id') == task_id]
+        reports = [w for w in waiting if str(w.get('task_id')) == task_id]
         if reports: item['exceptions'].append(exception('waiting_acceptance', f'{len(reports)} cook output report(s) waiting for a manager in the acceptance queue.'))
         for s in shortages:
             if str(s['task_id']) == task_id:

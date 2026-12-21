@@ -196,3 +196,10 @@ test("notes leave out empty comments and stop at the record's limit", () => {
   expect(signOffNote("Jeff", [{ ordinal: 1, name: "A" }, { ordinal: 2, name: "B" }], { 2: " late " }, " truck late ")).toBe("Bulk prep sheet: made by Jeff\nB: late\nRun note: truck late");
   expect(signOffNote("Jeff", Array.from({ length: 10 }, (_, i) => ({ ordinal: i, name: `Item ${i}` })), Object.fromEntries(Array.from({ length: 10 }, (_, i) => [i, "x".repeat(300)])), "").length).toBeGreaterThan(NOTE_MAX);
 });
+
+test("opened from the manager overview, the sheet shows the run the overview was showing", async () => {
+  api.bulkPrepSheet.mockResolvedValue(sheet());
+  await render(<BulkPrepSheet rid="rudds" initialDay="2026-12-18" />);
+  expect(api.bulkPrepSheet).toHaveBeenCalledWith("rudds", "2026-12-18");
+  expect(q("Bulk run date").value).toBe("2026-12-18");
+});

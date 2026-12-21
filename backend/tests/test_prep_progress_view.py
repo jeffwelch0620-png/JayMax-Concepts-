@@ -4,7 +4,7 @@ import os
 import unittest
 from decimal import Decimal as D
 from unittest.mock import patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 
@@ -194,6 +194,14 @@ class DatedProgressDatabaseTests(progress_tests.PrepProgressTests):
         item = (await self.read())['dated']['items'][0]
         self.assertEqual((item['state'], item['remaining']), ('review_required', None))
         self.assertIn('review_required', [e['code'] for e in item['exceptions']])
+
+    async def test_cook_output_waiting_in_the_acceptance_queue_is_an_exception(self):
+        _, task = await self.start()
+        # The queue reads task ids from the database as UUIDs; the view's task ids are text.
+        waiting = [{'task_id': UUID(task['id']), 'track': 'daily'}]
+        with patch.object(progress.acceptance_queue, 'waiting_output', return_value=waiting):
+            item = (await self.read())['dated']['items'][0]
+        self.assertIn('waiting_acceptance', [e['code'] for e in item['exceptions']])
 
     async def test_without_task_progress_the_page_still_reads(self):
         await self.start()
