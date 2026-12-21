@@ -20,6 +20,21 @@ class SheetModelTests(unittest.TestCase):
         # Another store's request is already par minus its count.
         self.assertEqual(sheet.line_math(None, None, D(48), D(1), D(49))['batches'], D(2))
 
+    def test_amounts_in_batches_for_the_sheet(self):
+        line = sheet.batch_columns({'batch_base_yield': D(1088), 'par_base_quantity': D(620), 'on_hand_base_quantity': D(248),
+                                    'incoming_base_quantity': D(0), 'need_base_quantity': D(372)})
+        self.assertEqual([line[k] for k in ('par_batches', 'on_hand_batches', 'incoming_batches', 'need_batches')], [D('0.57'), D('0.23'), D('0.00'), D('0.34')])
+        self.assertIsNone(sheet.batch_columns({'batch_base_yield': None, 'par_base_quantity': D(5)})['par_batches'])
+
+    def test_on_hand_in_the_backup_container(self):
+        setup = {'products': [{'id': 'v1', 'product_id': 'p1'}], 'unitProfiles': [
+            {'product_version_id': 'v1', 'source_unit': 'qt', 'base_units_per_source_unit': '32'},
+            {'product_version_id': 'v1', 'source_unit': 'Bucket', 'base_units_per_source_unit': '640'}]}
+        line = sheet.container_columns({'product_id': 'p1', 'on_hand_base_quantity': D(1120)}, setup)
+        self.assertEqual((line['container_unit'], line['on_hand_containers']), ('Bucket', D('1.75')))
+        none = sheet.container_columns({'product_id': 'p2', 'on_hand_base_quantity': D(5)}, setup)
+        self.assertEqual((none['container_unit'], none['on_hand_containers']), (None, None))
+
     def test_made_lines(self):
         sheet.MadeLine(ordinal=1, made='2.5', kept='0.5', packaging='2 buckets')
         for bad in (dict(made='1', kept='2'), dict(made='-1'), dict(made='1', extra='x')):
@@ -61,11 +76,14 @@ class BulkPrepSheetDatabaseTests(supply.BulkSupplyDatabaseTests):
         # The maker's own: par 5, 2 on hand, 3 needed, one 48 lb batch.
         self.assertEqual([D(mine[k]) for k in ('par', 'on_hand_base_quantity', 'need_base_quantity', 'batches', 'plan_base_quantity')], [D(5), D(2), D(3), D(1), D(48)])
         self.assertIsNone(mine['issue'])
+        # The same amounts in batches of the 48 lb recipe, for the sheet (two places).
+        self.assertEqual([D(mine[k]) for k in ('par_batches', 'on_hand_batches', 'incoming_batches', 'need_batches')], [D('0.10'), D('0.04'), D('0.00'), D('0.06')])
         # Rudd's, before its request is sent: what the request would ask from last night's count.
         self.assertIsNone(other['request']); self.assertEqual(other['count']['id'], str(count))
         theirs = other['lines'][0]
         self.assertEqual((theirs['store_id'], theirs['ordinal']), ('rudds', 1))
         self.assertEqual([D(theirs[k]) for k in ('par', 'on_hand_base_quantity', 'need_base_quantity', 'batches')], [D(30), D(12), D(18), D(1)])
+        self.assertEqual([D(theirs[k]) for k in ('par_batches', 'on_hand_batches', 'need_batches')], [D('0.63'), D('0.25'), D('0.38')])
         sent = await self.scheduled(count)
         other = (await self.sheet()).json()['sections'][1]
         self.assertEqual((other['request']['id'], other['request']['status']), (sent['id'], 'requested'))
@@ -77,19 +95,22 @@ class BulkPrepSheetDatabaseTests(supply.BulkSupplyDatabaseTests):
     async def test_made_for_another_store_signs_off_through_bulk_supply(self):
         sent = await self.scheduled(await self.rudds_count('12'))
         body = dict(request_id=sent['id'], handoff='delivery', note='Invented Bulk cook',
-                    lines=[dict(ordinal=1, made='20', kept='2', packaging='4 x 5 lb bags')])
+                    lines=[dict(ordinal=1, made='1', kept='0.25', packaging='4 x 5 lb bags')])  # batches (one 48 lb batch)
         for bad in (body | {'lines': []}, body | {'lines': [dict(ordinal=2, made='1', packaging='x')]}, body | {'lines': [dict(ordinal=1, made='1')]},
                     body | {'lines': [dict(ordinal=1, made='1', kept='2', packaging='x')]}):
             self.assertEqual((await self.sign_off(bad)).status_code, 422)
         self.assertEqual((await self.sign_off(body | {'request_id': str(uuid4())})).status_code, 404)
+        # Pieces items (steaks, chops) are entered in the par unit instead of batches.
+        each = await self.sign_off(body | {'lines': [dict(ordinal=1, made_in='par_unit', made='20', kept='2', packaging='x')]})
+        self.assertEqual([D(each.json()['step']['lines'][0][k]) for k in ('base_quantity', 'held_base_quantity')], [D(18), D(2)])
         p = await self.sign_off(body); self.assertEqual(p.status_code, 200, p.text)
         step = p.json()['step']
         self.assertEqual((step['action'], D(step['lines'][0]['base_quantity']), D(step['lines'][0]['held_base_quantity']), step['lines'][0]['packaging']),
-                         ('fulfill', D(18), D(2), '4 x 5 lb bags'))
+                         ('fulfill', D(36), D(12), '4 x 5 lb bags'))
         done = await self.step('berts', sent['id'], step); self.assertEqual(done.status_code, 200, done.text)
         self.assertEqual(done.json()['request']['status'], 'sent')
         line = (await self.sheet()).json()['sections'][1]['lines'][0]
-        self.assertEqual((D(line['sent_base_quantity']), D(line['held_base_quantity'])), (D(18), D(2)))
+        self.assertEqual((D(line['sent_base_quantity']), D(line['held_base_quantity'])), (D(36), D(12)))
         self.assertEqual((await self.sign_off(body)).status_code, 409)
 
     async def test_kitchens_copy_of_another_stores_item_with_no_par_is_only_on_that_stores_section(self):

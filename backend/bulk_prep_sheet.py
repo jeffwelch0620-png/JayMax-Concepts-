@@ -7,7 +7,7 @@ production batches for the maker's own Bulk and the Bulk supply sign-off for ano
 (bulk_supply.py), so Bert's stock made at Rudd's stays Bert's. The sign-off preview here only turns the
 amounts entered in each item's par unit into that sign-off's exact base amounts. No stock writes."""
 from datetime import date
-from decimal import Decimal, localcontext
+from decimal import ROUND_HALF_UP, Decimal, localcontext
 from typing import Literal
 from uuid import UUID
 
@@ -46,6 +46,41 @@ def line_math(target_base, on_hand_base, batch_base, factor, requested_base=None
     return {'incoming_base_quantity': incoming, 'need_base_quantity': plan['need'], 'need_quantity': src(plan['need']),
             'batch_base_yield': batch_base, 'batch_yield': src(batch_base), 'batches': plan['batches'],
             'plan_base_quantity': plan['planned_base'], 'plan_quantity': src(plan['planned_base'])}
+
+
+def in_batches(base, batch_base):
+    """A base amount as batches of the maker's recipe (or as containers), to two places, for showing on the sheet (Jeff
+    2026-12-21: Bulk is made by the batch, so par, on hand, on the way and need read in batches too).
+    Display only: need and batches are still worked out exactly in base units above."""
+    if base is None or not batch_base: return None
+    with localcontext() as ctx:
+        ctx.prec = 100
+        return (Decimal(base) / Decimal(batch_base)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+
+
+def batch_columns(line):
+    b = line.get('batch_base_yield')
+    line.update(par_batches=in_batches(line.get('par_base_quantity'), b), on_hand_batches=in_batches(line.get('on_hand_base_quantity'), b),
+                incoming_batches=in_batches(line.get('incoming_base_quantity'), b), need_batches=in_batches(line.get('need_base_quantity'), b))
+    return line
+
+
+# Backup containers, in the order the count sheet uses them (Jeff 2026-12-21: "counts need to be in containers
+# not measurements"). On hand also shows in the first of these the item has a unit for.
+CONTAINERS = ('bucket', 'bag', 'bin', '8-qt cambro', 'cambro')
+
+
+def container_for(setup, product_id):
+    version = next((p['id'] for p in setup['products'] if str(p['product_id']) == str(product_id)), None)
+    units = {u['source_unit'].casefold(): u for u in setup['unitProfiles'] if str(u['product_version_id']) == str(version)}
+    unit = next((units[c] for c in CONTAINERS if c in units), None)
+    return (unit['source_unit'], Decimal(str(unit['base_units_per_source_unit']))) if unit else (None, None)
+
+
+def container_columns(line, setup):
+    unit, per = container_for(setup, line['product_id'])
+    line.update(container_unit=unit, on_hand_containers=in_batches(line.get('on_hand_base_quantity'), per))
+    return line
 
 
 def blank_math():
@@ -108,6 +143,7 @@ async def own_section(conn, store, day, setup):
         on_hand = counted[p['product_id']]
         line.update(on_hand_base_quantity=on_hand, on_hand_quantity=day_tasks.exact_source_quantity(on_hand, factor),
                     **line_math(mapping.times(target, factor), on_hand, Decimal(str(recipe['usable_base_yield'])), factor))
+    for line in lines: container_columns(batch_columns(line), setup)
     return {'store_id': store, 'kind': 'own', 'count': {k: count[k] for k in ('id', 'business_date', 'performed_at', 'timezone_name')} if count else None,
             'request': None, 'issue': None if count else 'No Bulk count from the night before this run. Count Bulk items first.',
             'lines': lines, 'not_on_sheet': sorted(products[p['product_id']]['name'] for p in fixed)}
@@ -119,14 +155,18 @@ async def live_request(conn, requester, maker, day):
     return await bulk.one(conn, ident) if ident else None
 
 
+def maker_yields(setup):
+    """The maker's batch yield in base units for each of its to-par Bulk items, by product."""
+    recipes = {r['id']: r for r in setup['recipes']}
+    return {str(p['product_id']): Decimal(str(recipes[p['recipe_version_id']]['usable_base_yield'])) for p in to_par(setup['plans'])[0]
+            if p['recipe_version_id'] in recipes and not p['reviewNeeded']}
+
+
 async def made_for_section(conn, requester, maker, day, setup):
     """Another store's Bulk made here: its sent request for this run, or, until it is sent, what that
     request would ask (its Bulk plans and last night's Bulk count only, as the request itself carries)."""
-    yields = {}
-    recipes = {r['id']: r for r in setup['recipes']}
-    for p in to_par(setup['plans'])[0]:
-        recipe = recipes.get(p['recipe_version_id'])
-        if recipe and not p['reviewNeeded']: yields[p['product_id']] = Decimal(str(recipe['usable_base_yield']))
+    yields = maker_yields(setup)
+    theirs = await planning.setup(conn, requester)  # their containers: on hand is their count
     section = {'store_id': requester, 'kind': 'made_for', 'count': None, 'request': None, 'issue': None, 'lines': [], 'not_on_sheet': []}
     request = await live_request(conn, requester, maker, day)
     if request:
@@ -152,13 +192,13 @@ async def made_for_section(conn, requester, maker, day, setup):
                 'on_hand_base_quantity': on_hand, 'on_hand_quantity': day_tasks.exact_source_quantity(on_hand, factor), 'issue': None, **blank_math()}
         for k in ('sent_base_quantity', 'held_base_quantity', 'packaging', 'accepted_base_quantity'):
             if k in l: line[k] = l[k]
-        batch = yields.get(l['maker_product_id'])
+        batch = yields.get(str(l['maker_product_id']))
         if batch is None:
             line['issue'] = 'Review the Bulk plan and recipe for this item here before prepping it'
             line.update(incoming_base_quantity=Decimal(0), need_base_quantity=requested, need_quantity=day_tasks.exact_source_quantity(requested, factor))
         else:
             line.update(line_math(None, None, batch, factor, requested))
-        section['lines'].append(line)
+        section['lines'].append(container_columns(batch_columns(line), theirs))
     return section
 
 
@@ -177,8 +217,11 @@ async def read(conn, store, day):
 
 class MadeLine(mapping.Strict):
     ordinal: int = Field(gt=0)
-    made: Decimal = Field(ge=0, max_digits=28, decimal_places=12)  # in the request line's par unit
-    kept: Decimal = Field(default=Decimal(0), ge=0, max_digits=28, decimal_places=12)  # of it, held here for the owner
+    # Batches of the maker's recipe (Jeff 2026-12-21: Bulk is made by the batch), whole or part; pieces items
+    # (steaks and chops, "individual") in the request line's par unit instead.
+    made_in: Literal['batches', 'par_unit'] = 'batches'
+    made: Decimal = Field(ge=0, max_digits=28, decimal_places=12)
+    kept: Decimal = Field(default=Decimal(0), ge=0, max_digits=28, decimal_places=12)  # of them, held here for the owner
     packaging: str | None = Field(default=None, min_length=1, max_length=500)
 
     @field_validator('made', 'kept')
@@ -201,7 +244,7 @@ class SignOffIn(mapping.Strict):
 
 
 async def sign_off_preview(conn, store, day, body):
-    """The exact Bulk supply 'fulfill' sign-off for what was made, from amounts in each line's par unit.
+    """The exact Bulk supply 'fulfill' sign-off for what was made, from batches of the maker's recipe.
     The caller sends it unchanged to bulk-requests/{id}/steps, which checks it again."""
     await bulk.ready(conn)
     found = await conn.fetchval('SELECT 1 FROM prep_inventory.bulk_requests WHERE id=$1 AND maker_store_id=$2 AND run_date=$3 AND kind=$4',
@@ -210,13 +253,18 @@ async def sign_off_preview(conn, store, day, body):
     request = await bulk.one(conn, body.request_id)
     if request['status'] != 'requested': raise HTTPException(409, 'This Bulk request was already signed off or cancelled')
     rows = {l['ordinal']: l for l in request['lines']}
+    yields = maker_yields(await planning.setup(conn, store))
     if sorted(l.ordinal for l in body.lines) != sorted(rows): raise HTTPException(422, 'Enter what was made for every requested item, 0 for any not made')
     lines = []
     for l in sorted(body.lines, key=lambda l: l.ordinal):
         row = rows[l.ordinal]
-        if row['factor'] is None: raise HTTPException(409, 'This request has no par unit to convert from')
-        factor = Decimal(str(row['factor']))
-        sent, held = exact12(mapping.times(l.made - l.kept, factor)), exact12(mapping.times(l.kept, factor))
+        if l.made_in == 'par_unit':
+            if row['factor'] is None: raise HTTPException(409, 'This request has no par unit to convert from')
+            per = Decimal(str(row['factor']))
+        else:
+            per = yields.get(str(row['maker_product_id']))
+            if per is None: raise HTTPException(409, f"{row['name']}: review the Bulk plan and recipe for this item here before signing off")
+        sent, held = exact12(mapping.times(l.made - l.kept, per)), exact12(mapping.times(l.kept, per))
         if sent is None or held is None: raise HTTPException(422, f"{row['name']}: that amount can't be kept exactly in {row['base_unit']}; sign off in the Bulk supply panel")
         if sent + held > 0 and not l.packaging: raise HTTPException(422, f"{row['name']}: sign off the packaging of each item made")
         lines.append({'ordinal': l.ordinal, 'base_quantity': sent, 'held_base_quantity': held, **({'packaging': l.packaging} if l.packaging else {})})

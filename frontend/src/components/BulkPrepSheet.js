@@ -5,6 +5,7 @@ import { DEFAULT_TIMEZONE, tabletInput } from "../lib/zoneCount";
 import { bulkDayGroupLabel } from "../lib/prepTracks";
 import { nextRunDate, storeName } from "./BulkSupply";
 import { simpleBatch } from "./StaffPrepProduction";
+import { STORE_CODES, isPieceItem } from "../lib/bulkCountSheet";
 
 // The tablet Bulk Prep Sheet (Jeff 2026-12-21): one page for the Bulk kitchen on a Tuesday or Friday
 // run, every Bulk item it makes for itself and for the stores it makes for, each line tagged with its
@@ -31,6 +32,12 @@ export function signOffNote(who, lines, comments, runNote) {
     clean(runNote) && `Run note: ${clean(runNote)}`].filter(Boolean).join("\n");
 }
 const tooLong = "These comments are too long to save with one record (2,000 characters). Shorten them.";
+// Made is entered in batches (Jeff 2026-12-21: "Bulk Items are made by the batch ... The sheet needs to reflect
+// batches made, not volume"): whole or part batches of this kitchen's recipe, never ladles or quarts.
+export const batchesText = v => `${v} batch${Number(v) === 1 ? "" : "es"}`;
+// Steaks and chops are the exception: counted, cut and entered as pieces.
+export const pieces = l => isPieceItem(STORE_CODES[l.store_id], l.name);
+const madeText = (l, v) => pieces(l) ? `${v} ${l.source_unit}` : batchesText(v);
 const STATUS = { requested: "Request received: sign off what you made", sent: "Signed off; waiting for them to accept", accepted: "Accepted" };
 
 // A key and exact body per save, kept until confirmed, so a retry after a lost response replays it.
@@ -50,6 +57,17 @@ export function pendingSave(rid, day, id) { try { return JSON.parse(window.local
 function keepSave(rid, day, id, value) { try { window.localStorage.setItem(pendingKey(rid, day, id), JSON.stringify(value)); } catch { /* private mode: kept in memory only */ } return value; }
 function dropSave(rid, day, id) { try { window.localStorage.removeItem(pendingKey(rid, day, id)); } catch { /* nothing kept */ } }
 
+// An amount in batches of the recipe (the server's display figure), with the volume underneath for reference.
+const inBatches = v => v == null ? null : batchesText(plain(v));
+// On hand is a count, so it reads in the item's backup container when it has one ("1.75 buckets").
+const inContainers = l => l.container_unit && l.on_hand_containers != null ? `${plain(l.on_hand_containers)} ${l.container_unit}${Number(l.on_hand_containers) === 1 ? "" : "s"}` : null;
+const onHandText = l => inContainers(l) ?? inBatches(l.on_hand_batches);
+const onHandRef = l => [inContainers(l) && inBatches(l.on_hand_batches), shown(l.on_hand_quantity, l.on_hand_base_quantity, l)].filter(x => x && x !== "—").join(" · ");
+function Amount({ label, name, text, volume, strong }) {
+  return <Field label={label}><p className={`text-lg ${strong ? "font-semibold" : ""}`} aria-label={`${label} ${name}`}>{text ?? "—"}</p>
+    {volume && volume !== "—" && <p className="text-xs text-slate-400">{volume}</p>}</Field>;
+}
+
 function Line({ l, made, onMade, comment, onComment, extra, disabled, done }) {
   const blocked = !!l.issue;
   return <div className="border border-jm-line rounded-lg p-3 space-y-2" aria-label={`Prep ${l.name} for ${storeName(l.store_id)}`}>
@@ -59,14 +77,21 @@ function Line({ l, made, onMade, comment, onComment, extra, disabled, done }) {
     </div>
     {blocked && <p role="alert" className="text-sm">{l.issue}</p>}
     <div className="grid grid-cols-2 md:grid-cols-6 gap-3 items-end">
-      <Field label="Par"><p className="text-lg" aria-label={`Par ${l.name}`}>{l.par != null ? `${plain(l.par)} ${l.source_unit}` : "—"}</p></Field>
-      <Field label="On hand"><p className="text-lg" aria-label={`On hand ${l.name}`}>{shown(l.on_hand_quantity, l.on_hand_base_quantity, l)}</p></Field>
-      <Field label="On the way"><p className="text-lg" aria-label={`On the way ${l.name}`}>{shown(null, l.incoming_base_quantity, l)}</p></Field>
-      <Field label="Need"><p className="text-lg font-semibold" aria-label={`Need ${l.name}`}>{shown(l.need_quantity, l.need_base_quantity, l)}</p></Field>
-      <Field label="Batches"><p className="text-2xl font-bold" aria-label={`Batches ${l.name}`}>{l.batches != null ? plain(l.batches) : "—"}</p>
-        {l.batches != null && <p className="text-xs text-slate-400">{shown(l.batch_yield, l.batch_base_yield, l)} each · makes {shown(l.plan_quantity, l.plan_base_quantity, l)}</p>}</Field>
-      <Field label={`Made (${l.source_unit || l.base_unit})`}><input aria-label={`Made ${l.name} for ${storeName(l.store_id)}`} inputMode="decimal" className={`${tabletInput} w-28 text-2xl`}
-        value={made} disabled={disabled || !l.source_unit} onChange={e => /^\d*\.?\d*$/.test(e.target.value) && onMade(e.target.value)} /></Field>
+      {pieces(l) ? <>
+        <Amount label="Par" name={l.name} text={l.par != null ? `${plain(l.par)} ${l.source_unit}` : null} />
+        <Amount label="On hand" name={l.name} text={shown(l.on_hand_quantity, l.on_hand_base_quantity, l)} />
+        <Amount label="On the way" name={l.name} text={shown(null, l.incoming_base_quantity, l)} />
+        <Amount label="Need" name={l.name} text={shown(l.need_quantity, l.need_base_quantity, l)} strong />
+      </> : <>
+        <Amount label="Par" name={l.name} text={inBatches(l.par_batches)} volume={l.par != null ? `${plain(l.par)} ${l.source_unit}` : null} />
+        <Amount label="On hand" name={l.name} text={onHandText(l)} volume={onHandRef(l)} />
+        <Amount label="On the way" name={l.name} text={inBatches(l.incoming_batches)} volume={shown(null, l.incoming_base_quantity, l)} />
+        <Amount label="Need" name={l.name} text={inBatches(l.need_batches)} volume={shown(l.need_quantity, l.need_base_quantity, l)} strong />
+      </>}
+      <Field label="Batches to make"><p className="text-2xl font-bold" aria-label={`Batches ${l.name}`}>{l.batches != null ? plain(l.batches) : "—"}</p>
+        {l.batches != null && <p className="text-xs text-slate-400">1 batch = {shown(l.batch_yield, l.batch_base_yield, l)}</p>}</Field>
+      <Field label={pieces(l) ? `Made (${l.source_unit})` : "Batches made"}><input aria-label={`Made ${l.name} for ${storeName(l.store_id)}`} inputMode="decimal" className={`${tabletInput} w-28 text-2xl`}
+        value={made} disabled={disabled || (pieces(l) ? !l.source_unit : l.batch_base_yield == null)} onChange={e => /^\d*\.?\d*$/.test(e.target.value) && onMade(e.target.value)} /></Field>
     </div>
     <Field label="Comment (variance, quality)"><input aria-label={`Comment ${l.name} for ${storeName(l.store_id)}`} className={`${tabletInput} w-full`} maxLength={300}
       value={comment} disabled={disabled} placeholder="e.g. made 3, not 4: raw product ran out" onChange={e => onComment(e.target.value)} /></Field>
@@ -97,9 +122,11 @@ function OwnSection({ rid, day, section, runNote }) {
           if (recipe.lines.some(x => x.source_kind === "prepared")) throw new Error("This recipe uses another prep item. Record it in Production with full details, choosing which batch was used.");
           const tz = setup.policy?.timezone_name || DEFAULT_TIMEZONE;
           const blank = { recipe_version_id: recipe.id, inputs: recipe.lines.map(x => ({ recipe_line_id: x.id, quantity: "", source_unit: x.source_unit, factor: x.factor, source_batch_id: null })) };
-          const note = itemNote(`Bulk prep sheet ${day}: ${who.trim()} made ${made[l.product_id]} ${l.source_unit}`, comments[l.product_id], runNote);
+          const note = itemNote(`Bulk prep sheet ${day}: ${who.trim()} made ${madeText(l, made[l.product_id])}`, comments[l.product_id], runNote);
           if (note.length > NOTE_MAX) throw new Error(tooLong);
-          const batch = simpleBatch(blank, recipe, made[l.product_id], note, day, tz, undefined, { source_unit: l.source_unit, factor: l.factor });
+          // Batches made, as a task in "batch" units of the recipe's own yield, so simpleBatch records that many batches.
+          const unit = pieces(l) ? { source_unit: l.source_unit, factor: l.factor } : { source_unit: "batch", factor: l.batch_base_yield };
+          const batch = simpleBatch(blank, recipe, made[l.product_id], note, day, tz, undefined, unit);
           const p = await api.previewNativePrepBatch(rid, batch);
           a = keepSave(rid, day, l.product_id, { key: crypto.randomUUID(), body: { batch, expected_review_hash: p.reviewHash, reviewed: true }, made: made[l.product_id] });
           setPending(x => ({ ...x, [l.product_id]: a }));
@@ -107,7 +134,7 @@ function OwnSection({ rid, day, section, runNote }) {
         const r = await api.saveNativePrepBatch(rid, a.body, a.key);
         if (!r?.event?.id) throw new Error("Not confirmed. Save again to retry the same record.");
         forget(l.product_id);
-        setDone(x => ({ ...x, [l.product_id]: `Saved: ${a.made} ${l.source_unit} made` }));
+        setDone(x => ({ ...x, [l.product_id]: `Saved: ${madeText(l, a.made)} made` }));
       } catch (e) {
         if ([400, 403, 404, 409, 422].includes(e?.response?.status)) forget(l.product_id);
         setErrors(x => ({ ...x, [l.product_id]: detail(e) }));
@@ -140,7 +167,7 @@ function MadeForSection({ rid, day, maker, section, onSaved, runNote }) {
   const attempts = useAttempts();
   const reset = () => attempts.drop("signoff");
   const all = open && section.lines.length && section.lines.every(l => decimal(made[l.ordinal] ?? "") && decimal(kept[l.ordinal] || "0"));
-  const packaging = l => pack[l.ordinal] ?? (Number(made[l.ordinal]) > 0 ? `${made[l.ordinal]} ${l.source_unit}` : "");
+  const packaging = l => pack[l.ordinal] ?? (Number(made[l.ordinal]) > 0 ? madeText(l, made[l.ordinal]) : "");
   async function signOff() {
     if (!who.trim()) { setError("Write who made it."); return; }
     setBusy(true); setError("");
@@ -150,7 +177,7 @@ function MadeForSection({ rid, day, maker, section, onSaved, runNote }) {
         const note = signOffNote(who.trim(), section.lines, comments, runNote);
         if (note.length > NOTE_MAX) throw new Error(tooLong);
         const body = { request_id: request.id, handoff, note,
-          lines: section.lines.map(l => ({ ordinal: l.ordinal, made: made[l.ordinal].trim(), kept: (kept[l.ordinal] || "0").trim(), ...(packaging(l).trim() ? { packaging: packaging(l).trim() } : {}) })) };
+          lines: section.lines.map(l => ({ ordinal: l.ordinal, made: made[l.ordinal].trim(), made_in: pieces(l) ? "par_unit" : "batches", kept: (kept[l.ordinal] || "0").trim(), ...(packaging(l).trim() ? { packaging: packaging(l).trim() } : {}) })) };
         const p = await api.previewBulkSheetSignOff(rid, day, body);
         a = attempts.start("signoff", p.step);
       }
@@ -204,7 +231,7 @@ export function BulkPrepSheet({ rid }) {
         <button type="button" className={btnGhost} onClick={() => window.print()} disabled={!data}>Print paper backup</button>
       </div>
     </div>
-    <p className="text-sm text-slate-400">Need = par − on hand (last night's Bulk count) − on the way; nothing is recorded as on the way yet, so it is 0. Batches are whole batches of this kitchen's recipe. Enter what was actually made in each item's par unit.</p>
+    <p className="text-sm text-slate-400">Amounts are in batches of this kitchen's recipe, on hand in backup containers where the item has one, with the volume underneath; steaks and chops are in pieces. Need = par − on hand (last night's Bulk count) − on the way; nothing is recorded as on the way yet, so it is 0. Batches to make is need rounded up to whole batches. Enter how many batches were actually made (a half batch is 0.5), or pieces for steaks and chops.</p>
     <Field label="Run note (the whole run: staffing, equipment, deliveries)"><textarea aria-label="Run note" className={`${tabletInput} w-full`} rows={2} maxLength={500}
       value={runNote} onChange={e => setNotes(x => ({ ...x, [day]: e.target.value }))} placeholder="Saved with each item's record when you save" /></Field>
     {error && <p role="alert">{error}</p>}
@@ -221,12 +248,13 @@ export function PrintablePrepSheet({ data }) {
   return <div className="count-print-sheet hidden print:block" aria-hidden="true">
     <div className="cps-title">{storeName(data.store_id).toUpperCase()} | BULK PREP SHEET</div>
     <div className="cps-info"><span><b>Run</b> {data.run_date} ({bulkDayGroupLabel(data.run_date)})</span><span><b>Made by</b> ____________________</span></div>
-    <p className="cps-how">Need = par − on hand (last night's Bulk count) − on the way. Batches are whole recipe batches. Write what was actually made, then enter it in the app.</p>
+    <p className="cps-how">Amounts are in batches of the recipe; steaks and chops in pieces. Need = par − on hand (last night's Bulk count) − on the way, rounded up to whole batches to make. Write how many batches were actually made, then enter them in the app.</p>
     <table className="cps-table"><thead><tr><th>Item</th><th>Store</th><th>Par</th><th>On hand</th><th>Need</th><th>Batches</th><th>Made</th><th>Comment</th></tr></thead>
       <tbody>{data.sections.flatMap(s => [<tr key={`h:${s.store_id}`} className="cps-section"><td colSpan={8}>{storeName(s.store_id).toUpperCase()} BULK</td></tr>,
         ...s.lines.map(l => <tr key={`${s.store_id}:${l.product_id}`}><td><b>{l.name}</b></td><td>{storeName(l.store_id)}</td>
-          <td>{l.par != null ? `${plain(l.par)} ${l.source_unit}` : "—"}</td><td>{shown(l.on_hand_quantity, l.on_hand_base_quantity, l)}</td>
-          <td>{shown(l.need_quantity, l.need_base_quantity, l)}</td><td className="cps-center">{l.batches != null ? plain(l.batches) : "—"}</td><td>_______ <small>{l.source_unit || l.base_unit}</small></td><td className="cps-comment"></td></tr>)])}</tbody></table>
+          {pieces(l) ? <><td>{l.par != null ? `${plain(l.par)} ${l.source_unit}` : "—"}</td><td>{shown(l.on_hand_quantity, l.on_hand_base_quantity, l)}</td>
+          <td>{shown(l.need_quantity, l.need_base_quantity, l)}</td></> : <><td>{inBatches(l.par_batches) ?? "—"}</td><td>{onHandText(l) ?? "—"}</td>
+          <td>{inBatches(l.need_batches) ?? "—"}</td></>}<td className="cps-center">{l.batches != null ? plain(l.batches) : "—"}</td><td>_______ <small>{pieces(l) ? l.source_unit : "batches"}</small></td><td className="cps-comment"></td></tr>)])}</tbody></table>
     <p className="cps-how"><b>Run note</b> (staffing, equipment, deliveries)</p>
     <div className="cps-lines"><div /><div /></div>
     <p className="cps-foot">Paper backup for the app's Bulk prep sheet.</p>
