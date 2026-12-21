@@ -3,8 +3,9 @@ import { createRoot } from "react-dom/client";
 import { StaffSheet } from "./StaffSheet";
 import * as api from "../lib/api";
 
-// Name + PIN roster roles (Jeff 2026-12-20): a night manager lands on the nightly Bulk count, a prep
-// tablet on Bulk prep, and a cook keeps their shift. Invented people and sessions only.
+// Name + PIN roster roles (Jeff 2026-12-20): a night manager lands on the nightly count walkthrough
+// (every flow, Jeff 2026-12-21), a prep tablet on Bulk prep where Bulk is made (Daily at Bert's), and a
+// cook keeps their shift. Invented people and sessions only.
 jest.mock("../lib/api", () => ({ __esModule: true, staffPersonalLoginEnabled: true, staffPrepTasksEnabled: true, prepObservationsEnabled: true,
   actualInventoryEnabled: false, staffPrepCountsEnabled: false, nativePurchasesEnabled: false, NIGHT_MANAGER: "night_manager", PREP_TABLET: "prep_tablet",
   currentStaffSession: jest.fn(), staffTaskInbox: jest.fn(), staffSignOut: jest.fn(), STAFF_SIGNED_OUT_EVENT: "test-only-staff-signed-out" }));
@@ -26,11 +27,12 @@ const render = () => act(async () => root.render(<StaffSheet onClose={() => {}} 
 const q = id => container.querySelector(`[data-testid="${id}"]`);
 const resume = duty => api.currentStaffSession.mockReturnValue({ token: "t", rid: "berts", staff_member_id: "m-a", name: "Invented person", duty });
 
-test("a night manager's sign-in opens straight on their store's nightly Bulk count", async () => {
+test("a night manager's sign-in opens straight on their store's nightly count walkthrough", async () => {
   resume("night_manager");
   await render();
-  expect(q("night-count").textContent).toBe("berts:bulk:staff");
-  expect(q("staff-view-night").textContent).toContain("Nightly Bulk count");
+  expect(q("night-count").textContent).toBe("berts:all:staff");
+  expect(q("staff-view-night").textContent).toContain("Nightly count");
+  expect(q("staff-view-night").textContent).not.toContain("Bulk");
   await act(async () => q("staff-view-prep").click());
   expect(q("night-count")).toBeNull();
   expect(q("my-shift")).not.toBeNull();
@@ -40,16 +42,23 @@ test("signing in as a night manager lands on the count, and signing out forgets 
   api.currentStaffSession.mockReturnValue(null);
   await render();
   await act(async () => q("test-sign-in").click());
-  expect(q("night-count").textContent).toBe("rudds:bulk:staff");
+  expect(q("night-count").textContent).toBe("rudds:all:staff");
   await act(async () => q("staff-lock-button").click());
   expect(q("staff-view-night")).toBeNull();
   expect(q("test-sign-in")).not.toBeNull();
 });
 
-test("a prep tablet opens on Bulk prep and a cook keeps their shift without the nightly count", async () => {
+test("a prep tablet opens on Daily at Bert's, whose Bulk is made at Rudd's, and on Bulk at Rudd's", async () => {
   resume("prep_tablet");
   await render();
-  expect(q("my-shift").textContent).toBe("berts:bulk");
+  expect(q("my-shift").textContent).toBe("berts:daily");
+  await act(async () => root.render(<div />));
+  api.currentStaffSession.mockReturnValue({ token: "t", rid: "rudds", staff_member_id: "m-b", name: "Invented tablet", duty: "prep_tablet" });
+  await render();
+  expect(q("my-shift").textContent).toBe("rudds:bulk");
+});
+
+test("a cook keeps their shift without the nightly count", async () => {
   expect(q("staff-view-night")).toBeNull();
   await act(async () => root.render(<div />));
   resume("cook");

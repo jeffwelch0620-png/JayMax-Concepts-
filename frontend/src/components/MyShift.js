@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { MapPin } from "lucide-react";
 import * as api from "../lib/api";
 import { todayISO } from "../lib/calc";
-import { prepTracks } from "../lib/prepTracks";
+import { staffPrepTracks } from "../lib/prepTracks";
 import { inpCls, btnAcc, cardCls } from "./common";
 import { StaffPrepTaskPlan } from "./StaffPrepTasks";
 
@@ -69,8 +69,8 @@ export function MyShift({ rid, staffId, staffName, track, setTrack, drafts }) {
     <div data-testid="my-shift">
       <h2 className="font-display font-bold text-xl text-slate-100 mb-3" style={{ color: ACCENT }}>Hi, {staffName}</h2>
       <StationCheckIn rid={rid} staffId={staffId} onChanged={() => setVersion(v => v + 1)} />
-      {prepTracks(rid).length > 1 && <select aria-label="Staff prep track" className={`${inpCls} mb-3`} value={track} onChange={e => setTrack(e.target.value)}>
-        {prepTracks(rid).map(t => <option key={t.id} value={t.id}>{t.label}</option>)}</select>}
+      {staffPrepTracks(rid).length > 1 && <select aria-label="Staff prep track" className={`${inpCls} mb-3`} value={track} onChange={e => setTrack(e.target.value)}>
+        {staffPrepTracks(rid).map(t => <option key={t.id} value={t.id}>{t.label}</option>)}</select>}
       <StaffPrepTaskPlan key={`${rid}:${version}`} rid={rid} pin="" staffId={staffId} track={track} drafts={drafts} personal />
     </div>
   );

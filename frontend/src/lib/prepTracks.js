@@ -7,6 +7,14 @@ const ALL = [
 ];
 export const prepTracks = rid => ALL.filter(t => t.id !== "salad" || rid === "berts");
 export const validPrepTrack = (rid, track) => prepTracks(rid).some(t => t.id === track);
+// Where a store's Bulk is made (backend/bulk_supply.py MAKERS): Rudd's makes Bert's Bulk, so Bert's
+// staff never prep Bulk (Jeff 2026-12-21). Bert's managers keep the Bulk flow for pars, requests and counts.
+export const BULK_MADE_AT = { berts: "rudds" };
+export const staffPrepTracks = rid => prepTracks(rid).filter(t => t.id !== "bulk" || !BULK_MADE_AT[rid]);
+export const validStaffPrepTrack = (rid, track) => staffPrepTracks(rid).some(t => t.id === track);
+// The one nightly count walkthrough (Jeff 2026-12-21): every flow, Bulk first, in one visit.
+export const NIGHTLY_WALKTHROUGH = "all";
+export const walkthroughFlows = rid => ["bulk", "daily", "salad"].filter(f => prepTracks(rid).some(t => t.id === f));
 export const prepTrackLabel = track => ALL.find(t => t.id === track)?.label || track;
 // Bulk runs on Tuesday (weekday pars, covering Tuesday to Thursday) and Friday (weekend pars,
 // Friday to Monday); null on other days. backend/prep_day_tasks.py bulk_day_group and
