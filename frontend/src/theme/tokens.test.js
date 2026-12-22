@@ -37,7 +37,8 @@ test("every text colour in the light look reads on every page colour, for each s
   for (const [store, look] of Object.entries(looks)) {
     for (const text of TEXT) for (const page of PAGE) if (contrast(look, text, page) < 4.5) weak.push(`${store}: ${text} on ${page}`);
     for (const fill of ["--jm-accent", "--jm-brand", "--jm-shift"]) if (contrast(look, "--jm-on-accent", fill) < 4.5) weak.push(`${store}: button text on ${fill}`);
-    for (const [text, soft] of [["--jm-ok", "--jm-ok-soft"], ["--jm-bad-ink", "--jm-bad-soft"], ["--jm-count", "--jm-count-soft"], ["--jm-brand", "--jm-brand-soft"]])
+    for (const [text, soft] of [["--jm-ok", "--jm-ok-soft"], ["--jm-bad-ink", "--jm-bad-soft"], ["--jm-count", "--jm-count-soft"], ["--jm-brand", "--jm-brand-soft"],
+      ["--jm-warn", "--jm-warn-soft"], ["--jm-ink-strong", "--jm-accent-soft"], ["--jm-ink-2", "--jm-accent-soft"]])
       if (contrast(look, text, soft) < 4.5) weak.push(`${store}: ${text} on ${soft}`);
     for (const box of ["--jm-surface", "--jm-field"]) if (contrast(look, "--jm-line-strong", box) < 3) weak.push(`${store}: box edge on ${box}`);
   }

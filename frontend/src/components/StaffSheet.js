@@ -9,6 +9,7 @@ import { StaffPrepTaskPlan } from "./StaffPrepTasks";
 import { StaffSignIn } from "./StaffSignIn";
 import { MyShift } from "./MyShift";
 import { EveningZoneCount } from "./EveningZoneCount";
+import { NightCount } from "./NightCount";
 import { newScreensBuilt, newScreensOn, chooseOldScreens } from "../lib/newScreens";
 import { enablePushNotifications, disablePushNotifications, pushSupported } from "../lib/push";
 import { inpCls, btnAcc, btnGhost, cardCls, Pill } from "./common";
@@ -248,7 +249,7 @@ export function StaffSheet({ onClose, onPersonalLogin, drafts }) {
   return (
     <div className="fixed inset-0 z-[60] bg-jm-bg overflow-y-auto" data-testid="staff-sheet"
       {...(newLook ? { "data-jm-theme": "light", "data-jm-store": rid || "owner" } : {})}>
-      <div className="max-w-[640px] mx-auto px-4 py-6 pb-24">
+      <div className={`${newLook && unlocked && view === "night" ? "max-w-[1100px]" : "max-w-[640px]"} mx-auto px-4 py-6 pb-24`}>
         <div className="flex justify-between items-center mb-6">
           <div className="flex items-center gap-2.5">
             <span className="w-9 h-9 rounded-xl flex items-center justify-center bg-[var(--jm-brand)]"><ChefHat size={18} className="text-jm-on-accent" /></span>
@@ -333,7 +334,8 @@ export function StaffSheet({ onClose, onPersonalLogin, drafts }) {
               <p className="text-sm">Give all supplier invoices, receipts and credits to your manager for Invoice Master. Your manager retains the complete source, verifies what arrived and the date received, then posts the purchase. Prep and task completion do not record a purchase.</p>
             </div>}
 
-            {view === "night" && nightCount(duty) && <EveningZoneCount key={`night:${rid}`} rid={rid} track={NIGHTLY_WALKTHROUGH} staff />}
+            {view === "night" && nightCount(duty) && newLook && <NightCount key={`new-night:${rid}`} rid={rid} />}
+            {view === "night" && nightCount(duty) && !newLook && <EveningZoneCount key={`night:${rid}`} rid={rid} track={NIGHTLY_WALKTHROUGH} staff />}
 
             {view === "tasks" && (
               <TasksView restaurant={restaurant} tasks={tasks} onRefresh={refreshTasks}
