@@ -73,6 +73,15 @@ class CountLine(mapping.Strict):
         return self
 
 
+# Why an item on the count has no number (Jeff 2026-12-21: a closer can finish with "can't count" and a reason).
+NOT_COUNTED = {'not_found': "couldn't find it", 'not_reached': "couldn't get to it", 'not_carried': 'not carried here'}
+
+
+class NotCounted(mapping.Strict):
+    product_version_id: UUID
+    reason: Literal['not_found', 'not_reached', 'not_carried']
+
+
 class CountIn(Stamp):
     complete_scope_confirmed: Literal[True]
     zone_layout_id: UUID | None = None
@@ -81,11 +90,17 @@ class CountIn(Stamp):
     # track. None: every prepared item at the store, as before.
     track: Literal['daily', 'bulk', 'salad'] | None = None
     lines: list[CountLine] = Field(min_length=1, max_length=500)
+    # Items in the count's scope that could not be counted, each with a reason. They get no line, so
+    # nothing downstream sees a number for them: a missing count is never zero.
+    not_counted: list[NotCounted] = Field(default_factory=list, max_length=500)
 
     @model_validator(mode='after')
     def unique(self):
         if len({l.product_version_id for l in self.lines}) != len(self.lines):
             raise ValueError('Count each prepared identity once')
+        named = [n.product_version_id for n in self.not_counted]
+        if len(set(named)) != len(named) or set(named) & {l.product_version_id for l in self.lines}:
+            raise ValueError('An item is either counted or marked as not counted, once')
         if (self.zone_layout_id is None) != all(l.zones is None for l in self.lines) or (self.zone_layout_id and any(l.zones is None for l in self.lines)):
             raise ValueError('A zone count gives zone quantities for every item')
         return self
@@ -97,6 +112,7 @@ def body_dump(body):
     if isinstance(body, CountIn):
         if payload.get('zone_layout_id') is None: payload.pop('zone_layout_id', None)
         if payload.get('track') is None: payload.pop('track', None)
+        if not payload.get('not_counted'): payload.pop('not_counted', None)
         for line in payload['lines']:
             if line.get('zones') is None: line.pop('zones', None)
             # Zones counted in the line's own unit keep their earlier shape and fingerprints.
@@ -228,7 +244,26 @@ async def preview(conn, store, purpose, body=None, old_id=None, change=None, con
                 if not products and not old: raise HTTPException(422, f'No prepared items are planned on the {body.track} flow here')
             else:
                 products = await conn.fetch('SELECT * FROM prep_inventory.products WHERE store_id=$1 ORDER BY id::text', store)
-            p['scope'] = old['review_snapshot']['scope'] if old else [str(x['id']) for x in products]
+            required = old['review_snapshot']['scope'] if old else [str(x['id']) for x in products]
+            skipped = []
+            for n in body.not_counted:
+                product = await mapping.current_product(conn, store, n.product_version_id)
+                skipped.append({'product_id': str(product['product_id']), 'product_version_id': str(product['id']), 'name': product['name'], 'reason': n.reason})
+            skipped.sort(key=lambda x: x['product_id'])
+            if old:
+                # The database seals a correction to the original counted scope, so it neither adds a number for
+                # an item that was not counted nor takes one away.
+                kept = old['review_snapshot'].get('not_counted') or []
+                if {(x['product_id'], x['reason']) for x in skipped} - {(x['product_id'], x['reason']) for x in kept}:
+                    raise HTTPException(422, 'A count correction keeps the items that were counted; it cannot mark one as not counted')
+                skipped = kept
+            else:
+                outside = [x['name'] for x in skipped if x['product_id'] not in required]
+                if outside: raise HTTPException(422, f"Not on this count, so it cannot be marked as not counted: {', '.join(outside)}")
+            # The counted items only: a database trigger compares the scope to the saved lines exactly.
+            left_out = {x['product_id'] for x in skipped}
+            p['scope'] = [x for x in required if x not in left_out]
+            if skipped: p['not_counted'] = skipped
             resolved = []
             layout = await count_zones.get_layout(conn, store, body.zone_layout_id) if body.zone_layout_id else None
             placed = count_zones.placements(layout) if layout else {}
@@ -255,7 +290,7 @@ async def preview(conn, store, purpose, body=None, old_id=None, change=None, con
                         quantity = count_zones.in_line_unit(product['name'], batches.exact_sum([z['base_quantity'] for z in counted]), profile)
                 resolved.append({'product': product, 'profile': profile, 'quantity': quantity, 'evidence': l.evidence, 'zones': counted})
             if len(resolved) != len(p['scope']) or sorted(str(x['product']['product_id']) for x in resolved) != p['scope']:
-                raise HTTPException(422, 'Full prep count requires every item in its declared scope once, with an explicit quantity including zero')
+                raise HTTPException(422, 'Full prep count requires every item in its declared scope once, with an explicit quantity including zero, or a reason it could not be counted')
             for n, x in enumerate(sorted(resolved, key=lambda x: str(x['product']['product_id'])), 1):
                 v, u = x['product'], x['profile']
                 p['lines'].append({'line_number': n, 'product_id': v['product_id'], 'product_version_id': v['id'], 'profile_id': u['id'],
@@ -327,6 +362,12 @@ async def count_products(conn, store, track):
     if track != 'bulk': return products
     copies = await made_for_others(conn, store)
     return [p for p in products if str(p['id']) not in copies]
+
+
+def not_counted(event):
+    """Items a saved count could not count, by product id: {name, reason, text}. Empty for a count without any."""
+    snapshot = event.get('review_snapshot') or {}
+    return {x['product_id']: {'name': x['name'], 'reason': x['reason'], 'text': NOT_COUNTED[x['reason']]} for x in snapshot.get('not_counted') or []}
 
 
 async def flows_installed(conn):

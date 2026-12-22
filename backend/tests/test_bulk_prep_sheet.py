@@ -117,6 +117,32 @@ class BulkPrepSheetDatabaseTests(supply.BulkSupplyDatabaseTests):
         self.assertEqual((D(line['sent_base_quantity']), D(line['held_base_quantity'])), (D(36), D(12)))
         self.assertEqual((await self.sign_off(body)).status_code, 409)
 
+    async def test_an_uncounted_item_says_check_before_prep_and_keeps_every_other_line(self):
+        await self.copy_to_rudds('0', store='berts', identity='second-sauce', name='Second sauce')
+        second = await self.copy_to_rudds('9', identity='second-sauce', name='Second sauce')
+        reason = dict(product_id=str(second['product']), product_version_id=str(second['version']), name='Second sauce', reason='not_found')
+        await self.rudds_count('12', snapshot={'body': {'track': 'bulk'}, 'not_counted': [reason]})
+        other = (await self.sheet()).json()['sections'][1]
+        # Before the request is sent, and after: the counted line stands and the other one is named, not zero.
+        self.assertIsNone(other['issue'])
+        self.assertEqual([D(l['need_base_quantity']) for l in other['lines']], [D(18)])
+        named = [dict(product_id=str(second['product']), name='Second sauce', reason='not_found')]
+        self.assertEqual(other['not_counted'], named)
+        await self.scheduled(other['count']['id'])
+        self.assertEqual((await self.sheet()).json()['sections'][1]['not_counted'], named)
+
+    async def test_the_kitchens_own_uncounted_item_has_no_need_but_can_still_be_made(self):
+        await self.prep_count('2')
+        async with self.pool.acquire() as c, c.transaction():
+            await c.execute('SET LOCAL session_replication_role = replica')
+            await c.execute('DELETE FROM prep_inventory.count_observations WHERE product_id=$1', supply.UUID(self.p['product_id']))
+            await c.execute("UPDATE prep_inventory.observations SET review_snapshot=review_snapshot || $1::jsonb WHERE store_id='berts' AND purpose='count'",
+                            {'not_counted': [dict(product_id=self.p['product_id'], product_version_id=self.p['id'], name='Item', reason='not_reached')]})
+        mine = (await self.sheet()).json()['sections'][0]['lines'][0]
+        self.assertEqual((mine['not_counted_reason'], mine['on_hand_base_quantity'], mine['need_base_quantity'], mine['batches']), ('not_reached', None, None, None))
+        self.assertIn('Check before prep', mine['issue'])
+        self.assertEqual(D(mine['batch_base_yield']), D(48))
+
     async def test_kitchens_copy_of_another_stores_item_with_no_par_is_only_on_that_stores_section(self):
         # Jeff 2026-12-21: the kitchen keeps a copy of each item it makes for another store; with no par of
         # its own for this run it belongs on that store's section, not on the kitchen's own list.

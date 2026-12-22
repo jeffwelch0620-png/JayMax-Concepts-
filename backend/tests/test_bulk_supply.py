@@ -103,8 +103,9 @@ class BulkSupplyDatabaseTests(day.PrepDayTaskTests):
         self.maker_plan = r.json()['plan']
         self.requester = await self.copy_to_rudds(par='30')
 
-    async def copy_to_rudds(self, par):
-        """Rudd's own copy of the same prepared item, with a Bulk par, written directly."""
+    async def copy_to_rudds(self, par, store='rudds', identity=None, name=None):
+        """Rudd's own copy of the same prepared item, with a Bulk par, written directly. With an identity and a
+        name it is another item, for either store."""
         ids = {k: uuid4() for k in ('product', 'version', 'profile', 'recipe', 'plan')}
         async with self.pool.acquire() as c, c.transaction():
             await c.execute('SET LOCAL session_replication_role = replica')
@@ -112,10 +113,10 @@ class BulkSupplyDatabaseTests(day.PrepDayTaskTests):
             async def copy(table, source_id, changes):
                 await c.execute(f'''INSERT INTO prep_inventory.{table} SELECT (jsonb_populate_record(NULL::prep_inventory.{table},
                     to_jsonb(t) || $2::jsonb)).* FROM prep_inventory.{table} t WHERE id=$1''', source_id,
-                    {'store_id': 'rudds', 'request_key': str(uuid4()), **{k: str(v) if isinstance(v, UUID) else v for k, v in changes.items()}})
+                    {'store_id': store, 'request_key': str(uuid4()), **{k: str(v) if isinstance(v, UUID) else v for k, v in changes.items()}})
             base = {'predecessor_id': None, 'revision': 1}
-            await copy('products', UUID(self.p['product_id']), {'id': ids['product']})
-            await copy('product_versions', UUID(self.p['id']), {'id': ids['version'], 'product_id': ids['product'], **base})
+            await copy('products', UUID(self.p['product_id']), {'id': ids['product'], **({'identity_key': identity} if identity else {})})
+            await copy('product_versions', UUID(self.p['id']), {'id': ids['version'], 'product_id': ids['product'], **({'name': name} if name else {}), **base})
             await copy('unit_profiles', UUID(self.u['id']), {'id': ids['profile'], 'product_version_id': ids['version'], **base})
             await copy('recipe_versions', UUID(self.r['id']), {'id': ids['recipe'], 'product_id': ids['product'], 'product_version_id': ids['version'],
                                                               'output_profile_id': ids['profile'], **base})
@@ -123,14 +124,14 @@ class BulkSupplyDatabaseTests(day.PrepDayTaskTests):
                                                                          'unit_profile_id': ids['profile'], 'weekday_par': par, 'weekend_par': par, **base})
         return ids
 
-    async def rudds_count(self, quantity, business_date='2026-10-08', at='22:00'):
+    async def rudds_count(self, quantity, business_date='2026-10-08', at='22:00', snapshot=None):
         event = uuid4()
         async with self.pool.acquire() as c, c.transaction():
             await c.execute('SET LOCAL session_replication_role = replica')
             await c.execute('''INSERT INTO prep_inventory.observations(id,store_id,purpose,root_id,revision,kind,performed_at,business_date,timezone_name,
                 reason,review_snapshot,review_hash,recorded_by,request_key,request_fingerprint)
                 VALUES($1,'rudds','count',$1,1,'initial',($2::date + $5::time) AT TIME ZONE 'America/New_York',$2,'America/New_York',
-                'Invented Rudd''s Bulk count','{}'::jsonb,$3,'tester',$4,$3)''', event, date.fromisoformat(business_date), b'\x01' * 32, uuid4(), time.fromisoformat(at))
+                'Invented Rudd''s Bulk count',$6,$3,'tester',$4,$3)''', event, date.fromisoformat(business_date), b'\x01' * 32, uuid4(), time.fromisoformat(at), snapshot or {})
             await c.execute('''INSERT INTO prep_inventory.count_observations(event_id,store_id,line_number,product_id,product_version_id,profile_id,base_unit,
                 quantity,factor,base_quantity,evidence) VALUES($1,'rudds',1,$2,$3,$4,'lb',$5,1,$5,'Measured')''',
                 event, self.requester['product'], self.requester['version'], self.requester['profile'], D(quantity))
@@ -321,6 +322,46 @@ class BulkFlowCountTests(BulkSupplyDatabaseTests):
                         request_key,request_fingerprint) VALUES($1,'berts',1,$2,'weekend','x','tester',$3,$4,$5,$4)''', lid, UUID(bulk_count['id']),
                         {'store_id': 'berts', 'prep_date': RUN, 'track': 'salad', 'base_revision': 0, 'inputs': {'track': 'salad', 'day_group': 'weekend',
                          'count_event_id': bulk_count['id'], 'note': 'x', 'overrides': []}, 'status': 'draft', 'execution_ready': False, 'tasks': []}, b'\x03' * 32, uuid4())
+
+    async def test_an_item_that_could_not_be_counted_saves_without_a_line(self):
+        second = await self.copy_to_rudds('5', store='berts', identity='second-sauce', name='Second sauce')
+        body = self.flow_body()
+        # Left out with no reason: refused, as before.
+        silent = await self.catalog.post('/api/pg/purchases/berts/prep-observations/count/preview', json=body)
+        self.assertEqual(silent.status_code, 422, silent.text)
+        skipped = [dict(product_version_id=str(second['version']), reason='not_found')]
+        review, saved = await self.save_count(body | {'not_counted': skipped})
+        # The database accepts it as is: the scope is what was counted, and the reason is kept beside it.
+        self.assertEqual(review['scope'], [self.p['product_id']])
+        self.assertEqual(saved['review_snapshot']['not_counted'],
+                         [dict(product_id=str(second['product']), product_version_id=str(second['version']), name='Second sauce', reason='not_found')])
+        async with self.pool.acquire() as c:
+            self.assertEqual(await c.fetchval('SELECT count(*) FROM prep_inventory.count_observations WHERE event_id=$1', UUID(saved['id'])), 1)
+            self.assertEqual(await c.fetchval('SELECT count(*) FROM prep_inventory.count_observations WHERE product_id=$1', second['product']), 0)
+        # A correction keeps the counted items and the reason, and cannot mark a counted item as not counted.
+        path = f"/api/pg/purchases/berts/prep-observations/count/{saved['id']}/change-preview"
+        change = {'kind': 'replacement', 'replacement': body, 'reason': 'Invented recount'}
+        fixed = await self.catalog.post(path, json=change); self.assertEqual(fixed.status_code, 200, fixed.text)
+        self.assertEqual(fixed.json()['review']['not_counted'], saved['review_snapshot']['not_counted'])
+        moved = await self.catalog.post(path, json=change | {'replacement': body | {'not_counted': [skipped[0] | {'reason': 'not_reached'}]}})
+        self.assertEqual(moved.status_code, 422, moved.text)
+
+    async def test_only_an_item_on_the_count_can_be_marked_not_counted(self):
+        second = await self.copy_to_rudds('5', store='rudds', identity='second-sauce', name='Second sauce')
+        away = await self.catalog.post('/api/pg/purchases/berts/prep-observations/count/preview',
+                                       json=self.flow_body() | {'not_counted': [dict(product_version_id=str(second['version']), reason='not_found')]})
+        self.assertEqual(away.status_code, 422, away.text)
+
+    async def test_one_item_that_could_not_be_counted_does_not_hold_the_request(self):
+        await self.copy_to_rudds('0', store='berts', identity='second-sauce', name='Second sauce')
+        second = await self.copy_to_rudds('9', identity='second-sauce', name='Second sauce')
+        # Missing with no reason still stops the whole request.
+        held = await self.request(dict(run_date=RUN, kind='scheduled', count_event_id=str(await self.rudds_count('12', at='21:00')), note='Bulk count'))
+        self.assertEqual(held.status_code, 409, held.text); self.assertIn('Second sauce', held.text)
+        reason = dict(product_id=str(second['product']), product_version_id=str(second['version']), name='Second sauce', reason='not_found')
+        sent = await self.scheduled(await self.rudds_count('12', snapshot={'body': {'track': 'bulk'}, 'not_counted': [reason]}))
+        self.assertEqual([D(l['requested_base_quantity']) for l in sent['lines']], [D(18)])
+        self.assertEqual(sent['review_snapshot']['not_counted'], [dict(product_id=str(second['product']), name='Second sauce', reason='not_found')])
 
     async def test_a_scheduled_request_reads_the_latest_count_covering_bulk(self):
         whole = await self.rudds_count('12')
