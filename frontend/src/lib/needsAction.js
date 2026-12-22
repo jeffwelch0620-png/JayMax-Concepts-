@@ -5,7 +5,7 @@ import { decimalText, overviewDecimal } from "./overviewDecimal";
 // What a manager has to deal with today, from the reads the Managers page already makes: Bulk to check in,
 // items the closer couldn't count, a part of the count nobody saved, Bulk nobody sent for, prep with no list
 // or with a problem, cook reports to accept, and prep that came up short.
-export const REASON_TEXT = { not_found: "couldn't be found", not_reached: "couldn't be reached", not_carried: "marked as not carried here" };
+export const REASON_TEXT = { not_found: "couldn't be found", not_reached: "couldn't be reached", not_carried: "marked as not carried here", no_container: "couldn't be counted because its container isn't set up in the app" };
 export const partName = track => prepTrackLabel(track).replace(/ Prep$/, "");
 const storeName = id => RESTAURANTS.find(r => r.id === id || (id === "papa" && r.id === "papa_leonis"))?.short || id;
 const has = (row, ...codes) => (row.exceptions || []).some(e => codes.includes(e.code));
