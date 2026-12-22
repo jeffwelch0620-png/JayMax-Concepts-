@@ -73,9 +73,25 @@ test("what is sent: counted lines, reasons for the rest, and no number for them"
   expect(toBody({ count: bulk, entries: { ...e, cant: { soup: "not_carried" } }, timezone: "America/New_York", now: new Date(), by: "x" }).lines).toHaveLength(2);
 });
 
-test("a part is already saved only when its last count is from this count night", () => {
-  const on = date => ({ ...setup, lastCounts: { gp: { business_date: date, base_quantity: "1" } } });
+test("a part is already saved only when its last count was taken this evening", () => {
+  const at = taken => ({ ...setup, lastCounts: { gp: { business_date: "any", performed_at: taken, base_quantity: "1" } } });
   const evening = new Date("2026-12-22T02:30:00Z"), afterMidnight = new Date("2026-12-22T05:20:00Z"), nextEvening = new Date("2026-12-23T02:30:00Z");
-  expect([evening, afterMidnight, nextEvening].map(now => savedTonight(on("2026-12-21"), bulk, "America/New_York", now))).toEqual([true, true, false]);
+  const saved = (taken, now) => savedTonight(at(taken), bulk, "America/New_York", now);
+  expect([evening, afterMidnight, nextEvening].map(now => saved("2026-12-22 01:59:00.123456+00:00", now))).toEqual([true, true, false]);   // 8:59 PM
+  // Saved at 12:30 AM: still that night until morning, never the next evening's count, though it has that date.
+  expect([new Date("2026-12-22T06:00:00Z"), nextEvening].map(now => saved("2026-12-22 05:30:00+00:00", now))).toEqual([true, false]);
+  // A manager's count at 10 AM is not the closer's.
+  expect(saved("2026-12-21 15:00:00+00:00", evening)).toBe(false);
   expect(savedTonight(setup, bulk, "America/New_York", evening)).toBe(false);
+});
+
+test("an item off the paper sheet starts in the container this tablet last used, when it still exists", () => {
+  const kept = {}; const had = global.window;
+  global.window = { localStorage: { getItem: k => kept[k] || null, setItem: (k, v) => { kept[k] = v; } } };
+  try {
+    const more = { ...setup, profiles: [...setup.profiles, unit("cuc", "lb", "1")] }, starts = () => buildCount({ code: "BRT", flow: "salad", setup: more }).lines[0].boxes.map(b => b.start);
+    const usual = starts(); kept["jm.zoneUnit.cuc.walk-in"] = "u-cuc-quarter pan"; kept["jm.zoneUnit.cuc.station"] = "gone"; kept["jm.zoneUnit.gp.backup"] = "u-gp-lb";
+    expect(starts()).toEqual(["u-cuc-quarter pan", usual[1]]);
+    expect(buildCount({ code: "BRT", flow: "bulk", setup: more }).lines[0].boxes[0].start).toBe("u-gp-bucket");   // the paper sheet decides
+  } finally { global.window = had; }
 });
