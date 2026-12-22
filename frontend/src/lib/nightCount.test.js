@@ -86,12 +86,10 @@ test("a part is already saved only when its last count was taken this evening", 
 });
 
 test("an item off the paper sheet starts in the container this tablet last used, when it still exists", () => {
-  const kept = {}; const had = global.window;
-  global.window = { localStorage: { getItem: k => kept[k] || null, setItem: (k, v) => { kept[k] = v; } } };
-  try {
-    const more = { ...setup, profiles: [...setup.profiles, unit("cuc", "lb", "1")] }, starts = () => buildCount({ code: "BRT", flow: "salad", setup: more }).lines[0].boxes.map(b => b.start);
-    const usual = starts(); kept["jm.zoneUnit.cuc.walk-in"] = "u-cuc-quarter pan"; kept["jm.zoneUnit.cuc.station"] = "gone"; kept["jm.zoneUnit.gp.backup"] = "u-gp-lb";
-    expect(starts()).toEqual(["u-cuc-quarter pan", usual[1]]);
-    expect(buildCount({ code: "BRT", flow: "bulk", setup: more }).lines[0].boxes[0].start).toBe("u-gp-bucket");   // the paper sheet decides
-  } finally { global.window = had; }
+  const more = { ...setup, profiles: [...setup.profiles, unit("cuc", "lb", "1")] }, starts = () => buildCount({ code: "BRT", flow: "salad", setup: more }).lines[0].boxes.map(b => b.start);
+  window.localStorage.clear(); expect(starts()).toEqual(["u-cuc-lb", "u-cuc-lb"]);
+  window.localStorage.setItem("jm.zoneUnit.cuc.walk-in", "u-cuc-quarter pan"); window.localStorage.setItem("jm.zoneUnit.cuc.station", "gone"); window.localStorage.setItem("jm.zoneUnit.gp.backup", "u-gp-lb");
+  expect(starts()).toEqual(["u-cuc-quarter pan", "u-cuc-lb"]);
+  expect(buildCount({ code: "BRT", flow: "bulk", setup: more }).lines[0].boxes[0].start).toBe("u-gp-bucket");   // the paper sheet decides
+  window.localStorage.clear();
 });
