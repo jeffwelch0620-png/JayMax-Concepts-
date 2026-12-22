@@ -11,6 +11,7 @@ from pydantic import ValidationError
 
 import bulk_supply as bulk
 import prep_day_tasks as tasks
+import prep_missed_counts as missed_counts
 import prep_observations as observations
 
 
@@ -347,64 +348,85 @@ class BulkFlowCountTests(BulkSupplyDatabaseTests):
         moved = await self.catalog.post(path, json=change | {'replacement': body | {'not_counted': [skipped[0] | {'reason': 'not_reached'}]}})
         self.assertEqual(moved.status_code, 422, moved.text)
 
+    # Counting a missed item the next morning (prep_missed_counts).
+    async def sql(self, *names):
+        async with self.pool.acquire() as c:
+            for name in names: await c.execute((day.recovery.counts.native.ROOT / 'migrations' / name).read_text(encoding='utf-8'))
+
+    async def another(self, identity, name): return await self.copy_to_rudds('5', store='berts', identity=identity, name=name)
+
     async def missed_fixture(self, migrate=True):
-        """Bert's Bulk count with a second item marked "can't count", and that item's body line for the next morning."""
-        if migrate:
-            async with self.pool.acquire() as c:
-                await c.execute((day.recovery.counts.native.ROOT / 'migrations/20261223_count_missed_items.sql').read_text(encoding='utf-8'))
-        second = await self.copy_to_rudds('5', store='berts', identity='second-sauce', name='Second sauce')
-        third = await self.copy_to_rudds('5', store='berts', identity='third-sauce', name='Third sauce')
-        skipped = [dict(product_version_id=str(x['version']), reason=r) for x, r in ((second, 'not_found'), (third, 'not_reached'))]
-        _, saved = await self.save_count(self.flow_body() | {'not_counted': skipped})
-        body = {'counted_at': '2026-10-09T06:10:00-04:00', 'note': 'Counted by Invented manager',
-                'lines': [dict(product_version_id=str(second['version']), profile_id=str(second['profile']), quantity='3', evidence='Next morning')]}
-        return second, third, saved, body
+        """Bert's Bulk count with two items marked "can't count", read at 6:15 the next morning, and the first one's number."""
+        if migrate: await self.sql('20261223_count_missed_items.sql')
+        self.morning = datetime.fromisoformat('2026-10-09T06:15:00-04:00')
+        clock = patch.object(missed_counts, 'now', lambda: self.morning); clock.start(); self.addCleanup(clock.stop)
+        second, third = await self.another('second-sauce', 'Second sauce'), await self.another('third-sauce', 'Third sauce')
+        _, saved = await self.save_count(self.flow_body() | {'not_counted': [self.skip(second, 'not_found'), self.skip(third, 'not_reached')]})
+        return second, third, saved, self.missed_body(second)
+
+    def skip(self, item, reason): return dict(product_version_id=str(item['version']), reason=reason)
+
+    def missed_body(self, item, quantity='3', **line):
+        amount = line or {'quantity': quantity}
+        return {'counted_at': '2026-10-09T06:10:00-04:00', 'note': 'Counted by Invented manager',
+                'lines': [dict(product_version_id=str(item['version']), profile_id=str(item['profile']), evidence='Next morning', **amount)]}
 
     def missed_path(self, saved, end=''):
         return f"/api/pg/purchases/berts/prep-observations/count/{saved['id']}/missed{end}"
 
-    async def save_missed(self, saved, body, key=None, client=None):
-        p = await self.catalog.post(self.missed_path(saved, '-preview'), json=body); self.assertEqual(p.status_code, 200, p.text)
+    async def read_missed(self, saved, status=200):
+        r = await self.catalog.get(self.missed_path(saved)); self.assertEqual(r.status_code, status, r.text); return r.json()
+
+    async def save_missed(self, saved, body, key=None):
+        p = await self.catalog.post(self.missed_path(saved, '/preview'), json=body); self.assertEqual(p.status_code, 200, p.text)
         r = await self.catalog.post(self.missed_path(saved), json={'missed': body, 'expected_review_hash': p.json()['reviewHash'], 'reviewed': True},
                                     headers={'Idempotency-Key': key or str(uuid4())})
         self.assertEqual(r.status_code, 200, r.text)
         return p.json(), r.json()
 
+    def same_line(self, before, after):
+        """This store's counted item is untouched by the correction."""
+        find = lambda snap: {k: v for k, v in next(l for l in snap['lines'] if l['product_id'] == self.p['product_id']).items() if k != 'line_number'}
+        self.assertEqual(find(after), find(before))
+
     async def test_a_missed_item_is_counted_the_next_morning_on_the_same_count(self):
         second, third, saved, body = await self.missed_fixture()
+        screen = await self.read_missed(saved)
+        self.assertEqual({i['name']: (i['reason'], i['track'], i['blocked'], i['note']) for i in screen['items']}, {'Second sauce': ('not_found', 'bulk', None, None), 'Third sauce': ('not_reached', 'bulk', None, None)})
+        self.assertEqual({p['product_id'] for p in screen['products']}, {str(second['product']), str(third['product'])})
+        self.assertEqual({u['id'] for u in screen['profiles']}, {str(second['profile']), str(third['profile'])})
         key = str(uuid4()); preview, done = await self.save_missed(saved, body, key)
         event, snap = done['event'], done['event']['review_snapshot']
-        self.assertFalse(preview['requestAlreadySent'])
+        self.assertIsNone(preview['bulkRequest'])
         # The same count, for the same night, with one more number; the other item keeps its reason.
-        self.assertEqual((event['root_id'], event['predecessor_id'], event['business_date'], event['performed_at'], event['kind']),
-                         (saved['id'], saved['id'], saved['business_date'], saved['performed_at'], 'replacement'))
+        self.assertEqual((event['root_id'], event['predecessor_id'], event['business_date'], event['performed_at'], event['kind'], event['revision']),
+                         (saved['id'], saved['id'], saved['business_date'], saved['performed_at'], 'replacement', 2))
         self.assertEqual(snap['scope'], sorted([self.p['product_id'], str(second['product'])]))
         self.assertEqual([x['name'] for x in snap['not_counted']], ['Third sauce'])
         self.assertEqual([(x['name'], x['was'], x['counted_at']) for x in snap['counted_later']], [('Second sauce', 'not_found', '2026-10-09T06:10:00-04:00')])
-        lines = {l['product_id']: l for l in snap['lines']}; before = saved['review_snapshot']['lines'][0]
-        self.assertEqual({k: v for k, v in lines[self.p['product_id']].items() if k != 'line_number'}, {k: v for k, v in before.items() if k != 'line_number'})
-        self.assertEqual(D(lines[str(second['product'])]['quantity']), D(3))
+        self.same_line(saved['review_snapshot'], snap)
+        self.assertEqual(D(next(l for l in snap['lines'] if l['product_id'] == str(second['product']))['quantity']), D(3))
         # What reads last night's Bulk count now reads this one.
         async with self.pool.acquire() as c:
             self.assertEqual([str(r['id']) for r in await tasks.counts(c, 'berts', date.fromisoformat(RUN), 'bulk')], [event['id']])
-        # The same save again changes nothing; the third item can follow on the new record.
+        # The same save again changes nothing; the third item can follow on the new record, and not on the old one.
         again = await self.catalog.post(self.missed_path(saved), json={'missed': body, 'expected_review_hash': preview['reviewHash'], 'reviewed': True}, headers={'Idempotency-Key': key})
         self.assertEqual((again.status_code, again.json()['replayed'], again.json()['event']['id']), (200, True, event['id']))
-        rest = body | {'lines': [body['lines'][0] | {'product_version_id': str(third['version']), 'profile_id': str(third['profile']), 'quantity': '0'}]}
-        _, last = await self.save_missed(event, rest)
-        self.assertNotIn('not_counted', last['event']['review_snapshot'])
+        await self.read_missed(saved, 409)
+        _, last = await self.save_missed(event, self.missed_body(third, '0'))
+        self.assertNotIn('not_counted', last['event']['review_snapshot']); self.assertNotIn('not_counted', last['event']['review_snapshot']['body'])
         self.assertEqual(sorted(x['name'] for x in last['event']['review_snapshot']['counted_later']), ['Second sauce', 'Third sauce'])
 
     async def test_a_missed_count_refuses_what_it_should_not_change(self):
         second, third, saved, body = await self.missed_fixture()
         async def refused(change, status, words):
-            r = await self.catalog.post(self.missed_path(saved, '-preview'), json=body | change)
+            r = await self.catalog.post(self.missed_path(saved, '/preview'), json=body | change)
             self.assertEqual(r.status_code, status, r.text); self.assertIn(words, r.text)
-        mine = dict(product_version_id=self.p['id'], profile_id=self.u['id'], quantity='9', evidence='Next morning')
-        await refused({'lines': [mine]}, 422, 'already has a number')
-        await refused({'counted_at': '2026-10-08T21:00:00-04:00'}, 422, 'time the missed item was counted')
-        await refused({'counted_at': '2026-10-10T06:00:00-04:00'}, 409, 'too old')
-        # Made after the count: it is on the shelf now, and was not last night.
+        mine = {'version': self.p['id'], 'profile': self.u['id']}
+        await refused({'lines': self.missed_body(mine)['lines']}, 422, 'already has a number')
+        await refused({'counted_at': '2026-10-08T21:00:00-04:00'}, 422, 'clock is behind')
+        await refused({'counted_at': '2026-10-09T06:30:00-04:00'}, 422, 'clock is ahead')
+        # Made after the count: it is on the shelf now, and was not last night. The other item can still be added.
         made = uuid4()
         async with self.pool.acquire() as c, c.transaction():
             await c.execute('SET LOCAL session_replication_role = replica')
@@ -412,45 +434,112 @@ class BulkFlowCountTests(BulkSupplyDatabaseTests):
                 performed_at,business_date,timezone_name,reason,review_snapshot,review_hash,recorded_by,request_key,request_fingerprint)
                 VALUES($1,'berts',$1,1,'initial',$2,$3,$4,$5,'2026-10-09T05:30:00-04:00','2026-10-09','America/New_York','Invented batch','{}'::jsonb,$6,'tester',$7,$6)""",
                 made, second['product'], second['version'], second['recipe'], self.p['base_unit'], b'\x01' * 32, uuid4())
-        await refused({}, 409, 'was made or delivered since the count')
-        # A newer count for the same part of the night wins.
-        await self.save_count(self.flow_body(stamp='2026-10-08T23:00:00-04:00') | {'not_counted': [dict(product_version_id=str(x['version']), reason='not_found') for x in (second, third)]})
-        await refused({'lines': [body['lines'][0] | {'product_version_id': str(third['version']), 'profile_id': str(third['profile'])}]}, 409, 'newer count')
+        both = {'lines': [*body['lines'], *self.missed_body(third)['lines']]}
+        await refused(both, 409, "Second sauce (more of it was made since the count). Mark it as Can't count to save the rest.")
+        screen = await self.read_missed(saved)
+        self.assertEqual(([p['product_id'] for p in screen['products']], {i['name']: i['blocked'] for i in screen['items']}),
+                         ([str(third['product'])], {'Second sauce': 'more of it was made since the count', 'Third sauce': None}))
+        # A newer count for the same part of the night is the one in use.
+        await self.save_count(self.flow_body(stamp='2026-10-08T23:00:00-04:00') | {'not_counted': [self.skip(second, 'not_found'), self.skip(third, 'not_found')]})
+        await refused({'lines': self.missed_body(third)['lines']}, 409, 'a newer count is in use')
+        self.morning = datetime.fromisoformat('2026-10-10T06:15:00-04:00')
+        await self.read_missed(saved, 409)
 
     async def test_the_database_holds_a_missed_count_to_the_missed_items(self):
         second, third, saved, body = await self.missed_fixture()
-        real = observations.preview
-        def forge(edit):
-            async def forged(*args, **kwargs):
-                plan = await real(*args, **kwargs); edit(plan['review']); plan['reviewHash'] = observations.fingerprint(plan['review']).hex(); return plan
-            return patch.object(observations, 'preview', forged)
-        def other_number(p):
-            for l in p['lines']:
+        p = await self.catalog.post(self.missed_path(saved, '/preview'), json=body); self.assertEqual(p.status_code, 200, p.text)
+        def other_number(r):
+            for l in r['lines']:
                 if l['product_id'] == self.p['product_id']: l['quantity'], l['base_quantity'] = '7', format(D(7) * D(l['factor']), 'f')
-        def drop_reason(p): p.pop('not_counted')
+        def drop_reason(r): r.pop('not_counted')
         for edit, words in ((other_number, 'cannot change another count'), (drop_reason, 'must stay on the count')):
-            with forge(edit):
-                p = await self.catalog.post(self.missed_path(saved, '-preview'), json=body); self.assertEqual(p.status_code, 200, p.text)
-                with self.assertRaisesRegex(asyncpg.PostgresError, words):
-                    async with self.pool.acquire() as c, c.transaction():
-                        await observations.lock_store(c, 'berts')
-                        await observations.persist(c, 'berts', p.json(), uuid4(), b'\x05' * 32, 'tester')
-        # An ordinary correction still keeps the original scope.
+            plan = p.json(); edit(plan['review'])
+            with self.assertRaisesRegex(asyncpg.PostgresError, words):
+                async with self.pool.acquire() as c, c.transaction():
+                    await observations.persist(c, 'berts', plan, uuid4(), b'\x05' * 32, 'tester')
+        # An item the count never named can't be added, and an ordinary correction still keeps the original scope.
+        plan = p.json(); stranger = await self.another('fourth-sauce', 'Fourth sauce')
+        for l in plan['review']['lines']:
+            if l['product_id'] == str(second['product']): l.update(product_id=str(stranger['product']), product_version_id=str(stranger['version']), profile_id=str(stranger['profile']))
+        plan['review']['lines'] = [l | {'line_number': n} for n, l in enumerate(sorted(plan['review']['lines'], key=lambda l: l['product_id']), 1)]
+        plan['review']['scope'] = [l['product_id'] for l in plan['review']['lines']]
+        with self.assertRaisesRegex(asyncpg.PostgresError, 'must retain original scope'):
+            async with self.pool.acquire() as c, c.transaction():
+                await observations.persist(c, 'berts', plan, uuid4(), b'\x05' * 32, 'tester')
         whole = self.flow_body(); whole['lines'].append(body['lines'][0])
         r = await self.catalog.post(f"/api/pg/purchases/berts/prep-observations/count/{saved['id']}/change-preview", json={'kind': 'replacement', 'replacement': whole, 'reason': 'Invented'})
         self.assertEqual(r.status_code, 422, r.text)
 
     async def test_a_missed_count_waits_for_its_migration_and_keeps_a_pinned_search_path(self):
         second, third, saved, body = await self.missed_fixture(migrate=False)
-        r = await self.catalog.post(self.missed_path(saved, '-preview'), json=body)
-        self.assertEqual(r.status_code, 503, r.text)
-        sql = (day.recovery.counts.native.ROOT / 'migrations/20261223_count_missed_items.sql').read_text(encoding='utf-8')
+        await self.read_missed(saved, 503)
         async with self.pool.acquire() as c:
             pinned = lambda: c.fetchval("SELECT proconfig FROM pg_proc WHERE oid='prep_inventory.seal_observation()'::regprocedure")
-            await c.execute(sql); self.assertIsNone(await pinned())
+            await self.sql('20261223_count_missed_items.sql'); self.assertIsNone(await pinned())
             await c.execute('ALTER FUNCTION prep_inventory.seal_observation() SET search_path TO public, extensions, pg_temp')
-            before = await pinned(); await c.execute(sql); self.assertEqual(await pinned(), before)
+            before = await pinned(); await self.sql('20261223_count_missed_items.sql'); self.assertEqual(await pinned(), before)
         await self.save_missed(saved, body)
+
+    async def layout(self, **zones):
+        """Every Bert's item in the Walk-in, plus the given zones."""
+        async with self.pool.acquire() as c:
+            every = [str(r['id']) for r in await c.fetch("SELECT id FROM prep_inventory.products WHERE store_id='berts' ORDER BY id")]
+        body = {'note': 'Invented zones', 'zones': [{'name': 'Walk-in', 'product_ids': every}, *({'name': k, 'product_ids': v} for k, v in zones.items())]}
+        r = await self.catalog.post('/api/pg/purchases/berts/prep-count-zones', json=body, headers={'Idempotency-Key': str(uuid4())})
+        self.assertEqual(r.status_code, 200, r.text); return r.json()
+
+    async def new_version(self, table, source, **changes):
+        """The next version of an item or unit set up at Bert's, or another unit for it, written directly."""
+        async with self.pool.acquire() as c, c.transaction():
+            await c.execute('SET LOCAL session_replication_role = replica')
+            ident = uuid4()
+            await c.execute(f"""INSERT INTO prep_inventory.{table} SELECT (jsonb_populate_record(NULL::prep_inventory.{table}, to_jsonb(t) || $2::jsonb)).*
+                FROM prep_inventory.{table} t WHERE id=$1""", UUID(str(source)), {'id': str(ident), 'request_key': str(uuid4()), **changes})
+        return ident
+
+    async def zoned_fixture(self):
+        await self.sql('20261029_prep_count_zones.sql', '20261221_count_zone_units.sql', '20261223_count_missed_items.sql')
+        self.morning = datetime.fromisoformat('2026-10-09T06:15:00-04:00')
+        clock = patch.object(missed_counts, 'now', lambda: self.morning); clock.start(); self.addCleanup(clock.stop)
+        second = await self.another('second-sauce', 'Second sauce'); first = await self.layout(Line=[str(second['product'])])
+        body = self.flow_body() | {'zone_layout_id': first['header']['id'], 'not_counted': [self.skip(second, 'no_container')]}
+        body['lines'] = [dict(product_version_id=self.p['id'], profile_id=self.u['id'], evidence='Measured', zones=[{'zone_code': 'walk-in', 'quantity': '2', 'profile_id': self.u['id']}])]
+        return second, first, body
+
+    async def test_a_missed_item_keeps_the_counts_own_places_when_the_setup_changed_since(self):
+        second, first, body = await self.zoned_fixture(); _, saved = await self.save_count(body)
+        # In the morning a manager sets up the missing container, renames the counted item and moves the missed one.
+        pan = await self.new_version('unit_profiles', second['profile'], source_unit='invented pan', base_units_per_source_unit='2', revision=1, predecessor_id=None)
+        await self.new_version('product_versions', self.p['id'], name='Renamed sauce', revision=2, predecessor_id=self.p['id'])
+        await self.layout()
+        screen = await self.read_missed(saved)
+        self.assertEqual((screen['zoneLayout']['header']['id'], [z['zone_code'] for z in screen['zoneLayout']['zones'] if z['product_ids']]), (first['header']['id'], ['walk-in', 'line']))
+        self.assertIn(str(pan), {u['id'] for u in screen['profiles']})
+        zones = [{'zone_code': 'walk-in', 'quantity': '1', 'profile_id': str(second['profile'])}, {'zone_code': 'line', 'quantity': '3', 'profile_id': str(pan)}]
+        _, done = await self.save_missed(saved, self.missed_body(second, zones=zones)); snap = done['event']['review_snapshot']
+        self.same_line(saved['review_snapshot'], snap)
+        self.assertEqual(snap['zones'][self.p['product_id']], saved['review_snapshot']['zones'][self.p['product_id']])
+        async with self.pool.acquire() as c:
+            factor = await c.fetchval('SELECT base_units_per_source_unit FROM prep_inventory.unit_profiles WHERE id=$1', second['profile'])
+            self.assertEqual(await c.fetchval('SELECT base_quantity FROM prep_inventory.count_observations WHERE event_id=$1 AND product_id=$2', UUID(done['event']['id']), second['product']), factor + 6)
+            self.assertEqual(await c.fetchval('SELECT count(*) FROM prep_inventory.count_zone_quantities WHERE event_id=$1', UUID(done['event']['id'])), 3)
+
+    async def test_a_missed_item_goes_onto_a_count_corrected_to_totals_and_one_placed_later_waits(self):
+        second, first, body = await self.zoned_fixture()
+        late = await self.another('late-sauce', 'Late sauce')   # set up before the count, given its place after it
+        body['not_counted'].append(self.skip(late, 'not_reached')); _, saved = await self.save_count(body)
+        await self.layout(Line=[str(second['product'])])
+        self.assertEqual({i['name']: i['blocked'] for i in (await self.read_missed(saved))['items']}, {'Second sauce': None, 'Late sauce': "it was given its place after last night's count"})
+        # The older correction screen saves item totals only.
+        change = {'kind': 'replacement', 'replacement': self.flow_body(), 'reason': 'Invented fix'}; path = f"/api/pg/purchases/berts/prep-observations/count/{saved['id']}"
+        p = await self.catalog.post(f'{path}/change-preview', json=change); self.assertEqual(p.status_code, 200, p.text)
+        r = await self.catalog.post(f'{path}/changes', json={'change': change, 'expected_review_hash': p.json()['reviewHash'], 'reviewed': True}, headers={'Idempotency-Key': str(uuid4())})
+        self.assertEqual(r.status_code, 200, r.text); fixed = r.json()['event']
+        self.assertEqual({i['name']: i['blocked'] for i in (await self.read_missed(fixed))['items']}, {'Second sauce': None, 'Late sauce': None})
+        zones = [{'zone_code': 'walk-in', 'quantity': '1.5'}, {'zone_code': 'line', 'quantity': '2'}]
+        _, done = await self.save_missed(fixed, self.missed_body(second, zones=zones)); snap = done['event']['review_snapshot']
+        self.same_line(fixed['review_snapshot'], snap); self.assertNotIn('zones', snap)
+        self.assertEqual(D(next(l for l in snap['lines'] if l['product_id'] == str(second['product']))['quantity']), D('3.5'))
 
     async def test_the_count_sheet_reads_the_last_count_and_par_for_a_second_look(self):
         url = '/api/pg/purchases/berts/prep-observations/setup'

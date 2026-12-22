@@ -26,7 +26,7 @@ def flows(store):
 async def counts(conn, store, night):
     """The night's current prep counts, newest first, with their line counts."""
     rows = await conn.fetch('''SELECT o.id, o.performed_at, o.recorded_at, o.revision,
-            -- A missed item counted the next morning (prep_observations.missed_change) leaves the count the closer's.
+            -- A missed item counted the next morning (prep_missed_counts) leaves the count the closer's.
             CASE WHEN o.review_snapshot->'counted_later' IS NULL THEN o.recorded_by ELSE (SELECT f.recorded_by FROM prep_inventory.observations f WHERE f.id=o.root_id) END AS recorded_by,
             o.review_snapshot->'counted_later' AS counted_later, o.review_snapshot->'body'->>'track' AS track,
             o.review_snapshot->'not_counted' AS not_counted,

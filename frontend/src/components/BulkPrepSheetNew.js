@@ -99,9 +99,11 @@ export function BulkPrepSheetNew({ rid, initialDay }) {
       .then(([sheet, made]) => { if (live) { setProgress(made); setData(sheet); } }).catch(e => live && setError(detail(e)));
     return () => { live = false; };
   }, [rid, day, epoch]);
-  // The sheet stays underneath while a missed item is counted, so nothing typed on it is lost if they go back.
+  // After a missed item is counted the sheet's amounts are read again in place, so what is typed on it stays.
+  const reread = () => api.bulkPrepSheet(rid, day).then(d => setData(was => was && was.run_date === d.run_date && was.store_id === d.store_id ? d : was)).catch(() => setEpoch(n => n + 1));
+  // The sheet stays underneath while a missed item is counted.
   return <>
-   {counting && <CountMissed rid={rid} eventId={counting} onClose={saved => { setCounting(null); if (saved) setEpoch(n => n + 1); }} />}
+   {counting && <CountMissed rid={rid} eventId={counting} onClose={saved => { setCounting(null); if (saved) reread(); }} />}
    <div className="space-y-4" data-testid="bulk-sheet-new" hidden={!!counting}>
     <div className="flex flex-wrap justify-between items-end gap-3">
       <div><h3 className="font-display text-3xl font-bold text-jm-ink-strong">Bulk prep sheet</h3><p className="text-base text-jm-ink-2" aria-label="Bulk par group">{bulkDayGroupLabel(day)}</p></div>

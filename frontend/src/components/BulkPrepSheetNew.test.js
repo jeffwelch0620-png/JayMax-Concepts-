@@ -5,7 +5,7 @@ import * as api from "../lib/api";
 
 // The new Bulk prep sheet against the same reads and saves as the old one. Invented run, items and names.
 jest.mock("../lib/api", () => ({ __esModule: true, bulkPrepSheet: jest.fn(), prepProgress: jest.fn(), previewBulkSheetSignOff: jest.fn(), signBulkStep: jest.fn(),
-  nativePrepBatchSetup: jest.fn(), previewNativePrepBatch: jest.fn(), saveNativePrepBatch: jest.fn(), bulkManifestPdf: jest.fn(), currentSession: jest.fn(), nativePrepObservationSetup: jest.fn() }));
+  nativePrepBatchSetup: jest.fn(), previewNativePrepBatch: jest.fn(), saveNativePrepBatch: jest.fn(), bulkManifestPdf: jest.fn(), currentSession: jest.fn(), missedCount: jest.fn(), previewMissedCount: jest.fn(), saveMissedCount: jest.fn() }));
 
 const math = { incoming_base_quantity: "0", incoming_batches: "0.00", batch_yield: "1", batch_base_yield: "640", base_unit: "fl_oz", source_unit: "bucket", factor: "640", issue: null, container_unit: null, on_hand_containers: null };
 const mac = { ...math, store_id: "rudds", product_id: "mac-r", name: "Mac sauce", recipe_version_id: "rec-mac", par: "4", par_batches: "4.00", on_hand_batches: "1.50", on_hand_base_quantity: "960", need_batches: "2.50", need_base_quantity: "1600", batches: "3" };
@@ -150,13 +150,21 @@ test("a try again on the same page adds what was made, and plus and minus keep t
   await press("Less Made Pizza sauce for Bert's"); expect(line("berts:1").querySelector("input").value).toBe("1.8");
 });
 
-test("an item the closer couldn't count can be counted from its line, and going back keeps the sheet", async () => {
-  api.nativePrepObservationSetup.mockResolvedValue({ events: [], products: [], profiles: [], zoneLayout: null });
+test("an item the closer couldn't count can be counted from its line, and what is typed on the sheet stays", async () => {
+  api.missedCount.mockResolvedValue({ event_id: "count-1", track: "bulk", items: [], tracks: { "pork-r": "bulk" }, policy: null, lastCounts: {}, pars: {}, products: [{ id: "v-p", product_id: "pork-r", name: "Pork, pulled", base_unit: "lb" }],
+    profiles: [{ id: "u-p", product_version_id: "v-p", source_unit: "half pan", base_units_per_source_unit: "10" }], zoneLayout: { header: { id: "l" }, zones: [{ zone_code: "walk-in", name: "Walk-in", product_ids: ["pork-r"] }] } });
+  api.previewMissedCount.mockResolvedValue({ reviewHash: "b".repeat(64), bulkRequest: null }); api.saveMissedCount.mockResolvedValue({ event: { id: "count-2" } });
   const data = sheet([mac, lost], []); data.sections[0].count = { id: "count-1" };
   api.bulkPrepSheet.mockResolvedValue(data); await act(async () => root.render(<BulkPrepSheetNew rid="rudds" initialDay="2026-12-22" />));
   expect(line("rudds:mac-r").textContent).not.toContain("Count it now");
   await press("Less Made Mac sauce for Rudd's"); await press("Count Pork, pulled now");
   expect(container.querySelector('[data-testid="count-missed"]')).not.toBeNull(); expect(container.querySelector('[data-testid="bulk-sheet-new"]').hidden).toBe(true);
   await press("Go back");
-  expect(container.querySelector('[data-testid="count-missed"]')).toBeNull(); expect(container.querySelector('[aria-label="Made Mac sauce for Rudd\'s"]').value).toBe("2.5");
+  const typed = () => container.querySelector('[aria-label="Made Mac sauce for Rudd\'s"]').value;
+  expect(container.querySelector('[data-testid="count-missed"]')).toBeNull(); expect(typed()).toBe("2.5");
+  // Once it is saved, its line has an amount to make and what was typed on the others stays.
+  await press("Count Pork, pulled now"); await press("Count in half pan"); await press("1"); await press("Next");
+  const after = sheet([mac, { ...mac, product_id: "pork-r", name: "Pork, pulled", batches: "2", need_batches: "2.00" }], []); after.sections[0].count = { id: "count-2" };
+  api.bulkPrepSheet.mockResolvedValue(after); await press("Save to last night's count"); await press("Done");
+  expect(line("rudds:pork-r").querySelector('[data-testid="to-make"]').textContent).toBe("2"); expect(line("rudds:pork-r").textContent).not.toContain("Count it now"); expect(typed()).toBe("2.5");
 });

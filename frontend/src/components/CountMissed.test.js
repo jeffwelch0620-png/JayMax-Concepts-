@@ -4,19 +4,19 @@ import { CountMissed } from "./CountMissed";
 import * as api from "../lib/api";
 
 // Counting last night's missed items in the morning, on invented items and counts.
-jest.mock("../lib/api", () => ({ __esModule: true, nativePrepObservationSetup: jest.fn(), previewMissedCount: jest.fn(), saveMissedCount: jest.fn(), currentSession: jest.fn() }));
+jest.mock("../lib/api", () => ({ __esModule: true, missedCount: jest.fn(), previewMissedCount: jest.fn(), saveMissedCount: jest.fn(), currentSession: jest.fn() }));
 
-const event = { id: "count-1", review_snapshot: { body: { track: "daily" }, not_counted: [{ product_id: "cuc", name: "Sliced cucumbers", reason: "not_found" }, { product_id: "slaw", name: "Slaw", reason: "not_reached" }] } };
-const setup = { events: [event], policy: null, tracks: { on: "daily", cuc: "daily", slaw: "daily" }, lastCounts: {}, pars: {},
-  products: [{ id: "v-on", product_id: "on", name: "Diced onion", base_unit: "lb" }, { id: "v-cuc", product_id: "cuc", name: "Sliced cucumbers", base_unit: "lb" }, { id: "v-slaw", product_id: "slaw", name: "Slaw", base_unit: "lb" }],
-  profiles: ["on", "cuc", "slaw"].map(id => ({ id: `u-${id}`, product_version_id: `v-${id}`, source_unit: "quarter pan", base_units_per_source_unit: "2" })),
-  zoneLayout: { header: { id: "layout-1" }, zones: [{ zone_code: "walk-in", name: "Walk-in", product_ids: ["on", "cuc", "slaw"] }] } };
+const item = (id, name, more = {}) => ({ product_id: id, name, reason: "not_found", track: "daily", blocked: null, note: null, ...more });
+const missed = { store_id: "berts", event_id: "count-1", track: "daily", policy: null, tracks: { cuc: "daily", slaw: "daily" }, lastCounts: {}, pars: {}, items: [item("cuc", "Sliced cucumbers"), item("slaw", "Slaw")],
+  products: [{ id: "v-cuc", product_id: "cuc", name: "Sliced cucumbers", base_unit: "lb" }, { id: "v-slaw", product_id: "slaw", name: "Slaw", base_unit: "lb" }],
+  profiles: ["cuc", "slaw"].map(id => ({ id: `u-${id}`, product_version_id: `v-${id}`, source_unit: "quarter pan", base_units_per_source_unit: "2" })),
+  zoneLayout: { header: { id: "layout-1" }, zones: [{ zone_code: "walk-in", name: "Walk-in", product_ids: ["cuc", "slaw"] }] } };
 let root, container, onClose;
 beforeEach(() => {
   window.localStorage.clear(); global.IS_REACT_ACT_ENVIRONMENT = true; let keys = 0; onClose = jest.fn();
   Object.defineProperty(global, "crypto", { configurable: true, value: { randomUUID: () => `key-${keys += 1}` } });
-  api.nativePrepObservationSetup.mockResolvedValue(setup); api.currentSession.mockReturnValue({ user: { name: "Invented manager" } });
-  api.previewMissedCount.mockResolvedValue({ reviewHash: "a".repeat(64), review: {}, requestAlreadySent: false });
+  api.missedCount.mockResolvedValue(missed); api.currentSession.mockReturnValue({ user: { name: "Invented manager" } });
+  api.previewMissedCount.mockResolvedValue({ reviewHash: "a".repeat(64), review: {}, bulkRequest: null });
   api.saveMissedCount.mockResolvedValue({ event: { id: "count-2" } });
   root = createRoot(container = document.createElement("div")); document.body.appendChild(container);
 });
@@ -26,7 +26,7 @@ const press = async (...all) => { for (const text of all) { const b = [...contai
 
 test("shows only what was missed, and sends only what was counted", async () => {
   await render();
-  expect(container.textContent).toContain("Sliced cucumbers"); expect(container.textContent).toContain("Slaw"); expect(container.textContent).not.toContain("Diced onion");
+  expect(container.textContent).toContain("Sliced cucumbers"); expect(container.textContent).toContain("Slaw");
   await press("Count in quarter pan", "3", "Next", "Can't count", "Couldn't find it", "Save to last night's count");
   const [rid, id, body, key] = api.saveMissedCount.mock.calls[0];
   expect([rid, id, key, body.expected_review_hash, body.reviewed]).toEqual(["berts", "count-1", "key-1", "a".repeat(64), true]);
@@ -39,19 +39,29 @@ test("shows only what was missed, and sends only what was counted", async () => 
 });
 
 test("says when the Bulk count already went out without the item", async () => {
-  api.nativePrepObservationSetup.mockResolvedValue({ ...setup, tracks: { cuc: "bulk", slaw: "bulk", on: "bulk" }, events: [{ ...event, review_snapshot: { ...event.review_snapshot, body: { track: "bulk" } } }] });
-  api.previewMissedCount.mockResolvedValue({ reviewHash: "a".repeat(64), review: {}, requestAlreadySent: true });
+  api.missedCount.mockResolvedValue({ ...missed, track: "bulk", tracks: { cuc: "bulk", slaw: "bulk" } });
+  api.previewMissedCount.mockResolvedValue({ reviewHash: "a".repeat(64), review: {}, bulkRequest: "requested" });
   await render(); await press("Count in quarter pan", "3", "Next", "Count in quarter pan", "1", "Next", "Save to last night's count");
-  expect(container.textContent).toContain("The Bulk count already went to Rudd's without this");
+  expect(container.textContent).toContain("The Bulk count already went to Rudd's without this"); expect(container.textContent).toContain("Spot request"); expect(container.textContent).not.toContain("Open Prep to redo it");
+});
+
+test("an item that can't be added is named with why, and the rest can still be counted", async () => {
+  api.missedCount.mockResolvedValue({ ...missed, products: [missed.products[1]], items: [item("cuc", "Sliced cucumbers", { blocked: "more of it was made since the count" }), item("slaw", "Slaw", { note: "A Bulk delivery of it isn't checked in yet. Leave that delivery out of the number." })],
+    zoneLayout: { ...missed.zoneLayout, zones: [{ ...missed.zoneLayout.zones[0], product_ids: ["slaw"] }] } });
+  await render();
+  expect(container.textContent).toContain("Sliced cucumbers: more of it was made since the count. Count it tonight."); expect(container.textContent).toContain("Slaw: A Bulk delivery of it isn't checked in yet.");
+  await press("Count in quarter pan", "1", "Next", "Save to last night's count");
+  expect(api.saveMissedCount.mock.calls[0][2].missed.lines.map(l => l.product_version_id)).toEqual(["v-slaw"]);
 });
 
 test("a refused save shows the server's reason and saves nothing", async () => {
-  api.previewMissedCount.mockRejectedValue({ response: { status: 409, data: { detail: "More Slaw was made or delivered since the count, so a number now would count it twice. Count it tonight." } } });
+  api.previewMissedCount.mockRejectedValue({ response: { status: 409, data: { detail: "Count it tonight instead: Slaw (more of it was made since the count). Mark it as Can't count to save the rest." } } });
   await render(); await press("Count in quarter pan", "3", "Next", "Count in quarter pan", "1", "Next", "Save to last night's count");
-  expect(container.textContent).toContain("Count it tonight."); expect(api.saveMissedCount).not.toHaveBeenCalled(); expect(container.textContent).not.toContain("Added to last night's count");
+  expect(container.textContent).toContain("Count it tonight instead: Slaw"); expect(api.saveMissedCount).not.toHaveBeenCalled(); expect(container.textContent).not.toContain("Added to last night's count");
 });
 
-test("a count someone changed meanwhile isn't added to", async () => {
-  await render({ eventId: "older" });
-  expect(container.textContent).toContain("Someone changed last night's count"); await press("Go back"); expect(onClose).toHaveBeenCalledWith(false);
+test("a count someone changed meanwhile shows the server's answer, and nothing can be typed", async () => {
+  api.missedCount.mockRejectedValue({ response: { status: 409, data: { detail: "Observation was corrected or voided. Select its current record." } } });
+  await render();
+  expect(container.textContent).toContain("corrected or voided"); expect(container.querySelector('[data-testid^="night-line"]')).toBeNull(); await press("Go back"); expect(onClose).toHaveBeenCalledWith(false);
 });

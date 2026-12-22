@@ -62,13 +62,6 @@ export function buildCount({ code, flow, setup }) {
   return { lines, rows, areas: [...new Set(rows.map(r => r.area))], layoutId: layout.header.id, track: byFlow ? flow : null };
 }
 
-// Only the items a saved count names as not counted, for counting them the next morning.
-export function missedSetup(setup, event) {
-  const ids = new Set((event.review_snapshot?.not_counted || []).map(x => x.product_id));
-  return { ...setup, products: setup.products.filter(p => ids.has(p.product_id)),
-    zoneLayout: setup.zoneLayout && { ...setup.zoneLayout, zones: setup.zoneLayout.zones.map(z => ({ ...z, product_ids: z.product_ids.filter(id => ids.has(id)) })) } };
-}
-
 // entries: { values: { boxKey: "2" }, fracs: { boxKey: "0.5" }, units: { boxKey: profileId }, cant: { id: reason } }
 export const filled = (entries, key) => (entries.values[key] ?? "") !== "" || !!entries.fracs[key];
 // The typed amount as an exact decimal string; null while the box is empty.

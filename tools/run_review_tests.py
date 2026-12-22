@@ -77,6 +77,8 @@ DATABASE_CASES = (
  ('bulk_supply','BulkFlowCountTests','test_a_missed_count_refuses_what_it_should_not_change'),
  ('bulk_supply','BulkFlowCountTests','test_the_database_holds_a_missed_count_to_the_missed_items'),
  ('bulk_supply','BulkFlowCountTests','test_a_missed_count_waits_for_its_migration_and_keeps_a_pinned_search_path'),
+ ('bulk_supply','BulkFlowCountTests','test_a_missed_item_keeps_the_counts_own_places_when_the_setup_changed_since'),
+ ('bulk_supply','BulkFlowCountTests','test_a_missed_item_goes_onto_a_count_corrected_to_totals_and_one_placed_later_waits'),
  ('bulk_supply','BulkFlowCountTests','test_the_count_sheet_reads_the_last_count_and_par_for_a_second_look'),
  ('bulk_supply','BulkFlowCountTests','test_only_an_item_on_the_count_can_be_marked_not_counted'),
  ('bulk_supply','BulkFlowCountTests','test_one_item_that_could_not_be_counted_does_not_hold_the_request'),

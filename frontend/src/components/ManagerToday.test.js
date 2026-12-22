@@ -6,7 +6,7 @@ import { todayISO } from "../lib/calc";
 import { previousDay } from "./NightCountStatus";
 
 // The new Managers page on invented reads for Bert's, whose Bulk is made at Rudd's.
-jest.mock("../lib/api", () => ({ __esModule: true, nightCountStatus: jest.fn(), bulkSupply: jest.fn(), prepProgress: jest.fn(), signBulkStep: jest.fn(), bulkManifestPdf: jest.fn(), nativePrepObservationSetup: jest.fn() }));
+jest.mock("../lib/api", () => ({ __esModule: true, nightCountStatus: jest.fn(), bulkSupply: jest.fn(), prepProgress: jest.fn(), signBulkStep: jest.fn(), bulkManifestPdf: jest.fn(), missedCount: jest.fn() }));
 
 const day = todayISO();
 const flow = (track, more = {}) => ({ track, status: "submitted", items_in_scope: 3, count: { counted_by: "Invented closer", performed_at: "2026-12-22 02:04:00+00:00", lines: 3, not_counted: [] }, ...more });
@@ -81,9 +81,9 @@ test("an uncounted item opens the count, and the page uses plain words", async (
 test("an item missed last night can be counted from here this morning, but not on an older day", async () => {
   const missed = flow("bulk", { count: { ...flow("bulk").count, event_id: "count-1", not_counted: [{ product_id: "t", name: "Tartar sauce", reason: "not_found" }] } });
   api.nightCountStatus.mockResolvedValue(night([missed, flow("daily"), flow("salad")]));
-  api.nativePrepObservationSetup.mockResolvedValue({ events: [], products: [], profiles: [], zoneLayout: null });
+  api.missedCount.mockResolvedValue({ event_id: "count-1", track: "bulk", items: [], products: [], profiles: [], zoneLayout: null });
   await render(); await press("Count it now");
-  expect(container.querySelector('[data-testid="count-missed"]')).not.toBeNull(); expect(api.nativePrepObservationSetup).toHaveBeenCalledWith("berts");
+  expect(container.querySelector('[data-testid="count-missed"]')).not.toBeNull(); expect(api.missedCount).toHaveBeenCalledWith("berts", "count-1");
   await press("Go back"); expect(kinds()).toEqual(["not_counted"]);
   const input = container.querySelector('[aria-label="Day"]');
   await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, previousDay(day)); input.dispatchEvent(new Event("input", { bubbles: true })); });
