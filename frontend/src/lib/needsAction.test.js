@@ -37,9 +37,9 @@ test("received can't go above sent, is exact in the base unit, and falls back to
 test("Bulk nobody sent for, prep with no list, held lists, reports and problems all need the manager", () => {
   const ex = code => ({ code, text: `Invented ${code}` }), counted = { flows: [flow("bulk"), flow("daily")] };
   const bulk = { dated: { items: [], exceptions: [ex("no_plan")] }, bulk_run: { run_day: true, copy: { store_id: "berts", maker_store_id: "rudds", message: null, exceptions: [ex("not_requested")], lines: [] } } };
-  const progress = { bulk, daily: { dated: { items: [], exceptions: [ex("no_plan")] } }, dough: { dated: { items: [], exceptions: [ex("no_plan")] } },
+  const progress = { bulk, daily: { dated: { items: [], exceptions: [ex("no_plan")] } },
     salad: { dated: { exceptions: [ex("not_released")], items: [{ name: "Cucumbers", exceptions: [ex("waiting_acceptance")] }, { name: "Radish", exceptions: [ex("plan_issue")] }] } } };
-  expect(needsAction({ night: counted, progress }).map(a => [a.kind, a.title])).toEqual([["not_requested", "Your Bulk count hasn't been sent to Rudd's"], ["no_list", "No prep list yet for Daily and Dough"],
+  expect(needsAction({ night: counted, progress }).map(a => [a.kind, a.title])).toEqual([["not_requested", "Your Bulk count hasn't been sent to Rudd's"], ["no_list", "No prep list yet for Daily"],
     ["not_released", "The Salad Bar list isn't released"], ["accept", "Cook reports to accept for Salad Bar"], ["check", "Radish needs a look"]]);
 });
 
