@@ -266,7 +266,7 @@ export function StaffSheet({ onClose, onPersonalLogin, drafts }) {
         {!unlocked && personal ? (
           <>
             {err && <div role="alert" className="text-red-400 text-sm mb-3" data-testid="staff-signed-out">{err}</div>}
-            <StaffSignIn rid={rid} setRid={setRid} onSignedIn={signedIn} />
+            <StaffSignIn rid={rid} setRid={setRid} onSignedIn={signedIn} large={newLook} />
           </>
         ) : !unlocked && roster ? (
           <div className={`${cardCls} p-6`} data-testid="staff-roster-picker">

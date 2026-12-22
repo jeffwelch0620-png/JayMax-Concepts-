@@ -40,6 +40,8 @@
   --jm-bad-line: rgba(239,68,68,0.75);
   --jm-bad-ink: #FCA5A5;
   --jm-saved: #FFFFFF;
+  --jm-warn-soft: rgba(245,158,11,0.12);
+  --jm-accent-soft: rgba(249,115,22,0.12);
 }
 
 /*
@@ -82,12 +84,14 @@
   --jm-bad-line: var(--jm-bad);
   --jm-bad-ink: var(--jm-bad);
   --jm-saved: var(--jm-ink-strong);
+  --jm-warn-soft: #FBF0DC;
+  --jm-accent-soft: #E9F2FF;
   /* the plain `border` class reads this one (index.css) */
   --border: 214 43% 90%;
 }
 [data-jm-theme="light"][data-jm-store="berts"] { --jm-accent: var(--jm-store-berts); }
-[data-jm-theme="light"][data-jm-store="rudds"] { --jm-accent: var(--jm-store-rudds); }
-[data-jm-theme="light"][data-jm-store="papa_leonis"] { --jm-accent: var(--jm-store-papa); }
+[data-jm-theme="light"][data-jm-store="rudds"] { --jm-accent: var(--jm-store-rudds); --jm-accent-soft: #F8EBDF; }
+[data-jm-theme="light"][data-jm-store="papa_leonis"] { --jm-accent: var(--jm-store-papa); --jm-accent-soft: #F0EADF; }
 
 /* The employee screens still use Tailwind's fixed slate, amber, green and red text, picked for a dark
    page. Inside the light look those read the tokens instead, so every screen under it (Daily prep and

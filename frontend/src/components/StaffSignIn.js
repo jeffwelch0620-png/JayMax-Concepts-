@@ -6,6 +6,7 @@ import * as api from "../lib/api";
 import { inpCls, btnAcc, btnGhost, cardCls } from "./common";
 
 const PIN = /^[0-9]{4,5}$/;
+const bigBox = "min-h-[64px] !text-xl";
 const detail = (e, fallback) => {
   const d = e?.response?.data?.detail;
   return typeof d === "string" ? d : d?.message || fallback;
@@ -13,7 +14,8 @@ const detail = (e, fallback) => {
 
 // Employee sign-in: own name and PIN (Jeff 2026-10-30). The name is typed, with matches from 2
 // letters on, so the store's roster is never listed. A first PIN from an owner is replaced here.
-export function StaffSignIn({ rid, setRid, onSignedIn }) {
+// large: the new screens' big buttons and boxes (Jeff 2026-12-21: "Large and easy to press like all others").
+export function StaffSignIn({ rid, setRid, onSignedIn, large = false }) {
   const remembered = api.rememberedStaff(rid);
   const [member, setMember] = useState(remembered ? { id: remembered.id, name: remembered.name } : null);
   const [query, setQuery] = useState("");
@@ -105,11 +107,12 @@ export function StaffSignIn({ rid, setRid, onSignedIn }) {
   const enter = (e) => { if (e.key === "Enter") signIn(); };
   return (
     <div className={`${cardCls} p-6`} data-testid="staff-sign-in">
-      <div className="flex items-center gap-2 mb-4"><Lock size={16} style={{ color: "#F97316" }} /><span className="font-display font-bold text-slate-100">Sign in with your name and PIN</span></div>
-      <div className="flex gap-2 mb-4 flex-wrap">
+      <div className="flex items-center gap-2 mb-4"><Lock size={16} style={{ color: "var(--jm-brand)" }} /><span className={`font-display font-bold text-slate-100 ${large ? "text-2xl" : ""}`}>Sign in with your name and PIN</span></div>
+      <div className={large ? "grid grid-cols-3 gap-2 mb-4" : "flex gap-2 mb-4 flex-wrap"}>
         {RESTAURANTS.map((r) => (
           <button key={r.id} onClick={() => setRid(r.id)} data-testid={`staff-store-${r.id}`}
-            className={`rounded-full px-4 py-2 text-sm font-bold border transition ${rid === r.id ? "text-jm-on-accent" : "text-slate-400 bg-jm-surface border-jm-line"}`}
+            aria-pressed={rid === r.id}
+            className={`${large ? "rounded-xl min-h-[72px] px-2 text-lg border-2" : "rounded-full px-4 py-2 text-sm border"} font-bold transition ${rid === r.id ? "text-jm-on-accent" : `bg-jm-surface ${large ? "text-jm-ink-strong border-jm-line-strong" : "text-slate-400 border-jm-line"}`}`}
             style={rid === r.id ? { background: storeMark(r.id), borderColor: storeMark(r.id) } : {}}>
             {r.short}
           </button>
@@ -117,12 +120,12 @@ export function StaffSignIn({ rid, setRid, onSignedIn }) {
       </div>
       {member ? (
         <div className="flex items-center gap-3 mb-3" data-testid="staff-sign-in-name">
-          <span className="font-bold text-slate-100">{member.name}</span>
-          <button className={btnGhost} onClick={notMe} data-testid="staff-not-me">Not you?</button>
+          <span className={`font-bold text-slate-100 ${large ? "text-xl" : ""}`}>{member.name}</span>
+          <button className={`${btnGhost} ${large ? "min-h-[56px] !text-base" : ""}`} onClick={notMe} data-testid="staff-not-me">Not you?</button>
         </div>
       ) : (
         <div className="mb-3 relative">
-          <input className={`${inpCls} w-full`} aria-label="Your name" placeholder="Start typing your name" autoComplete="off"
+          <input className={`${inpCls} w-full ${large ? bigBox : ""}`} aria-label="Your name" placeholder="Start typing your name" autoComplete="off"
             role="combobox" aria-autocomplete="list" aria-expanded={open && matches.length > 0} aria-controls="staff-name-options"
             aria-activedescendant={open && active >= 0 && matches[active] ? `staff-name-option-${matches[active].id}` : undefined}
             value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={nameKeys} disabled={!rid} data-testid="staff-name-entry" />
@@ -130,7 +133,7 @@ export function StaffSignIn({ rid, setRid, onSignedIn }) {
             className="absolute left-0 right-0 top-full mt-1 z-10 rounded-lg border border-jm-line-strong bg-jm-surface shadow-lg overflow-hidden" data-testid="staff-name-matches">
             {matches.map((m, i) => (
               <li key={m.id} id={`staff-name-option-${m.id}`} role="option" aria-selected={i === active}
-                className={`min-h-[44px] px-3 py-3 font-bold text-slate-100 cursor-pointer ${i === active ? "bg-jm-bg" : ""}`}
+                className={`${large ? "min-h-[60px] text-lg flex items-center" : "min-h-[44px]"} px-3 py-3 font-bold text-slate-100 cursor-pointer ${i === active ? "bg-jm-bg" : ""}`}
                 onMouseDown={(e) => e.preventDefault()} onClick={() => pick(m)} data-testid={`staff-name-${m.id}`}>{m.name}</li>
             ))}
           </ul>}
@@ -140,21 +143,21 @@ export function StaffSignIn({ rid, setRid, onSignedIn }) {
       )}
       {/* The PIN box appears once a name is picked, with the cursor in it, so nothing moves under a tap (step E). */}
       {member && <input type="password" inputMode="numeric" autoComplete="off" aria-label={newPin === null ? "Your PIN" : "PIN you were given"}
-        className={`${inpCls} w-full text-center text-xl tracking-[0.4em] mb-3`} placeholder="••••" maxLength={5} ref={pinBox}
+        className={`${inpCls} w-full text-center text-xl tracking-[0.4em] mb-3 ${large ? bigBox : ""}`} placeholder="••••" maxLength={5} ref={pinBox}
         value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} onKeyDown={newPin === null ? enter : undefined} data-testid="staff-pin-entry" />}
       {newPin !== null && <div className="flex flex-col gap-2 mb-3" data-testid="staff-new-pin">
         <p className="text-sm text-slate-300">Choose your own PIN (4 or 5 digits). It can match your Toast clock-in code.</p>
-        <input type="password" inputMode="numeric" autoComplete="off" aria-label="New PIN" className={`${inpCls} text-center text-xl tracking-[0.4em]`}
+        <input type="password" inputMode="numeric" autoComplete="off" aria-label="New PIN" className={`${inpCls} text-center text-xl tracking-[0.4em] ${large ? bigBox : ""}`}
           maxLength={5} value={newPin} onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ""))} data-testid="staff-new-pin-entry" />
-        <input type="password" inputMode="numeric" autoComplete="off" aria-label="New PIN again" className={`${inpCls} text-center text-xl tracking-[0.4em]`}
+        <input type="password" inputMode="numeric" autoComplete="off" aria-label="New PIN again" className={`${inpCls} text-center text-xl tracking-[0.4em] ${large ? bigBox : ""}`}
           maxLength={5} value={confirmPin} onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, ""))} onKeyDown={enter} data-testid="staff-new-pin-confirm" />
       </div>}
-      <label className="flex items-center gap-2 text-sm text-slate-400 mb-4">
-        <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} data-testid="staff-remember-me" />
+      <label className={`flex items-center gap-2 text-slate-400 mb-4 ${large ? "text-base min-h-[48px]" : "text-sm"}`}>
+        <input type="checkbox" className={large ? "w-6 h-6" : undefined} checked={remember} onChange={(e) => setRemember(e.target.checked)} data-testid="staff-remember-me" />
         Remember my name on this device
       </label>
-      <button className={`${btnAcc} w-full justify-center`} onClick={signIn} disabled={busy} data-testid="staff-sign-in-button">{busy ? "Signing in…" : "Sign in"}</button>
-      {err && <div className="text-red-400 text-xs mt-3" role="alert" data-testid="staff-error">{err}</div>}
+      <button className={`${btnAcc} w-full justify-center ${large ? "min-h-[72px] !text-xl" : ""}`} onClick={signIn} disabled={busy} data-testid="staff-sign-in-button">{busy ? "Signing in…" : "Sign in"}</button>
+      {err && <div className={`text-red-400 mt-3 ${large ? "text-base font-semibold" : "text-xs"}`} role="alert" data-testid="staff-error">{err}</div>}
     </div>
   );
 }
