@@ -23,7 +23,7 @@ CREATE TABLE prep_inventory.waste_reports (
  unit text CHECK (length(btrim(unit)) BETWEEN 1 AND 40),
  reason text CHECK (length(btrim(reason)) BETWEEN 1 AND 200),
  note text CHECK (length(btrim(note)) BETWEEN 1 AND 2000),
- photo_ref text CHECK (photo_ref ~ '^[A-Za-z0-9][A-Za-z0-9._:/~-]{0,499}$'),   -- a reference the sender's own sign-in protects, never the photo
+ photo_ref text CHECK (length(photo_ref) <= 500 AND photo_ref ~ '^[A-Za-z0-9][A-Za-z0-9._:/~-]*$'),   -- a reference the sender's own sign-in protects, never the photo
  received_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  request_fingerprint bytea NOT NULL CHECK (octet_length(request_fingerprint) = 32),
  UNIQUE (source, entry_id),

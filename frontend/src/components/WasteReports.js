@@ -171,9 +171,9 @@ export function WasteReports({ rid }) {
       .catch(e => { if (mine === latest.current) setError(problem(e, "Waste reports could not be loaded")); });
   };
   useEffect(() => {
+    latest.current++;   // a reply still on its way for the earlier view is dropped, even when no date is picked
     setData(null); setOpen(null); setError("");
     if (view === "waiting" || day) load();
-    return () => { latest.current++; };
   }, [rid, view, day]); // eslint-disable-line react-hooks/exhaustive-deps
   const done = text => { setOpen(null); setMessage(text); load(); };
   // Someone else may have reviewed it: say why, then show the list as it is now.
