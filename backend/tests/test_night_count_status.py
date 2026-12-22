@@ -89,7 +89,7 @@ class NightCountStatusDatabaseTests(day.PrepDayTaskTests):
 
     async def test_items_that_could_not_be_counted_are_named_with_the_reason(self):
         await self.count('daily', lines=1, not_counted=[{'product_id': 'x', 'product_version_id': 'y', 'name': 'Invented sauce', 'reason': 'not_found'}])
-        await self.count('bulk')
+        await self.count('bulk', at='22:10')
         flows = await self.read()
         self.assertEqual(flows['daily']['count']['not_counted'], [{'name': 'Invented sauce', 'reason': 'not_found'}])
         self.assertEqual(flows['bulk']['count']['not_counted'], [])
