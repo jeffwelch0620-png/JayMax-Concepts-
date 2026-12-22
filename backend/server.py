@@ -232,7 +232,8 @@ async def collaboration_security(request: Request, call_next):
     # The path the router uses. request.url is rebuilt from the Host header, which a client controls
     # (Starlette GHSA-86qp), so access decisions never read it.
     path = request.scope["path"]
-    if not path.startswith("/api") or path in ("/api/health", "/api/auth/login", "/api/auth/bootstrap"):
+    # The waste intake has its own key, checked in waste_intake.py; it is not a login and opens nothing else.
+    if not path.startswith("/api") or path in ("/api/health", "/api/auth/login", "/api/auth/bootstrap", "/api/pg/waste-intake"):
         return await call_next(request)
     if AUTH_REQUIRED and not AUTH_SECRET:
         return JSONResponse({"detail": "AUTH_SECRET is not configured"}, status_code=503)
@@ -6047,6 +6048,8 @@ import analytics
 app.include_router(analytics.create_router(db_pg.pool,check_store_id,_purchase_actor))
 import menu_portions
 app.include_router(menu_portions.create_router(db_pg.pool,check_store_id,_purchase_actor))
+import waste_intake
+app.include_router(waste_intake.create_router(db_pg.pool,check_store_id,_purchase_actor))
 import staff_prep_production
 app.include_router(staff_prep_production.create_router(db_pg.pool,check_store_id,_purchase_actor,_staff_count_actor))
 import prep_containers

@@ -360,6 +360,18 @@ DATABASE_CASES += tuple(('staging_prep_export','StagingPrepExportDatabaseTests',
  'test_a_login_that_row_security_would_hide_rows_from_is_refused',
  'test_extra_reference_tables_and_missing_ones'))
 
+# Raw waste intake from the Staff Companion (2026-12-21).
+OFFLINE_CLASSES += ['waste_intake::WasteIntakeModelTests']
+DATABASE_CASES += tuple(('waste_intake','WasteIntakeDatabaseTests',name) for name in (
+ 'test_an_entry_lands_once_and_changes_nothing_in_inventory',
+ 'test_resends_at_the_same_moment_keep_one_entry',
+ 'test_each_store_sees_only_its_own_and_late_night_counts_on_its_own_day',
+ 'test_a_review_records_the_measured_waste_once',
+ 'test_two_reviewers_cannot_both_record_one_entry',
+ 'test_a_refused_match_saves_nothing',
+ 'test_close_reopen_and_a_voided_record_goes_back_to_waiting',
+ 'test_the_database_holds_the_rules_without_the_app'))
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('profile',choices=('offline','database'))

@@ -54,6 +54,7 @@ PERMISSIONS = {
     'edit_order_schedule': {'OWN', 'OPS'},               # order days, deadlines, suppliers; skip or move a cycle (Jeff 2026-11-01)
     'see_analytics': {'OWN', 'OPS', 'GM', 'AUD'},        # M6 analytics: prep, waste, acceptance, transfers, on-time (Jeff 2026-11-06); Auditor reads it (2026-11-19)
     'set_portions': {'OWN', 'OPS'},                      # menu portions: prep used per Toast item sold (proposed 2026-11-13, P8 for Jay and Rudd)
+    'review_waste': {'OWN', 'OPS', 'GM', 'KM', 'BPM'},   # waste sent by the Companion: match it to an item and amount, or close it (proposed 2026-12-21)
 }
 
 # Before positions: owners could do everything; managers could request and sign off Bulk and
@@ -62,7 +63,7 @@ PERMISSIONS = {
 # others' orders, so a manager without a position keeps that.
 LEGACY = {
     'owner': set(PERMISSIONS),
-    'manager': {'bulk_fulfill', 'bulk_request', 'accept_staff_work', 'edit_staff_work', 'unlock_pins', 'create_orders', 'approve_orders'},
+    'manager': {'bulk_fulfill', 'bulk_request', 'accept_staff_work', 'edit_staff_work', 'unlock_pins', 'create_orders', 'approve_orders', 'review_waste'},
 }
 
 DENIED = {
@@ -81,6 +82,7 @@ DENIED = {
     'edit_order_schedule': 'Only an owner or the Operations & Integration Lead changes the order schedule',
     'see_analytics': 'Analytics is visible to the General Manager and above',
     'set_portions': 'Only an owner or the Operations & Integration Lead sets menu portions',
+    'review_waste': 'Reviewing waste reports needs a Kitchen Manager, Prep Manager, General Manager or above',
 }
 
 
