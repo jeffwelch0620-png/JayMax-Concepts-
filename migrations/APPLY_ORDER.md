@@ -59,6 +59,7 @@ For an existing hosted database, compare recorded migration history and object d
 | 49 | [20261203_bulk_run_days_tue_fri.sql](20261203_bulk_run_days_tue_fri.sql) |
 | 50 | [20261221_count_zone_units.sql](20261221_count_zone_units.sql) |
 | 51 | [20261221_count_flows.sql](20261221_count_flows.sql) |
+| 52 | [20261222_maker_copies_uncounted.sql](20261222_maker_copies_uncounted.sql) |
 
 ## Separate manager receiving extension
 

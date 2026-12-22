@@ -223,7 +223,7 @@ async def preview(conn, store, purpose, body=None, old_id=None, change=None, con
                 raise HTTPException(422, 'A count correction keeps the original prep flow')
             if body.track:
                 if not await flows_installed(conn): raise HTTPException(503, 'Counting by prep flow is awaiting setup')
-                products = await track_products(conn, store, body.track)
+                products = await count_products(conn, store, body.track)
                 if not products: raise HTTPException(422, f'No prepared items are planned on the {body.track} flow here')
             else:
                 products = await conn.fetch('SELECT * FROM prep_inventory.products WHERE store_id=$1 ORDER BY id::text', store)
@@ -289,6 +289,43 @@ async def track_products(conn, store, track):
         WHERE v.product_id=p.id ORDER BY v.revision DESC LIMIT 1) ORDER BY p.id::text''', store, track)
 
 
+async def copies_uncounted(conn):
+    """migrations/20261222_maker_copies_uncounted.sql: a to-par task with no par plans without a count
+    line. Until it is applied a maker's copies stay in its Bulk count, so its run can still plan them."""
+    return bool(await conn.fetchval("""SELECT bool_or(position('coalesce(counted,0)' in p.prosrc) > 0) FROM pg_proc p
+        JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='prep_inventory' AND p.proname='guard_day_task'"""))
+
+
+async def made_for_others(conn, store):
+    """A Bulk maker's copies of the stores it makes for, by product id: the maker's Bulk items with the same
+    identity as a requesting store's active Bulk item and no par of their own (every par 0). They exist so
+    that store's requests reach this store's run (bulk_supply.maker_products); they are made to the request
+    and leave on delivery, so the maker's nightly Bulk count leaves them out (Jeff 2026-12-21: Rudd's Bulk is
+    Rudd's own eleven items). With no par the count never changes the run, which makes exactly what was
+    requested (prep_day_tasks.batch_plan). Empty at a store that makes for no one, and until the day task
+    guard plans a no-par item without a count (copies_uncounted)."""
+    import bulk_supply  # bulk_supply builds on prep_day_tasks, which builds on this module
+    requesters = sorted(s for s, m in bulk_supply.MAKERS.items() if m == store)
+    if not requesters or not await copies_uncounted(conn): return set()
+    rows = await conn.fetch('''SELECT p.id::text AS id FROM prep_inventory.products p
+        JOIN LATERAL (SELECT * FROM prep_inventory.planning_versions v WHERE v.product_id=p.id ORDER BY v.revision DESC LIMIT 1) v ON true
+        WHERE p.store_id=$1 AND v.track='bulk' AND coalesce(v.weekday_par,0)=0 AND coalesce(v.weekend_par,0)=0
+          AND (v.daily_pars IS NULL OR 0=ALL(v.daily_pars))
+          AND p.identity_key IN (SELECT o.identity_key FROM prep_inventory.products o
+            JOIN LATERAL (SELECT * FROM prep_inventory.planning_versions w WHERE w.product_id=o.id ORDER BY w.revision DESC LIMIT 1) w ON true
+            WHERE o.store_id=ANY($2::text[]) AND w.active AND w.track='bulk')''', store, requesters)
+    return {r['id'] for r in rows}
+
+
+async def count_products(conn, store, track):
+    """What a count for this prep flow must cover: the flow's items (track_products), less a Bulk maker's
+    copies of other stores' items on its Bulk count."""
+    products = await track_products(conn, store, track)
+    if track != 'bulk': return products
+    copies = await made_for_others(conn, store)
+    return [p for p in products if str(p['id']) not in copies]
+
+
 async def flows_installed(conn):
     """migrations/20261221_count_flows.sql: the dated draft and Bulk request guards take the latest
     count covering their flow. Until it is applied, a flow count could not feed a run."""
@@ -299,11 +336,13 @@ async def flows_installed(conn):
 
 async def tracks(conn, store):
     """Each prepared item's current prep flow, for the count screens; None until counting by flow is
-    set up (the screens then count the whole store)."""
+    set up (the screens then count the whole store). A Bulk maker's copies of other stores' items are on
+    no flow's count (made_for_others), so the screens leave them out as the server does."""
     if not await conn.fetchval("SELECT to_regclass('prep_inventory.planning_versions') IS NOT NULL") or not await flows_installed(conn): return None
     rows = await conn.fetch('''SELECT DISTINCT ON (v.product_id) v.product_id::text AS product_id, v.track FROM prep_inventory.planning_versions v
         JOIN prep_inventory.products p ON p.id=v.product_id WHERE p.store_id=$1 ORDER BY v.product_id, v.revision DESC''', store)
-    return {r['product_id']: r['track'] for r in rows}
+    copies = await made_for_others(conn, store)
+    return {r['product_id']: r['track'] for r in rows if r['product_id'] not in copies}
 
 
 async def persist(conn, store, plan, key, digest, actor):
