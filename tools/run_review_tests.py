@@ -380,6 +380,7 @@ DATABASE_CASES += tuple(('night_count_status','NightCountStatusDatabaseTests',na
  'test_superseded_and_void_counts_are_ignored',
  'test_a_count_through_the_count_sheet_names_no_login_id_or_email',
  'test_items_that_could_not_be_counted_are_named_with_the_reason',
+ 'test_a_missed_item_counted_the_next_morning_leaves_the_closers_name',
  'test_night_manager_sessions_cannot_read_it',
  'test_before_the_count_tables_exist_it_says_so'))
 
