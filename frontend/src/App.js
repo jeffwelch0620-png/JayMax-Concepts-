@@ -30,7 +30,8 @@ import { ManagersPage } from "./components/ManagersPage";
 import { ManagerHandoffTab } from "./components/ManagerHandoffTab";
 import { AnalyticsTab } from "./components/AnalyticsTab";
 import { canSeeAnalytics } from "./lib/positions";
-import { visibleTabs as tabsFor } from "./lib/visibleTabs";
+import { groupTabs, visibleTabs as tabsFor } from "./lib/visibleTabs";
+import { newScreensOn, SCREENS_CHANGED_EVENT } from "./lib/newScreens";
 import { overviewContext } from "./lib/managerOverview";
 import { SchedulingTab } from "./components/SchedulingTab";
 import { StaffTab } from "./components/StaffTab";
@@ -72,7 +73,13 @@ export default function App() {
     return () => window.removeEventListener(api.SESSION_EXPIRED_EVENT, onExpired);
   }, []);
   const [loc, setLoc] = useState(() => api.currentSession()?.user?.role === "owner" ? "owner" : (api.currentSession()?.user?.locations || [])[0] || "berts");
-  const [activeTab, setActiveTab] = useState("dashboard");
+  const [activeTab, setActiveTab] = useState(null);   // null: nothing picked yet, so the login's first tab
+  const [newLook, setNewLook] = useState(newScreensOn), [backOpen, setBackOpen] = useState(false);
+  useEffect(() => {
+    const follow = () => setNewLook(newScreensOn());
+    window.addEventListener(SCREENS_CHANGED_EVENT, follow);
+    return () => window.removeEventListener(SCREENS_CHANGED_EVENT, follow);
+  }, []);
   const [prepFocus, setPrepFocus] = useState(null);
   const [handoffFocus, setHandoffFocus] = useState(null);
   const [historyFocusCN, setHistoryFocusCN] = useState(null);
@@ -97,13 +104,15 @@ export default function App() {
   const accessibleRestaurants = RESTAURANTS.filter((r) => session?.user?.role === "owner" || session?.user?.locations?.includes(r.id));
   const visibleTabs = tabsFor(TABS, session?.user, { analyticsEnabled: api.analyticsEnabled, managerHandoffEnabled: api.managerHandoffEnabled });
   // A tab this login does not see (the default Dashboard for a General Manager in the trial) opens its first tab instead.
-  const tab = visibleTabs.some(t => t.id === activeTab) ? activeTab : visibleTabs[0]?.id;
+  const { main: mainTabs, back: backTabs } = groupTabs(visibleTabs, session?.user, newLook);
+  const tab = visibleTabs.some(t => t.id === activeTab) ? activeTab : (mainTabs[0] || visibleTabs[0])?.id;
+  const inBack = backTabs.some(t => t.id === tab), backShown = backOpen || inBack;
 
   useEffect(() => {
     setCostingFocus(null);
     setPrepFocus(null);
     setHandoffFocus(null);
-    setActiveTab(pendingTabRef.current || "dashboard");
+    setActiveTab(pendingTabRef.current || null);
     pendingTabRef.current = null;
   }, [loc, session]);
 
@@ -253,25 +262,31 @@ export default function App() {
           </div>
           <button onClick={signOut} data-testid="sign-out" className="mt-2 text-xs text-slate-500 hover:text-white">Sign out ({session.user.email})</button>
 
-          {!isOwner && (
-            <nav className="flex gap-0.5 mt-2 overflow-x-auto" data-testid="main-nav">
-              {visibleTabs.map((t) => {
-                const Icon = t.icon;
-                const active = tab === t.id;
-                return (
-                  <button
-                    key={t.id}
-                    onClick={() => { setPrepFocus(null); setHandoffFocus(null); setActiveTab(t.id); }}
-                    data-testid={`nav-tab-${t.id}`}
-                    className={`flex items-center gap-1.5 whitespace-nowrap px-3 py-2.5 text-xs font-semibold border-b-2 transition ${active ? "text-white" : "text-slate-500 border-transparent hover:text-slate-300"}`}
-                    style={active ? { borderBottomColor: "var(--jm-accent)" } : {}}
-                  >
-                    <Icon size={13} />{t.label}
-                  </button>
-                );
-              })}
-            </nav>
-          )}
+          {!isOwner && (() => {
+            const cls = active => `flex items-center gap-1.5 whitespace-nowrap px-3 py-2.5 text-xs font-semibold border-b-2 transition ${active ? "text-white" : "text-slate-500 border-transparent hover:text-slate-300"}`;
+            const mark = active => (active ? { borderBottomColor: "var(--jm-accent)" } : {});
+            const tabButton = back => t => {
+              const Icon = t.icon;
+              return (
+                <button
+                  key={t.id}
+                  onClick={() => { setPrepFocus(null); setHandoffFocus(null); setBackOpen(back); setActiveTab(t.id); }}
+                  data-testid={`nav-tab-${t.id}`}
+                  className={cls(tab === t.id)}
+                  style={mark(tab === t.id)}
+                >
+                  <Icon size={13} />{t.label}
+                </button>
+              );
+            };
+            return <>
+              <nav className="flex gap-0.5 mt-2 overflow-x-auto" data-testid="main-nav">
+                {mainTabs.map(tabButton(false))}
+                {!!backTabs.length && <button aria-expanded={backShown} onClick={() => setBackOpen(o => !o)} data-testid="nav-back-office" className={cls(inBack)} style={mark(inBack)}><Building2 size={13} />Back office</button>}
+              </nav>
+              {!!backTabs.length && backShown && <nav aria-label="Back office" className="flex flex-wrap gap-0.5 border-t border-jm-line" data-testid="back-office-nav">{backTabs.map(tabButton(true))}</nav>}
+            </>;
+          })()}
         </div>
       </header>
 

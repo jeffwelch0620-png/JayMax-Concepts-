@@ -3,6 +3,7 @@
 export const newScreensBuilt = process.env.REACT_APP_NEW_SCREENS === "true";
 
 const OLD = "jm.oldScreens";
+export const SCREENS_CHANGED_EVENT = "jm-screens-changed";
 
 // A tablet that blocks storage keeps the new screens; the button then lasts until a reload.
 export function oldScreensChosen() {
@@ -10,5 +11,6 @@ export function oldScreensChosen() {
 }
 export function chooseOldScreens(old) {
   try { if (old) localStorage.setItem(OLD, "1"); else localStorage.removeItem(OLD); } catch { /* this visit only */ }
+  window.dispatchEvent(new Event(SCREENS_CHANGED_EVENT));   // the tabs follow the choice right away
 }
 export const newScreensOn = () => newScreensBuilt && !oldScreensChosen();
