@@ -20,6 +20,14 @@ const when = r => `${r.business_date} ${new Date(`2000-01-01T${clock(r)}`).toLoc
 const made = x => x.performed_at ? new Date(String(x.performed_at).replace(" ", "T")).toLocaleDateString() : "";
 const typed = r => [r.item, r.amount && `${plain(r.amount)}${r.unit ? ` ${r.unit}` : ""}`, r.reason, r.note].filter(Boolean).join(" · ");
 
+// A time on the store's clock as an instant, with that moment's own offset (it changes on daylight-saving days).
+export function storeInstant(day, time, zone) {
+  const wall = new Date(`${day}T${time}:00Z`).getTime();
+  const format = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" });
+  const offset = at => { const p = Object.fromEntries(format.formatToParts(at).map(x => [x.type, Number(x.value)])); return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - at; };
+  return new Date(wall - offset(wall - offset(wall))).toISOString();
+}
+
 function Entry({ report: r, children }) {
   return (
     <article className={`${cardCls} p-4 mb-3`} data-testid={`waste-report-${r.id}`}>
@@ -58,7 +66,7 @@ function Match({ rid, report, onDone, onStale, onCancel }) {
     quantity: form.quantity.trim(), source_unit: unit, factor: form.kind === "raw" ? "1" : profile.base_units_per_source_unit,
     measurement_basis: "measured", already_included_in_batch: false, category: form.category,
     // Unless the reviewer corrects the time, the moment it was logged is kept to the second.
-    performed_at: form.time === clock(report) ? report.logged_at_local : `${report.business_date}T${form.time}:00${report.logged_at_local.slice(-6)}`,
+    performed_at: form.time === clock(report) ? report.logged_at_local : storeInstant(report.business_date, form.time, report.timezone_name),
     business_date: report.business_date, timezone_name: setup.policy?.timezone_name || report.timezone_name, calendar_date_confirmed: true, note: form.note.trim(),
   });
   const preview = () => {

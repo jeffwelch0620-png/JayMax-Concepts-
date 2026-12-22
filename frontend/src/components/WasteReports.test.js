@@ -1,6 +1,6 @@
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
-import { WasteReports } from "./WasteReports";
+import { WasteReports, storeInstant } from "./WasteReports";
 import { PrepTab } from "./PrepTab";
 import * as api from "../lib/api";
 
@@ -75,7 +75,14 @@ test("prepared food needs its unit and batch, and a corrected time stays on the 
   expect(container.querySelector('[role="alert"]').textContent).toContain("batch");
   await type("match-lot", "l1"); await type("match-time", "20:40"); await click("match-preview");
   expect(api.previewNativePrepObservation.mock.calls[0][2]).toMatchObject({ source_kind: "prepared", raw_item_code: null, product_version_id: "v1", profile_id: "u1", source_batch_id: "l1",
-    source_unit: "qt", factor: "2", performed_at: "2026-12-20T20:40:00-05:00" });
+    source_unit: "qt", factor: "2", performed_at: "2026-12-21T01:40:00.000Z" });
+});
+
+test("a corrected time follows the store's clock on daylight-saving days", () => {
+  const at = (day, time) => storeInstant(day, time, "America/New_York");
+  expect([at("2026-12-20", "20:40"), at("2026-07-04", "20:40")]).toEqual(["2026-12-21T01:40:00.000Z", "2026-07-05T00:40:00.000Z"]);
+  expect([at("2026-11-01", "00:30"), at("2026-11-01", "03:00")]).toEqual(["2026-11-01T04:30:00.000Z", "2026-11-01T08:00:00.000Z"]);   // clocks go back at 2 AM
+  expect([at("2026-03-08", "01:30"), at("2026-03-08", "03:30")]).toEqual(["2026-03-08T06:30:00.000Z", "2026-03-08T07:30:00.000Z"]);   // clocks go forward at 2 AM
 });
 
 test("a report someone else reviewed says so and leaves the list", async () => {
