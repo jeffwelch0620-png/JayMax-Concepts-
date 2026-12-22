@@ -124,7 +124,7 @@ export function StaffSheet({ onClose, onPersonalLogin, drafts }) {
     setStaffId(session.staff_member_id); setStaffName(session.name); setTaskName(session.name); setCountsName(session.name);
     setDuty(session.duty || null);
     if (session.duty === api.PREP_TABLET) setTrack("bulk");
-    setPin(""); setUnlocked(true); setView(landing(session.duty));
+    setPin(""); setErr(""); setUnlocked(true); setView(landing(session.duty));
     await refreshTasks();
   }
 
@@ -258,7 +258,10 @@ export function StaffSheet({ onClose, onPersonalLogin, drafts }) {
           onClick={() => { lock(); onPersonalLogin(); }}>Manager / owner sign in</button>}
         <p className="text-xs text-slate-400 mb-4">{personal ? "Sign in with your own name and PIN. Manager and owner access requires a manager login." : "Choosing a roster name labels staff work. Manager and owner access requires personal sign-in."}</p>
         {!unlocked && personal ? (
-          <StaffSignIn rid={rid} setRid={setRid} onSignedIn={signedIn} />
+          <>
+            {err && <div role="alert" className="text-red-400 text-sm mb-3" data-testid="staff-signed-out">{err}</div>}
+            <StaffSignIn rid={rid} setRid={setRid} onSignedIn={signedIn} />
+          </>
         ) : !unlocked && roster ? (
           <div className={`${cardCls} p-6`} data-testid="staff-roster-picker">
             <div className="flex items-center gap-2 mb-4"><Lock size={16} style={{ color: "#F97316" }} /><span className="font-display font-bold text-slate-100">Who are you?</span></div>

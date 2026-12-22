@@ -6,6 +6,7 @@ import { DEFAULT_TIMEZONE, countStamp, lineUnit, remember, remembered, tabletInp
 import { BulkCountSheet, PrintableCountSheet } from "./BulkCountSheet";
 import { STORE_CODES, sheetColumn } from "../lib/bulkCountSheet";
 import { NIGHTLY_WALKTHROUGH, prepTrackLabel, walkthroughFlows } from "../lib/prepTracks";
+import { RESTORED_NOTICE, countDraft, draftOwner, keptNumbers, keptText, keptUnits, typed } from "../lib/countDraft";
 
 export { DEFAULT_TIMEZONE, countStamp, lineUnit };
 
@@ -55,18 +56,34 @@ export function ZoneLayoutForm({ products, proposal, onSave }) {
 }
 
 // With prep flows from the server (setup.tracks), the count covers one flow's items and names it.
-export function ZoneCountForm({ setup, track, onPreview, onSave, now }) {
+// draft ({ rid, owner, flow }): keep what is typed on this tablet until it is saved (lib/countDraft.js).
+export function ZoneCountForm({ setup, track, onPreview, onSave, now, draft: scope }) {
   const byFlow = !!(setup.tracks && track), products = byFlow ? setup.products.filter(p => setup.tracks[p.product_id] === track) : setup.products;
   const layout = setup.zoneLayout, timezone = setup.policy?.timezone_name || DEFAULT_TIMEZONE;
   const byProduct = Object.fromEntries(products.map(p => [p.product_id, p]));
   const profilesFor = p => setup.profiles.filter(u => u.product_version_id === p.id);
   const where = id => layout.zones.filter(z => z.product_ids.includes(id)).map(z => z.zone_code);
-  const [values, setValues] = useState({}), [units, setUnits] = useState(() => Object.fromEntries(products.flatMap(p => {
+  const clock = () => now?.() || new Date();
+  const [startUnits] = useState(() => Object.fromEntries(products.flatMap(p => {
     const own = profilesFor(p);
     return where(p.product_id).map(z => { const kept = remembered(p.product_id, z); return [`${p.product_id}|${z}`, own.some(u => u.id === kept) ? kept : own[0]?.id || ""]; });
   })));
-  const [note, setNote] = useState(""), [review, setReview] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState(""), [saved, setSaved] = useState(false);
+  const [draft] = useState(() => scope ? countDraft({ ...scope, timezone, now: clock() }) : null);
+  const [kept] = useState(() => draft?.read() || null);
+  const okUnit = (k, id) => { const p = byProduct[k.split("|")[0]]; return !!p && profilesFor(p).some(u => u.id === id); };
+  const [values, setValues] = useState(() => keptNumbers(kept?.values, Object.keys(startUnits)));
+  const [units, setUnits] = useState(() => ({ ...startUnits, ...keptUnits(kept?.units, startUnits, okUnit) }));
+  const [note, setNote] = useState(() => keptText(kept?.note)), [review, setReview] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState(""), [saved, setSaved] = useState(false);
   const attempt = useRef(null);
+  // Only what was typed is kept: boxes left blank stay out of the draft, so they come back blank.
+  const fields = { values: typed(values), units: Object.fromEntries(Object.entries(units).filter(([k, v]) => v !== startUnits[k])), note };
+  const written = useRef(JSON.stringify(kept)), snapshot = JSON.stringify(fields);
+  const [restored] = useState(() => !!kept && (Object.keys(fields.values).length > 0 || !!fields.note));
+  useEffect(() => {
+    if (!draft || saved || snapshot === written.current) return;
+    written.current = snapshot;
+    if (!Object.keys(fields.values).length && !Object.keys(fields.units).length && !fields.note) draft.clear(); else draft.write(fields, clock());
+  }, [snapshot]); // eslint-disable-line react-hooks/exhaustive-deps
   const value = (id, zone) => values[`${id}|${zone}`] ?? "";
   const unit = (id, zone) => units[`${id}|${zone}`] ?? "";
   const unitName = id => setup.profiles.find(u => u.id === id)?.source_unit || "";
@@ -94,7 +111,7 @@ export function ZoneCountForm({ setup, track, onPreview, onSave, now }) {
   async function save() {
     if (!attempt.current) attempt.current = { key: crypto.randomUUID(), body: { body: review.body, expected_review_hash: review.result.reviewHash, reviewed: true } };
     setBusy(true); setError("");
-    try { const r = await onSave(attempt.current.body, attempt.current.key); if (!r?.event?.id) throw new Error("The count was not confirmed. Retry the same save."); setSaved(true); }
+    try { const r = await onSave(attempt.current.body, attempt.current.key); if (!r?.event?.id) throw new Error("The count was not confirmed. Retry the same save."); draft?.clear(); setSaved(true); }
     catch (e) { if ([409, 422].includes(e?.response?.status)) { attempt.current = null; setReview(null); } setError(detail(e)); }
     finally { setBusy(false); }
   }
@@ -102,6 +119,7 @@ export function ZoneCountForm({ setup, track, onPreview, onSave, now }) {
   if (saved) return <p role="status" className={`${cardCls} p-4`}>Evening prep count saved for {review.body.business_date}. Refresh to start another count.</p>;
   return <section className={`${cardCls} p-4 space-y-3`} aria-label="Evening zone count">
     <h3 className="font-semibold">Evening prep count by zone</h3>
+    {restored && <p role="status" className="text-sm text-amber-200">{RESTORED_NOTICE}</p>}
     <p className="text-sm text-slate-400">Walk the zones in order. Enter what is in each zone in the container you count it in (buckets in back, pans on the line), 0 if it is empty. Items in more than one zone are added up for you. Time and date are taken when you save ({timezone}).</p>
     {!!missing.length && <p role="alert">Not in any zone yet: {missing.map(p => p.name).join(", ")}. Add them in the zone setup before counting.</p>}
     <fieldset disabled={busy || !!attempt.current} className="space-y-3">
@@ -128,7 +146,10 @@ export function ZoneCountForm({ setup, track, onPreview, onSave, now }) {
 
 // staff: a night manager signed in with name + PIN. They count and save with their own sign-in; zones
 // stay a manager's job.
-export function EveningZoneCount({ rid, track, staff = false }) {
+export function EveningZoneCount({ rid, track, staff = false, now }) {
+  // Whose typed count this is, fixed while the screen is open; a new sign-in opens a new screen.
+  const [owner] = useState(() => draftOwner(staff));
+  const draft = flow => owner ? { rid, owner, flow } : null;
   const [setup, setSetup] = useState(null), [error, setError] = useState(""), [epoch, setEpoch] = useState(0), [editing, setEditing] = useState(false);
   const read = staff ? api.staffNightCountSetup : api.nativePrepObservationSetup;
   const onPreview = b => staff ? api.staffNightCountPreview(rid, b) : api.previewNativePrepObservation(rid, "count", b);
@@ -155,8 +176,8 @@ export function EveningZoneCount({ rid, track, staff = false }) {
   const flowCount = (f, n) => <section key={f} className="space-y-2" aria-label={`Nightly count: ${prepTrackLabel(f)}`}>
     <h3 className="font-semibold text-lg">{n + 1} of {flows.length}: {prepTrackLabel(f)}</h3>
     {f === "bulk" && sheetReady
-      ? <BulkCountSheet key={`${setup.zoneLayout.header.id}:${epoch}`} code={code} setup={setup} onPreview={onPreview} onSave={onSave} />
-      : <ZoneCountForm key={`${setup.zoneLayout.header.id}:${f}:${epoch}`} setup={setup} track={f} onPreview={onPreview} onSave={onSave} />}
+      ? <BulkCountSheet key={`${setup.zoneLayout.header.id}:${epoch}`} code={code} setup={setup} onPreview={onPreview} onSave={onSave} now={now} draft={draft(`sheet:${track}:${f}`)} />
+      : <ZoneCountForm key={`${setup.zoneLayout.header.id}:${f}:${epoch}`} setup={setup} track={f} onPreview={onPreview} onSave={onSave} now={now} draft={draft(`zones:${track}:${f}`)} />}
   </section>;
   return <div className="space-y-4" data-testid="evening-zone-count">
     {code && bulk && !bulkSheetShown && <div className="flex justify-end"><button type="button" className={btnGhost} onClick={() => window.print()}>Print paper backup</button><PrintableCountSheet code={code} setup={setup} /></div>}
@@ -170,8 +191,8 @@ export function EveningZoneCount({ rid, track, staff = false }) {
             {flows.map(flowCount)}
           </> : <p>No prepared items are planned on any flow here yet, so there is nothing to count.</p>)
           : sheet
-          ? <BulkCountSheet key={`${setup.zoneLayout.header.id}:${epoch}`} code={code} setup={setup} onPreview={onPreview} onSave={onSave} />
-          : <ZoneCountForm key={`${setup.zoneLayout.header.id}:${one}:${epoch}`} setup={setup} track={one} onPreview={onPreview} onSave={onSave} />}
+          ? <BulkCountSheet key={`${setup.zoneLayout.header.id}:${epoch}`} code={code} setup={setup} onPreview={onPreview} onSave={onSave} now={now} draft={draft(`sheet:${track || "store"}`)} />
+          : <ZoneCountForm key={`${setup.zoneLayout.header.id}:${one}:${epoch}`} setup={setup} track={one} onPreview={onPreview} onSave={onSave} now={now} draft={draft(`zones:${track || "store"}`)} />}
       </>}
   </div>;
 }

@@ -1,8 +1,9 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Field, cardCls, inpCls, btnAcc, btnGhost } from "./common";
 import { locationTotal } from "../lib/overviewDecimal";
 import { DEFAULT_TIMEZONE, countStamp, lineUnit, remember, remembered, tabletInput } from "../lib/zoneCount";
 import { COUNT_TIMES, STORE_TITLES, hasUnit, matchSheet, paperLabels, sheetColumn, startUnit } from "../lib/bulkCountSheet";
+import { RESTORED_NOTICE, countDraft, keptChoice, keptNumbers, keptText, keptUnits, typed } from "../lib/countDraft";
 
 // The nightly Bulk count on a tablet, laid out like the Dec 17 paper sheet (Jeff 2026-12-20):
 // sections in paper order; for each item the full bulk backup containers, the partial one
@@ -18,7 +19,9 @@ const HOW = "Count after the line is broken down. Write a number in every box, 0
 const PIECES = { BRT: " Steaks and chops: count every piece in the walk-in and on the line, and write one total. Never write pans.", RUD: " Pulled pork on the line: count 5-oz portions." };
 const HOW_END = " Oldest made = made date on the oldest label. Check Low? if it won't last to the next delivery.";
 
-export function BulkCountSheet({ code, setup, onPreview, onSave, now }) {
+// draft ({ rid, owner, flow }): keep every box as typed on this tablet until the count is saved
+// (lib/countDraft.js), so an ended sign-in or a reload doesn't lose it.
+export function BulkCountSheet({ code, setup, onPreview, onSave, now, draft: scope }) {
   const layout = setup.zoneLayout, timezone = setup.policy?.timezone_name || DEFAULT_TIMEZONE;
   const zones = Object.fromEntries(layout.zones.map(z => [z.zone_code, z]));
   const where = id => layout.zones.filter(z => z.product_ids.includes(id)).map(z => z.zone_code);
@@ -36,12 +39,33 @@ export function BulkCountSheet({ code, setup, onPreview, onSave, now }) {
     const column = sheetColumn(zones[zone]?.name);
     return startUnit(own, column === "line" ? line?.panUnits : column ? line?.bulkUnits : []);
   };
-  const [values, setValues] = useState({}), [parts, setParts] = useState({}), [oldest, setOldest] = useState({}), [low, setLow] = useState({});
-  const [units, setUnits] = useState(() => Object.fromEntries([...sheetLines.map(l => [l.product, l]), ...others.map(p => [p, null])]
+  const clock = () => now?.() || new Date();
+  const [startUnits] = useState(() => Object.fromEntries([...sheetLines.map(l => [l.product, l]), ...others.map(p => [p, null])]
     .flatMap(([p, line]) => where(p.product_id).map(z => [`${p.product_id}|${z}`, start(p, z, line)]))));
-  const [countedBy, setCountedBy] = useState(""), [when, setWhen] = useState(""), [thrown, setThrown] = useState(""), [notes, setNotes] = useState("");
+  const [draft] = useState(() => scope ? countDraft({ ...scope, timezone, now: clock() }) : null);
+  const [kept] = useState(() => draft?.read() || null);
+  const ids = products.map(p => p.product_id), okUnit = (k, id) => setup.profiles.some(u => u.id === id && products.some(p => p.id === u.product_version_id && p.product_id === k.split("|")[0]));
+  const [values, setValues] = useState(() => keptNumbers(kept?.values, Object.keys(startUnits)));
+  const [parts, setParts] = useState(() => keptChoice(kept?.parts, ids, PARTS.map(([v]) => v)));
+  const [oldest, setOldest] = useState(() => Object.fromEntries(ids.filter(id => keptText(kept?.oldest?.[id], 20)).map(id => [id, keptText(kept.oldest[id], 20)])));
+  const [low, setLow] = useState(() => Object.fromEntries(ids.filter(id => kept?.low?.[id] === true).map(id => [id, true])));
+  const [units, setUnits] = useState(() => ({ ...startUnits, ...keptUnits(kept?.units, startUnits, okUnit) }));
+  const [countedBy, setCountedBy] = useState(() => keptText(kept?.countedBy)), [when, setWhen] = useState(() => COUNT_TIMES.includes(kept?.when) ? kept.when : "");
+  const [thrown, setThrown] = useState(() => keptText(kept?.thrown)), [notes, setNotes] = useState(() => keptText(kept?.notes));
   const [review, setReview] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState(""), [saved, setSaved] = useState(false);
   const attempt = useRef(null);
+  // Only what was typed is kept: boxes left blank stay out of the draft, so they come back blank.
+  const fields = { values: typed(values), parts: Object.fromEntries(Object.entries(parts).filter(([, v]) => v !== "0")), oldest: typed(oldest), low: typed(low),
+    units: Object.fromEntries(Object.entries(units).filter(([k, v]) => v !== startUnits[k])), countedBy, when, thrown, notes };
+  const written = useRef(JSON.stringify(kept)), snapshot = JSON.stringify(fields);
+  const empty = f => !Object.keys(f.values).length && !Object.keys(f.parts).length && !Object.keys(f.oldest).length && !Object.keys(f.low).length
+    && !Object.keys(f.units).length && !f.countedBy && !f.when && !f.thrown && !f.notes;
+  const [restored] = useState(() => !!kept && !empty({ ...fields, units: {} }));
+  useEffect(() => {
+    if (!draft || saved || snapshot === written.current) return;
+    written.current = snapshot;
+    if (empty(fields)) draft.clear(); else draft.write(fields, clock());
+  }, [snapshot]); // eslint-disable-line react-hooks/exhaustive-deps
   const key = (id, zone) => `${id}|${zone}`;
   const value = (id, zone) => values[key(id, zone)] ?? "";
   const unit = (id, zone) => units[key(id, zone)] ?? "";
@@ -89,7 +113,7 @@ export function BulkCountSheet({ code, setup, onPreview, onSave, now }) {
   async function save() {
     if (!attempt.current) attempt.current = { key: crypto.randomUUID(), body: { body: review.body, expected_review_hash: review.result.reviewHash, reviewed: true } };
     setBusy(true); setError("");
-    try { const r = await onSave(attempt.current.body, attempt.current.key); if (!r?.event?.id) throw new Error("The count was not confirmed. Retry the same save."); setSaved(true); }
+    try { const r = await onSave(attempt.current.body, attempt.current.key); if (!r?.event?.id) throw new Error("The count was not confirmed. Retry the same save."); draft?.clear(); setSaved(true); }
     catch (e) { if ([409, 422].includes(e?.response?.status)) { attempt.current = null; setReview(null); } setError(detail(e)); }
     finally { setBusy(false); }
   }
@@ -109,6 +133,7 @@ export function BulkCountSheet({ code, setup, onPreview, onSave, now }) {
       <h3 className="font-bold text-lg">{STORE_TITLES[code]} | BULK PREP COUNT</h3>
       <button type="button" className={btnGhost} onClick={() => window.print()}>Print paper backup</button>
     </div>
+    {restored && <p role="status" className="text-sm text-amber-200">{RESTORED_NOTICE}</p>}
     <fieldset disabled={busy || !!attempt.current} className="space-y-4">
       <div className="grid md:grid-cols-2 gap-3">
         <Field label="Counted by"><input aria-label="Counted by" className={tabletInput} value={countedBy} onChange={e => { reset(); setCountedBy(e.target.value); }} /></Field>
