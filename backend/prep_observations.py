@@ -389,6 +389,29 @@ async def tracks(conn, store):
     return {r['product_id']: r['track'] for r in rows if r['product_id'] not in copies}
 
 
+async def second_look(conn, store):
+    """What the count screen compares a typed amount with before asking for a second look, in base units:
+    each item's latest saved count, and the larger of its two pars. Items with neither are left out, and
+    nothing here is ever filled in as a count."""
+    last = await conn.fetch('''SELECT DISTINCT ON (c.product_id) c.product_id::text AS product_id, o.business_date, c.base_quantity
+        FROM prep_inventory.count_observations c JOIN prep_inventory.observations o ON o.id=c.event_id
+        WHERE o.store_id=$1 AND o.purpose='count' AND o.kind<>'void' AND NOT EXISTS(SELECT 1 FROM prep_inventory.observations x WHERE x.predecessor_id=o.id)
+        ORDER BY c.product_id, o.performed_at DESC, o.id''', store)
+    pars = {}
+    if await conn.fetchval("SELECT to_regclass('prep_inventory.planning_versions') IS NOT NULL"):
+        import prep_day_tasks as day_tasks, prep_planning as planning  # both build on this module
+        mode = await planning.bulk_par_mode(conn, store)
+        for plan in map(dict, await conn.fetch('''SELECT v.*, u.base_units_per_source_unit AS factor FROM (SELECT DISTINCT ON (product_id) * FROM prep_inventory.planning_versions
+                WHERE store_id=$1 ORDER BY product_id, revision DESC) v JOIN prep_inventory.unit_profiles u ON u.id=v.unit_profile_id
+                WHERE v.active AND v.schedule='daily' ''', store)):
+            # A Tuesday and a Friday: a Bulk item's par depends on the run it covers.
+            days = (date(2026, 1, 6), date(2026, 1, 9)) if plan['track'] == 'bulk' else ()
+            each = [day_tasks.bulk_run_target(plan, d, mode) for d in days] or [plan['weekday_par'], plan['weekend_par']]
+            known = [Decimal(x) for x in each if x is not None]
+            if known: pars[str(plan['product_id'])] = mapping.times(max(known), plan['factor'])
+    return {'lastCounts': {r['product_id']: {'business_date': r['business_date'], 'base_quantity': r['base_quantity']} for r in last}, 'pars': pars}
+
+
 async def persist(conn, store, plan, key, digest, actor):
     p = plan['review']; ident = uuid4()
     def uid(value): return UUID(value) if value else None
@@ -429,14 +452,14 @@ async def setup(conn, store):
                    'lots': batch['lots'], 'policy': batch['policy'], 'events': [dict(x) for x in events],
                    'zoneLayout': await count_zones.get_layout(conn, store) if zoned else None,
                    'proposedZoneLayout': await count_zones.proposed_layout(conn, store) if zoned else None,
-                   'tracks': await tracks(conn, store),
+                   'tracks': await tracks(conn, store), **await second_look(conn, store),
                    'scope': 'Full prepared inventory; purchased items excluded', 'countBehavior': 'Observation only; no balance reset',
                    'cost': {'status': 'not_calculated', 'amount': None}})
 
 
 # What the nightly count sheet reads. A night manager's name + PIN session (actor 'member:<id>', see
-# staff_login.night_count_request) gets only this, never the observation journal, lots or raw items.
-COUNT_SHEET = ('products', 'profiles', 'policy', 'zoneLayout', 'proposedZoneLayout', 'tracks', 'scope', 'countBehavior')
+# staff_login.night_count_request) gets only this (with each item's last count and par, for the second look), never the observation journal, lots or raw items.
+COUNT_SHEET = ('products', 'profiles', 'policy', 'zoneLayout', 'proposedZoneLayout', 'tracks', 'lastCounts', 'pars', 'scope', 'countBehavior')
 
 
 def count_sheet_view(full):

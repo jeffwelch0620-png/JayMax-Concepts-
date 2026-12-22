@@ -73,6 +73,7 @@ DATABASE_CASES = (
  ('bulk_quick_count','QuickCountDatabaseTests','test_a_requesting_store_counts_spot_requests_on_their_way'),
  ('bulk_quick_count','QuickCountDatabaseTests','test_database_refuses_incomplete_or_changed_quick_counts'),
  ('bulk_supply','BulkFlowCountTests','test_an_item_that_could_not_be_counted_saves_without_a_line'),
+ ('bulk_supply','BulkFlowCountTests','test_the_count_sheet_reads_the_last_count_and_par_for_a_second_look'),
  ('bulk_supply','BulkFlowCountTests','test_only_an_item_on_the_count_can_be_marked_not_counted'),
  ('bulk_supply','BulkFlowCountTests','test_one_item_that_could_not_be_counted_does_not_hold_the_request'),
  ('bulk_prep_sheet','BulkPrepSheetDatabaseTests','test_sheet_lists_both_stores_with_par_on_hand_need_and_batches'),

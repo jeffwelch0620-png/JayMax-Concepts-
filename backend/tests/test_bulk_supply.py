@@ -346,6 +346,20 @@ class BulkFlowCountTests(BulkSupplyDatabaseTests):
         moved = await self.catalog.post(path, json=change | {'replacement': body | {'not_counted': [skipped[0] | {'reason': 'not_reached'}]}})
         self.assertEqual(moved.status_code, 422, moved.text)
 
+    async def test_the_count_sheet_reads_the_last_count_and_par_for_a_second_look(self):
+        url = '/api/pg/purchases/berts/prep-observations/setup'
+        first = (await self.catalog.get(url)).json()
+        self.assertEqual(first['lastCounts'], {})
+        plan = self.maker_plan; factor = D(self.u['base_units_per_source_unit'])
+        self.assertEqual(D(first['pars'][self.p['product_id']]), max(D(plan['weekday_par']), D(plan['weekend_par'])) * factor)
+        await self.save_count(self.flow_body(stamp='2026-10-07T22:00:00-04:00'))
+        body = self.flow_body(); body['lines'][0]['quantity'] = '3'
+        await self.save_count(body)
+        # The latest one, in base units, with its night; another store's count is never read here.
+        last = (await self.catalog.get(url)).json()['lastCounts'][self.p['product_id']]
+        self.assertEqual((last['business_date'], D(last['base_quantity'])), ('2026-10-08', D(3) * factor))
+        self.assertEqual((await self.catalog.get(url.replace('berts', 'rudds'))).json()['lastCounts'], {})
+
     async def test_only_an_item_on_the_count_can_be_marked_not_counted(self):
         second = await self.copy_to_rudds('5', store='rudds', identity='second-sauce', name='Second sauce')
         away = await self.catalog.post('/api/pg/purchases/berts/prep-observations/count/preview',
