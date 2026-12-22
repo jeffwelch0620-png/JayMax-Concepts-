@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
 import * as api from "../lib/api";
 import { bulkDayGroupLabel } from "../lib/prepTracks";
+import { todayISO } from "../lib/calc";
 import { storeMark } from "../theme/storeMark";
+import { CountMissed } from "./CountMissed";
 import { ManifestButton, hasManifest, nextRunDate, storeName } from "./BulkSupply";
 import { PrintablePrepSheet, batchesText, clean, decimal, detail, dropSave, inBatches, madeText, onHandText, pendingSave, pieces, plain, prepareOwnMade, refused, shown, signOffBody } from "./BulkPrepSheet";
 
@@ -61,7 +63,7 @@ function math(l) {
 }
 
 // saved: what is already recorded for this line, so only the rest is left to make.
-function Line({ l, saved, value, onValue, reason, onReason, onDone, busy, saving, error, showMath, waiting }) {
+function Line({ l, saved, value, onValue, reason, onReason, onDone, onCount, busy, saving, error, showMath, waiting }) {
   const plan = planOf(l) == null ? null : Math.max(0, planOf(l) - saved), name = `${l.name} for ${storeName(l.store_id)}`, n = Number(value), typedOk = decimal(value), short = plan != null && typedOk && n < plan;
   const [open, setOpen] = useState(false), [other, setOther] = useState(null), equation = math(l), own = l.ordinal == null;
   // This kitchen's own record is production, so there has to be some; another store's line can be 0.
@@ -72,6 +74,7 @@ function Line({ l, saved, value, onValue, reason, onReason, onDone, busy, saving
           <span className="text-sm font-bold rounded-full px-3 py-1 text-jm-on-accent" style={{ background: storeMark(l.store_id) }}>{storeName(l.store_id)}</span></div>
         {l.issue ? <p role="alert" className="text-base font-semibold text-jm-warn mt-1">{l.issue}</p>
           : <p className="text-lg text-jm-ink">Make <strong className="text-[40px] leading-none text-jm-ink-strong" data-testid="to-make">{plain(plan)}</strong> {saved > 0 ? "more " : ""}{unitWord(l, plan)}{saved > 0 ? `. ${madeText(l, saved)} already saved.` : ""}</p>}
+        {onCount && <button type="button" className={`${alt} mt-2`} aria-label={`Count ${l.name} now`} disabled={busy || waiting} onClick={onCount}>Count it now</button>}
         {!!equation && !showMath && <button type="button" className="min-h-[44px] text-base font-semibold text-jm-accent underline" aria-expanded={open} onClick={() => setOpen(!open)}>Why {plain(l.batches) ?? "this"}?</button>}</div>
       {!blocked && <div className="flex flex-wrap items-center gap-3"><Stepper value={value} by={step(l)} name={`Made ${name}`} disabled={busy || waiting} onChange={v => { onReason(""); setOther(null); onValue(v); }} />
         {waiting ? <button type="button" className={go} disabled={busy} onClick={onDone}>Try the same save again</button>
@@ -89,14 +92,17 @@ function Line({ l, saved, value, onValue, reason, onReason, onDone, busy, saving
 }
 
 export function BulkPrepSheetNew({ rid, initialDay }) {
-  const [day, setDay] = useState(() => initialDay || nextRunDate()), [data, setData] = useState(null), [progress, setProgress] = useState(null), [error, setError] = useState(""), [epoch, setEpoch] = useState(0);
+  const [day, setDay] = useState(() => initialDay || nextRunDate()), [data, setData] = useState(null), [progress, setProgress] = useState(null), [error, setError] = useState(""), [epoch, setEpoch] = useState(0), [counting, setCounting] = useState(null);
   useEffect(() => {
     let live = true; setError(""); setData(null); setProgress(null);
     Promise.all([api.bulkPrepSheet(rid, day), Promise.resolve().then(() => api.prepProgress(rid, day, "bulk")).catch(() => ({ failed: true }))])
       .then(([sheet, made]) => { if (live) { setProgress(made); setData(sheet); } }).catch(e => live && setError(detail(e)));
     return () => { live = false; };
   }, [rid, day, epoch]);
-  return <div className="space-y-4" data-testid="bulk-sheet-new">
+  // The sheet stays underneath while a missed item is counted, so nothing typed on it is lost if they go back.
+  return <>
+   {counting && <CountMissed rid={rid} eventId={counting} onClose={saved => { setCounting(null); if (saved) setEpoch(n => n + 1); }} />}
+   <div className="space-y-4" data-testid="bulk-sheet-new" hidden={!!counting}>
     <div className="flex flex-wrap justify-between items-end gap-3">
       <div><h3 className="font-display text-3xl font-bold text-jm-ink-strong">Bulk prep sheet</h3><p className="text-base text-jm-ink-2" aria-label="Bulk par group">{bulkDayGroupLabel(day)}</p></div>
       <div className="flex flex-wrap gap-2 items-center"><input aria-label="Bulk run date" type="date" className={`${box} min-h-[52px]`} value={day} onChange={e => e.target.value && setDay(e.target.value)} />
@@ -104,12 +110,13 @@ export function BulkPrepSheetNew({ rid, initialDay }) {
     </div>
     {error && <p role="alert" className={`${card} p-4 text-base font-semibold text-jm-bad`}>{error}</p>}
     {!data && !error && <p role="status">Loading the Bulk prep sheet…</p>}
-    {data && <Sheet key={`${day}:${epoch}`} rid={rid} day={day} data={data} progress={progress} onSent={() => setEpoch(n => n + 1)} />}
+    {data && <Sheet key={`${day}:${epoch}`} rid={rid} day={day} data={data} progress={progress} onSent={() => setEpoch(n => n + 1)} onCount={day === todayISO() ? setCounting : null} />}
     {data && <PrintablePrepSheet data={data} />}
-  </div>;
+   </div>
+  </>;
 }
 
-function Sheet({ rid, day, data, progress, onSent }) {
+function Sheet({ rid, day, data, progress, onSent, onCount }) {
   const own = data.sections.find(s => s.kind === "own"), share = data.sections.find(s => s.kind === "made_for") || null, request = share?.request || null, sendable = request?.status === "requested";
   const ownLines = own?.lines || [], theirs = share?.lines || [], lines = [...ownLines, ...theirs], owner = share ? storeName(share.store_id) : "", here = storeName(data.store_id);
   const who = api.currentSession?.()?.user?.name || "the signed-in manager";
@@ -222,6 +229,7 @@ function Sheet({ rid, day, data, progress, onSent }) {
     <div className="flex flex-wrap justify-between items-center gap-3"><h4 className="font-display text-2xl font-bold text-jm-ink-strong">{todo.length ? `${todo.length} left to make` : lines.length ? "All done" : "Nothing on this run"}</h4>
       <button type="button" className={alt} aria-pressed={allMath} onClick={() => setAllMath(!allMath)}>{allMath ? "Hide the math" : "Show the math"}</button></div>
     {todo.map(l => isOwn(l) || sendable ? <Line key={id(l)} l={l} value={pending[l.product_id] && isOwn(l) ? pending[l.product_id].made : value(l)} onValue={v => put(setValues, l, v)} reason={reasons[id(l)] || ""} onReason={v => put(setReasons, l, v)} onDone={() => finish(l)}
+      onCount={onCount && isOwn(l) && l.not_counted_reason && own?.count?.id && !(recorded[l.product_id] > 0) ? () => onCount(own.count.id) : null}
       saved={isOwn(l) ? recorded[l.product_id] || 0 : 0} busy={!!busy} saving={busy === id(l)} waiting={isOwn(l) && !!pending[l.product_id] && busy !== id(l)} error={errors[id(l)]} showMath={allMath} /> : null)}
     <label className={`${card} p-4 block text-base font-semibold text-jm-ink-strong`}>Run note (staffing, equipment, deliveries)<textarea aria-label="Run note" rows={2} maxLength={500} className={`${box} w-full mt-1 font-normal`} value={note} onChange={e => { reset(); setNote(e.target.value); }} placeholder="Goes with each line saved after you write it" /></label>
     {!!finished.length && <div className={`${card} p-4`} aria-label="Done"><h4 className="font-display text-xl font-bold text-jm-ink-strong mb-2">{finished.length} done</h4>

@@ -26,7 +26,7 @@ const small = "min-h-[48px] rounded-xl px-4 text-base font-semibold bg-jm-surfac
 const box = "w-full rounded-xl border border-jm-line-strong bg-jm-field text-jm-ink-strong text-base p-3";
 const flat = map => Object.fromEntries(Object.entries(map).filter(([, v]) => v === true));
 
-export function NightCountPart({ rid, setup, flow, by, scope, active, wasSaved, onPreview, onSave, onProgress, onNext, nextLabel, now }) {
+export function NightCountPart({ rid, setup, flow, by, scope, active, wasSaved, onPreview, onSave, onProgress, onNext, nextLabel, now, later = false }) {
   const timezone = setup.policy?.timezone_name || DEFAULT_TIMEZONE;
   const clock = () => now?.() || new Date();
   const count = useMemo(() => buildCount({ code: STORE_CODES[rid], flow, setup }), [rid, flow, setup]);
@@ -121,14 +121,14 @@ export function NightCountPart({ rid, setup, flow, by, scope, active, wasSaved, 
     setError("");
     if (left.length) { setMissed(true); const l = left[0], open = l.boxes.find(b => !answered(l, entries, b)); if (open) pick(open.key); else { setNoPlace(l.id); setView("count"); } return; }
     if (toCheck.length) { check(toCheck[0]); return; }
-    if (!counted) { setError("At least one item needs a number before this can be saved. Tell a manager if nothing can be counted tonight."); return; }
+    if (!counted) { setError(`At least one item needs a number before this can be saved.${later ? "" : " Tell a manager if nothing can be counted tonight."}`); return; }
     setBusy(true);
     try {
       // The same tap checks the totals with the server and saves them. A lost reply is retried with
       // exactly the same count and key, so a second tap never makes a second count.
       if (!attempt.current) {
-        const body = toBody({ count, entries, timezone, now: clock(), by, extras: { oldest, low, thrown, notes } });
-        if (body.note.length > 2000) throw new Error("Shorten the thrown out and notes boxes; together they can hold about 1,900 characters.");
+        const body = toBody({ count, entries, timezone, now: clock(), by, extras: { oldest, low, thrown, notes, ...(later ? { what: "Counted the next morning" } : {}) } });
+        if (body.note.length > (later ? 1500 : 2000)) throw new Error(`Shorten the thrown out and notes boxes; together they can hold about ${later ? "1,400" : "1,900"} characters.`);
         const checked = await onPreview(body);
         attempt.current = { key: crypto.randomUUID(), body: { body, expected_review_hash: checked.reviewHash, reviewed: true } };
       }
@@ -157,11 +157,11 @@ export function NightCountPart({ rid, setup, flow, by, scope, active, wasSaved, 
   const amounts = l => l.boxes.map(b => `${b.label}: ${amountText(entries, b.key)} ${unitOf(l, entries, b)?.source_unit || ""}`).join(" · ");
 
   if (saved) return <section hidden={!active} className={`${card} p-5 space-y-3`} aria-label={`${partName(flow)} count saved`}>
-    <h3 className="font-display text-2xl font-bold text-jm-ok">{partName(flow)} count saved</h3>
+    <h3 className="font-display text-2xl font-bold text-jm-ok">{later ? "Added to last night's count" : `${partName(flow)} count saved`}</h3>
     <p className="text-base">{saved.at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZone: timezone })}, by {by}. {saved.counted} counted, {saved.cant.length} can't count.</p>
     {saved.cant.map(name => <p key={name} className="text-base border-t border-jm-line pt-2"><b>{name}</b>: the prep sheet will say to check it first.</p>)}
     {onNext && <button type="button" className={big} onClick={onNext}>{nextLabel}</button>}
-    <button type="button" className={plain} onClick={() => { setSaved(null); setView("review"); }}>Fix a number</button>
+    {!later && <button type="button" className={plain} onClick={() => { setSaved(null); setView("review"); }}>Fix a number</button>}
   </section>;
 
   const row = r => {
@@ -247,7 +247,7 @@ export function NightCountPart({ rid, setup, flow, by, scope, active, wasSaved, 
       </div>
       : <div className="space-y-3">
         <div className={`${card} p-4`}>
-          <h3 className="font-display text-2xl font-bold text-jm-ink-strong">{left.length ? `${plural(left.length, "line")} left` : toCheck.length ? `${plural(toCheck.length, "number")} to check` : `Ready to save ${partName(flow)}`}</h3>
+          <h3 className="font-display text-2xl font-bold text-jm-ink-strong">{left.length ? `${plural(left.length, "line")} left` : toCheck.length ? `${plural(toCheck.length, "number")} to check` : later ? "Ready to save" : `Ready to save ${partName(flow)}`}</h3>
           <p className="text-base text-jm-ink-2 mb-3">{counted} counted + {cant.length} can't count + {left.length} not reached = {lines.length}</p>
           {left.map(l => item(l, "Not reached yet", "Count", () => { const b = l.boxes.find(x => !answered(l, entries, x)); if (b) pick(b.key); else { setNoPlace(l.id); setView("count"); } }))}
           {toCheck.map(([l, q]) => item(l, amounts(l), "Check", () => check([l, q])))}
@@ -258,7 +258,7 @@ export function NightCountPart({ rid, setup, flow, by, scope, active, wasSaved, 
           <label className="block text-base font-semibold text-jm-ink-strong">Thrown out (item, amount, made date, why)<textarea aria-label="Thrown out" rows={2} className={`${box} mt-1 font-normal`} value={thrown} onChange={e => { changed(); setThrown(e.target.value); }} /></label>
           <label className="block text-base font-semibold text-jm-ink-strong">Anything prep should know<textarea aria-label="Notes for prep" rows={2} className={`${box} mt-1 font-normal`} value={notes} onChange={e => { changed(); setNotes(e.target.value); }} /></label>
           {error && <p role="alert" className="rounded-xl bg-jm-bad-soft text-jm-bad font-semibold p-3">{error}</p>}
-          <button type="button" className={big} disabled={busy} onClick={save}>{busy ? "Saving…" : left.length ? "Go to the first line left" : toCheck.length ? "Check the first number" : attempt.current ? `Save ${partName(flow)} count again` : `Save ${partName(flow)} count`}</button>
+          <button type="button" className={big} disabled={busy} onClick={save}>{busy ? "Saving…" : left.length ? "Go to the first line left" : toCheck.length ? "Check the first number" : `Save ${later ? "to last night's count" : `${partName(flow)} count`}${attempt.current ? " again" : ""}`}</button>
         </div>
       </div>}
    </fieldset>

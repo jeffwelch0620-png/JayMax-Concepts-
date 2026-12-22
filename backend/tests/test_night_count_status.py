@@ -37,10 +37,10 @@ class NightCountStatusDatabaseTests(day.PrepDayTaskTests):
         r = await self.status(store, night); self.assertEqual(r.status_code, 200, r.text)
         return {f['track']: f for f in r.json()['flows']}
 
-    async def count(self, track=None, at='22:00', by='tester', kind='initial', predecessor=None, lines=0, store='berts', night=NIGHT, not_counted=None):
+    async def count(self, track=None, at='22:00', by='tester', kind='initial', predecessor=None, lines=0, store='berts', night=NIGHT, not_counted=None, later=None):
         """A nightly count written directly, as a night manager's session or a manager would save it (lines: 0 or 1, the fixture has one item)."""
         event = uuid4()
-        body = {**({'body': {'track': track}} if track else {}), **({'not_counted': not_counted} if not_counted else {})}
+        body = {**({'body': {'track': track}} if track else {}), **({'not_counted': not_counted} if not_counted else {}), **({'counted_later': later} if later else {})}
         async with self.pool.acquire() as c, c.transaction():
             await c.execute('SET LOCAL session_replication_role = replica')
             prior = await c.fetchrow('SELECT root_id, revision FROM prep_inventory.observations WHERE id=$1', predecessor) if predecessor else None
@@ -91,8 +91,17 @@ class NightCountStatusDatabaseTests(day.PrepDayTaskTests):
         await self.count('daily', lines=1, not_counted=[{'product_id': 'x', 'product_version_id': 'y', 'name': 'Invented sauce', 'reason': 'not_found'}])
         await self.count('bulk', at='22:10')
         flows = await self.read()
-        self.assertEqual(flows['daily']['count']['not_counted'], [{'name': 'Invented sauce', 'reason': 'not_found'}])
+        self.assertEqual(flows['daily']['count']['not_counted'], [{'product_id': 'x', 'name': 'Invented sauce', 'reason': 'not_found'}])
         self.assertEqual(flows['bulk']['count']['not_counted'], [])
+
+    async def test_a_missed_item_counted_the_next_morning_leaves_the_closers_name(self):
+        member = await self.member('Invented Night Lead')
+        first = await self.count('daily', by=f'member:{member}', lines=1, not_counted=[{'product_id': 'x', 'product_version_id': 'y', 'name': 'Invented sauce', 'reason': 'not_found'}])
+        await self.count('daily', kind='replacement', predecessor=first, lines=1, by='tester',
+                         later=[{'product_id': 'x', 'name': 'Invented sauce', 'counted_at': '2026-10-08T06:10:00-04:00', 'was': 'not_found'}])
+        count = (await self.read())['daily']['count']
+        self.assertEqual((count['counted_by'], count['not_counted'], count['counted_later']),
+                         ('Invented Night Lead', [], [{'name': 'Invented sauce', 'counted_at': '2026-10-08T06:10:00-04:00'}]))
 
     async def test_superseded_and_void_counts_are_ignored(self):
         first = await self.count(track='daily', at='21:00', lines=1)

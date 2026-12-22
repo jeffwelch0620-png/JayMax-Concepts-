@@ -1,13 +1,14 @@
 """Standalone measured waste and full physical prep counts; Track 1 independent."""
+import json
 import os
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import Header, HTTPException, Request
-from pydantic import AwareDatetime, Field, model_validator
+from pydantic import AwareDatetime, Field, ValidationError, model_validator
 import prep_batches as batches
 import prep_count_zones as count_zones
 import prep_mapping as mapping
@@ -146,6 +147,20 @@ class CorrectionIn(mapping.Strict):
     reviewed: Literal[True]
 
 
+class MissedIn(mapping.Strict):
+    """Numbers taken later for items a saved count names as not counted (Jeff 2026-12-22: count a missed item the
+    next morning without a whole new count). Only the missed items: the rest of the count is the server's."""
+    counted_at: AwareDatetime
+    lines: list[CountLine] = Field(min_length=1, max_length=500)
+    note: str = Field(min_length=1, max_length=1500)
+
+
+class MissedRecordIn(mapping.Strict):
+    missed: MissedIn
+    expected_review_hash: str = Field(pattern=r'^[0-9a-f]{64}$')
+    reviewed: Literal[True]
+
+
 def enabled(): return batches.enabled() and os.getenv('PREP_OBSERVATIONS_ENABLED', 'false').lower() == 'true'
 
 
@@ -163,7 +178,7 @@ async def predecessor(conn, store, purpose, ident):
     return dict(row)
 
 
-async def preview(conn, store, purpose, body=None, old_id=None, change=None, container_fill_id=None):
+async def preview(conn, store, purpose, body=None, old_id=None, change=None, container_fill_id=None, missed=None):
     await ready(conn)
     old = await predecessor(conn, store, purpose, old_id) if old_id else None
     linked = await conn.fetchval("SELECT to_regclass('prep_inventory.container_waste_links') IS NOT NULL")
@@ -255,6 +270,10 @@ async def preview(conn, store, purpose, body=None, old_id=None, change=None, con
                 # The database seals a correction to the original counted scope, so it neither adds a number for
                 # an item that was not counted nor takes one away.
                 kept = old['review_snapshot'].get('not_counted') or []
+                if missed:
+                    # The items counted later join the scope; whatever is still missing keeps its reason.
+                    required = sorted(required + missed['products'])
+                    kept = [x for x in kept if x['product_id'] not in missed['products']]
                 if {(x['product_id'], x['reason']) for x in skipped} - {(x['product_id'], x['reason']) for x in kept}:
                     raise HTTPException(422, 'A count correction keeps the items that were counted; it cannot mark one as not counted')
                 skipped = kept
@@ -265,6 +284,8 @@ async def preview(conn, store, purpose, body=None, old_id=None, change=None, con
             left_out = {x['product_id'] for x in skipped}
             p['scope'] = [x for x in required if x not in left_out]
             if skipped: p['not_counted'] = skipped
+            later = [*((old['review_snapshot'].get('counted_later') or []) if old else []), *(missed['later'] if missed else [])]
+            if later: p['counted_later'] = later
             resolved = []
             layout = await count_zones.get_layout(conn, store, body.zone_layout_id) if body.zone_layout_id else None
             placed = count_zones.placements(layout) if layout else {}
@@ -315,6 +336,64 @@ async def preview(conn, store, purpose, body=None, old_id=None, change=None, con
                 if k in z: z[k] = format(z[k], 'f')
     p = serial(p)
     return {'review': p, 'reviewHash': fingerprint(p).hex()}
+
+
+async def missed_installed(conn):
+    """migrations/20261223_count_missed_items.sql: a correction may add items its count names as not counted."""
+    return bool(await conn.fetchval("""SELECT position('not_counted' in p.prosrc) > 0 FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+        WHERE n.nspname='prep_inventory' AND p.proname='seal_observation'"""))
+
+
+async def missed_change(conn, store, old_id, missed):
+    """A saved count plus numbers for items it names as not counted, as a correction of that count. The count keeps
+    its night, its people and every number it had, so whatever reads last night's count reads this one."""
+    import prep_day_tasks as day_tasks  # builds on this module
+    await ready(conn)
+    if not await missed_installed(conn): raise HTTPException(503, 'Counting a missed item later is awaiting setup')
+    old = await predecessor(conn, store, 'count', old_id)
+    snapshot = old['review_snapshot']; body = CountIn.model_validate_json(json.dumps(snapshot['body'])); zone = ZoneInfo(old['timezone_name'])
+    at = missed.counted_at.astimezone(zone)
+    if missed.counted_at < old['performed_at'] or missed.counted_at > datetime.now(timezone.utc) + timedelta(minutes=5):
+        raise HTTPException(422, 'Use the time the missed item was counted')
+    if at.date() > old['business_date'] + timedelta(days=1):
+        raise HTTPException(409, 'That count is too old to add to. Count the item tonight.')
+    if body.track and (await day_tasks.counts(conn, store, old['business_date'] + timedelta(days=1), body.track))[0]['id'] != old_id:
+        raise HTTPException(409, 'There is a newer count for this part of the night. Refresh and use that one.')
+    waiting = {x['product_id']: x['name'] for x in snapshot.get('not_counted') or []}
+    added = {}
+    for l in missed.lines:
+        product = await mapping.current_product(conn, store, l.product_version_id); ident = str(product['product_id'])
+        if ident not in waiting: raise HTTPException(422, f"{product['name']} already has a number on this count, or isn't on it")
+        if ident in added: raise HTTPException(422, 'Count each prepared identity once')
+        added[ident] = product
+        # What was made or delivered after the count is on the shelf now but was not there last night.
+        if await conn.fetchval('''SELECT EXISTS(SELECT 1 FROM prep_inventory.batch_events e WHERE e.store_id=$1 AND e.product_id=$2 AND e.kind<>'void'
+                AND e.performed_at>$3 AND e.performed_at<=$4 AND NOT EXISTS(SELECT 1 FROM prep_inventory.batch_events n WHERE n.predecessor_id=e.id))''',
+                store, product['product_id'], old['performed_at'], missed.counted_at) or await received_since(conn, store, product['product_id'], old['performed_at']):
+            raise HTTPException(409, f"More {product['name']} was made or delivered since the count, so a number now would count it twice. Count it tonight.")
+    gone = {x['product_version_id'] for x in snapshot['not_counted'] if x['product_id'] in added}
+    left = [n for n in body.not_counted if str(n.product_version_id) not in gone]
+    try: whole = CountIn(**(body.model_dump() | {'lines': [l.model_dump() for l in [*body.lines, *missed.lines]], 'not_counted': [n.model_dump() for n in left]}))
+    except ValidationError: raise HTTPException(422, 'Give the missed item one quantity for each place it is kept, as on the count')
+    names = ', '.join(sorted(p['name'] for p in added.values()))
+    change = ChangeIn(kind='replacement', replacement=whole, reason=f"Counted later ({at:%Y-%m-%d %H:%M}): {names}. {missed.note}"[:2000])
+    return change, {'products': sorted(added), 'later': [{'product_id': k, 'name': added[k]['name'], 'counted_at': at.isoformat(),
+        'was': next(x['reason'] for x in snapshot['not_counted'] if x['product_id'] == k)} for k in sorted(added)]}
+
+
+async def received_since(conn, store, product, since):
+    if not await conn.fetchval("SELECT to_regclass('prep_inventory.bulk_events') IS NOT NULL"): return False
+    return await conn.fetchval('''SELECT EXISTS(SELECT 1 FROM prep_inventory.bulk_events e JOIN prep_inventory.bulk_event_lines x ON x.event_id=e.id
+        JOIN prep_inventory.bulk_request_lines l ON l.request_id=x.request_id AND l.ordinal=x.ordinal
+        WHERE l.store_id=$1 AND l.product_id=$2 AND e.action='accept' AND e.created_at>$3 AND x.base_quantity>0)''', store, product, since)
+
+
+async def request_already_sent(conn, store, event):
+    """Whether the store's Bulk request for the run after this count has gone out: it does not pick up a later number."""
+    if (event['review_snapshot'].get('body') or {}).get('track') not in (None, 'bulk'): return False
+    if not await conn.fetchval("SELECT to_regclass('prep_inventory.bulk_requests') IS NOT NULL"): return False
+    return await conn.fetchval('''SELECT EXISTS(SELECT 1 FROM prep_inventory.bulk_requests r WHERE r.store_id=$1 AND r.run_date=$2 AND r.kind='scheduled'
+        AND NOT EXISTS(SELECT 1 FROM prep_inventory.bulk_events e WHERE e.request_id=r.id AND e.action='cancel'))''', store, event['business_date'] + timedelta(days=1))
 
 
 async def track_products(conn, store, track):
@@ -502,11 +581,23 @@ def install_routes(router, context):
         async with pool.acquire() as conn:
             async with conn.transaction(isolation='repeatable_read', readonly=True): return await preview(conn, store_id, purpose, old_id=event_id, change=body)
 
+    @router.post('/{store_id}/prep-observations/count/{event_id}/missed-preview')
+    async def missed_preview(store_id: str, event_id: UUID, body: MissedIn, request: Request):
+        _, pool = await ctx(request, store_id, True)
+        async with pool.acquire() as conn, conn.transaction(isolation='repeatable_read', readonly=True):
+            change, missed = await missed_change(conn, store_id, event_id, body)
+            plan = await preview(conn, store_id, 'count', old_id=event_id, change=change, missed=missed)
+            return plan | {'requestAlreadySent': await request_already_sent(conn, store_id, await predecessor(conn, store_id, 'count', event_id))}
+
+    @router.post('/{store_id}/prep-observations/count/{event_id}/missed')
+    async def missed_record(store_id: str, event_id: UUID, body: MissedRecordIn, request: Request, idempotency_key: UUID = Header(...)):
+        return await record(request, store_id, 'count', body, idempotency_key, event_id)
+
     async def record(request, store, purpose, body, key, old=None):
         actor, pool = await ctx(request, store, True)
         dumped = body.model_dump(mode='json')
         if not old: dumped['body'] = body_dump(body.body)
-        elif body.change.replacement is not None: dumped['change']['replacement'] = body_dump(body.change.replacement)
+        elif isinstance(body, CorrectionIn) and body.change.replacement is not None: dumped['change']['replacement'] = body_dump(body.change.replacement)
         digest = fingerprint({'body': dumped, 'purpose': purpose, 'predecessor': str(old) if old else None})
         async with pool.acquire() as conn:
             async with conn.transaction():
@@ -516,7 +607,10 @@ def install_routes(router, context):
                 previous = await mapping.replay(conn, 'observations', store, key, digest)
                 if previous: return serial({'event': previous, 'replayed': True})
                 await conn.execute('LOCK TABLE public.items,public.store_items,public.dishes,public.dish_lines,public.prep_items IN SHARE MODE')
-                plan = await preview(conn, store, purpose, body.body if not old else None, old, body.change if old else None)
+                if isinstance(body, MissedRecordIn):
+                    change, missed = await missed_change(conn, store, old, body.missed)
+                    plan = await preview(conn, store, purpose, old_id=old, change=change, missed=missed)
+                else: plan = await preview(conn, store, purpose, body.body if not old else None, old, body.change if old else None)
                 if plan['reviewHash'] != body.expected_review_hash: raise HTTPException(409, 'Observation source/scope changed. Review a fresh preview.')
                 return await persist(conn, store, plan, key, digest, actor)
 

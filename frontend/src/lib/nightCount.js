@@ -62,6 +62,13 @@ export function buildCount({ code, flow, setup }) {
   return { lines, rows, areas: [...new Set(rows.map(r => r.area))], layoutId: layout.header.id, track: byFlow ? flow : null };
 }
 
+// Only the items a saved count names as not counted, for counting them the next morning.
+export function missedSetup(setup, event) {
+  const ids = new Set((event.review_snapshot?.not_counted || []).map(x => x.product_id));
+  return { ...setup, products: setup.products.filter(p => ids.has(p.product_id)),
+    zoneLayout: setup.zoneLayout && { ...setup.zoneLayout, zones: setup.zoneLayout.zones.map(z => ({ ...z, product_ids: z.product_ids.filter(id => ids.has(id)) })) } };
+}
+
 // entries: { values: { boxKey: "2" }, fracs: { boxKey: "0.5" }, units: { boxKey: profileId }, cant: { id: reason } }
 export const filled = (entries, key) => (entries.values[key] ?? "") !== "" || !!entries.fracs[key];
 // The typed amount as an exact decimal string; null while the box is empty.
@@ -126,15 +133,15 @@ export function savedTonight(setup, count, timezone, now) {
 }
 
 export function toBody({ count, entries, timezone, now, by, extras = {} }) {
-  const { oldest = {}, low = {}, thrown = "", notes = "" } = extras;
+  const { oldest = {}, low = {}, thrown = "", notes = "", what = "Nightly count" } = extras;
   const states = count.lines.map(l => [l, lineState(l, entries)]);
   const not_counted = states.filter(([, s]) => s === "cant").map(([l]) => ({ product_version_id: l.versionId, reason: entries.cant[l.id] }));
-  const note = [`Nightly count by ${by}`, thrown.trim() && `Thrown out: ${thrown.trim()}`, notes.trim() && `Notes: ${notes.trim()}`].filter(Boolean).join(" · ");
+  const note = [`${what} by ${by}`, thrown.trim() && `Thrown out: ${thrown.trim()}`, notes.trim() && `Notes: ${notes.trim()}`].filter(Boolean).join(" · ");
   return { ...countStamp(timezone, now), calendar_date_confirmed: true, note, complete_scope_confirmed: true, zone_layout_id: count.layoutId, ...(count.track ? { track: count.track } : {}),
     lines: states.filter(([, s]) => s === "counted").map(([l]) => {
       const unit = lineUnit(l.profiles, l.boxes.map(b => unitOf(l, entries, b).id));
       const extra = [oldest[l.id]?.trim() && `oldest made ${oldest[l.id].trim()}`, low[l.id] && "low before the next delivery"].filter(Boolean);
-      return { product_version_id: l.versionId, profile_id: unit.profile_id, evidence: `Nightly count: ${by}${extra.length ? ` (${extra.join("; ")})` : ""}`,
+      return { product_version_id: l.versionId, profile_id: unit.profile_id, evidence: `${what}: ${by}${extra.length ? ` (${extra.join("; ")})` : ""}`,
         zones: l.boxes.map(b => ({ zone_code: b.zone, quantity: amount(entries, b.key), ...(unit.perZone ? { profile_id: unitOf(l, entries, b).id } : {}) })) };
     }), ...(not_counted.length ? { not_counted } : {}) };
 }

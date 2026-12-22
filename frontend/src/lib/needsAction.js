@@ -30,7 +30,7 @@ export function needsAction({ night, supply, progress = {} }) {
   for (const f of night?.flows || []) {
     const missed = f.count?.not_counted || [];
     if (missed.length) items.push({ id: `not_counted:${f.track}`, kind: "not_counted", title: missed.length === 1 ? `${missed[0].name} wasn't counted` : `${missed.length} ${partName(f.track)} items weren't counted`,
-      detail: `${missed.map(m => `${m.name} ${REASON_TEXT[m.reason] || "wasn't counted"}`).join("; ")}. Check before prep.`, action: { type: "prep", track: f.track, sub: "count" } });
+      detail: `${missed.map(m => `${m.name} ${REASON_TEXT[m.reason] || "wasn't counted"}`).join("; ")}. Check before prep.`, action: f.count.event_id ? { type: "count_missed", event: f.count.event_id, track: f.track, sub: "count" } : { type: "prep", track: f.track, sub: "count" } });
   }
   for (const f of night?.flows || []) if (f.status === "missing" && f.items_in_scope !== 0)
     items.push({ id: `flow_missing:${f.track}`, kind: "flow_missing", title: `${partName(f.track)} wasn't counted last night`, detail: "Today's prep for it can't be worked out from last night.", action: { type: "prep", track: f.track, sub: "count" } });

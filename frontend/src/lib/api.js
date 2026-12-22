@@ -178,6 +178,9 @@ export const previewNativePrepObservation = (rid, purpose, body) => axios.post(`
 export const saveNativePrepZones = (rid, body, key) => axios.post(`${purchaseUrl(rid)}/prep-count-zones`, body, { headers: { "Idempotency-Key": key } }).then(r => r.data);
 export const saveNativePrepObservation = (rid, purpose, body, key) => axios.post(`${purchaseUrl(rid)}/prep-observations/${encodeURIComponent(purpose)}`, body, { headers: { "Idempotency-Key": key } }).then(r => r.data);
 export const previewNativePrepObservationChange = (rid, purpose, id, body) => axios.post(`${purchaseUrl(rid)}/prep-observations/${encodeURIComponent(purpose)}/${encodeURIComponent(id)}/change-preview`, body).then(r => r.data);
+// Numbers for items a saved count names as not counted; the server adds them to that count.
+export const previewMissedCount = (rid, id, body) => axios.post(`${purchaseUrl(rid)}/prep-observations/count/${encodeURIComponent(id)}/missed-preview`, body).then(r => r.data);
+export const saveMissedCount = (rid, id, body, key) => axios.post(`${purchaseUrl(rid)}/prep-observations/count/${encodeURIComponent(id)}/missed`, body, { headers: { "Idempotency-Key": key } }).then(r => r.data);
 export const saveNativePrepObservationChange = (rid, purpose, id, body, key) => axios.post(`${purchaseUrl(rid)}/prep-observations/${encodeURIComponent(purpose)}/${encodeURIComponent(id)}/changes`, body, { headers: { "Idempotency-Key": key } }).then(r => r.data);
 export const nativePrepBatchHistory = (rid, root) => axios.get(`${purchaseUrl(rid)}/prep-batches/${encodeURIComponent(root)}/history`).then(r => r.data);
 export const nativePrepCorrectionReview = (rid, id) => axios.get(`${purchaseUrl(rid)}/prep-batches/${encodeURIComponent(id)}/correction-review`).then(r => r.data);

@@ -60,6 +60,7 @@ For an existing hosted database, compare recorded migration history and object d
 | 50 | [20261221_count_zone_units.sql](20261221_count_zone_units.sql) |
 | 51 | [20261221_count_flows.sql](20261221_count_flows.sql) |
 | 52 | [20261222_maker_copies_uncounted.sql](20261222_maker_copies_uncounted.sql) |
+| 53 | [20261223_count_missed_items.sql](20261223_count_missed_items.sql) |
 
 ## Separate manager receiving extension
 

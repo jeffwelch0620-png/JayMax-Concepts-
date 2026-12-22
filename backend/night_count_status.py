@@ -25,7 +25,10 @@ def flows(store):
 
 async def counts(conn, store, night):
     """The night's current prep counts, newest first, with their line counts."""
-    rows = await conn.fetch('''SELECT o.id, o.performed_at, o.recorded_at, o.recorded_by, o.revision, o.review_snapshot->'body'->>'track' AS track,
+    rows = await conn.fetch('''SELECT o.id, o.performed_at, o.recorded_at, o.revision,
+            -- A missed item counted the next morning (prep_observations.missed_change) leaves the count the closer's.
+            CASE WHEN o.review_snapshot->'counted_later' IS NULL THEN o.recorded_by ELSE (SELECT f.recorded_by FROM prep_inventory.observations f WHERE f.id=o.root_id) END AS recorded_by,
+            o.review_snapshot->'counted_later' AS counted_later, o.review_snapshot->'body'->>'track' AS track,
             o.review_snapshot->'not_counted' AS not_counted,
             (SELECT count(*) FROM prep_inventory.count_observations c WHERE c.event_id=o.id) AS lines
         FROM prep_inventory.observations o WHERE o.store_id=$1 AND o.purpose='count' AND o.business_date=$2 AND o.kind<>'void'
@@ -68,7 +71,8 @@ async def read(conn, store, night):
         count = row and {'event_id': row['id'], 'performed_at': row['performed_at'], 'recorded_at': row['recorded_at'], 'whole_store': row['track'] is None,
                          'lines': row['lines'], 'corrected': row['revision'] > 1, 'counted_by': who[str(row['recorded_by'])],
                          # Items the closer marked "can't count", with the reason (prep_observations.NotCounted); none on older counts.
-                         'not_counted': [{'name': n['name'], 'reason': n['reason']} for n in row['not_counted'] or []]}
+                         'not_counted': [{'product_id': n['product_id'], 'name': n['name'], 'reason': n['reason']} for n in row['not_counted'] or []],
+                         'counted_later': [{'name': n['name'], 'counted_at': n['counted_at']} for n in row['counted_later'] or []]}
         entry = {'track': flow, 'status': 'submitted' if row else 'missing', 'count': count}
         if planned is not None: entry['items_in_scope'] = planned.get(flow, 0)
         out.append(entry)

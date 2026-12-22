@@ -5,7 +5,7 @@ import * as api from "../lib/api";
 
 // The new Bulk prep sheet against the same reads and saves as the old one. Invented run, items and names.
 jest.mock("../lib/api", () => ({ __esModule: true, bulkPrepSheet: jest.fn(), prepProgress: jest.fn(), previewBulkSheetSignOff: jest.fn(), signBulkStep: jest.fn(),
-  nativePrepBatchSetup: jest.fn(), previewNativePrepBatch: jest.fn(), saveNativePrepBatch: jest.fn(), bulkManifestPdf: jest.fn(), currentSession: jest.fn() }));
+  nativePrepBatchSetup: jest.fn(), previewNativePrepBatch: jest.fn(), saveNativePrepBatch: jest.fn(), bulkManifestPdf: jest.fn(), currentSession: jest.fn(), nativePrepObservationSetup: jest.fn() }));
 
 const math = { incoming_base_quantity: "0", incoming_batches: "0.00", batch_yield: "1", batch_base_yield: "640", base_unit: "fl_oz", source_unit: "bucket", factor: "640", issue: null, container_unit: null, on_hand_containers: null };
 const mac = { ...math, store_id: "rudds", product_id: "mac-r", name: "Mac sauce", recipe_version_id: "rec-mac", par: "4", par_batches: "4.00", on_hand_batches: "1.50", on_hand_base_quantity: "960", need_batches: "2.50", need_base_quantity: "1600", batches: "3" };
@@ -148,4 +148,15 @@ test("a try again on the same page adds what was made, and plus and minus keep t
   await press("Made all 3"); await press("Try the same save again"); expect(has("Saved: 3 batches made")).toBe(true);
   await open([], [{ ...sauce, batches: "2.3" }]); await act(async () => root.render(<div />)); await open([], [{ ...sauce, batches: "2.3" }]);
   await press("Less Made Pizza sauce for Bert's"); expect(line("berts:1").querySelector("input").value).toBe("1.8");
+});
+
+test("an item the closer couldn't count can be counted from its line, and going back keeps the sheet", async () => {
+  api.nativePrepObservationSetup.mockResolvedValue({ events: [], products: [], profiles: [], zoneLayout: null });
+  const data = sheet([mac, lost], []); data.sections[0].count = { id: "count-1" };
+  api.bulkPrepSheet.mockResolvedValue(data); await act(async () => root.render(<BulkPrepSheetNew rid="rudds" initialDay="2026-12-22" />));
+  expect(line("rudds:mac-r").textContent).not.toContain("Count it now");
+  await press("Less Made Mac sauce for Rudd's"); await press("Count Pork, pulled now");
+  expect(container.querySelector('[data-testid="count-missed"]')).not.toBeNull(); expect(container.querySelector('[data-testid="bulk-sheet-new"]').hidden).toBe(true);
+  await press("Go back");
+  expect(container.querySelector('[data-testid="count-missed"]')).toBeNull(); expect(container.querySelector('[aria-label="Made Mac sauce for Rudd\'s"]').value).toBe("2.5");
 });

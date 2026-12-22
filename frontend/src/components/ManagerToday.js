@@ -5,6 +5,7 @@ import { canonicalStoreId } from "../lib/purchaseContract";
 import { BULK_MADE_AT, prepTracks } from "../lib/prepTracks";
 import { REASON_TEXT, needsAction, partFailed, partName, prepDone, receiveUnit, receivedBase } from "../lib/needsAction";
 import { ManifestButton, storeName } from "./BulkSupply";
+import { CountMissed } from "./CountMissed";
 import { previousDay } from "./NightCountStatus";
 
 // The new Managers page (Jeff 2026-12-21, his Managers mockup): what needs a manager first, then Bulk to check
@@ -53,7 +54,7 @@ function Receive({ rid, request, by, onDone }) {
 }
 
 export function ManagerToday({ rid, user, onOpenPrep, readApi = api }) {
-  const [day, setDay] = useState(todayISO()), [epoch, setEpoch] = useState(0), [view, setView] = useState({}), incoming = useRef(null);
+  const [day, setDay] = useState(todayISO()), [epoch, setEpoch] = useState(0), [view, setView] = useState({}), [counting, setCounting] = useState(null), incoming = useRef(null);
   const store = canonicalStoreId(rid), maker = BULK_MADE_AT[rid], tracks = prepTracks(rid).map(t => t.id), key = `${rid}|${day}|${epoch}`;
   useEffect(() => {
     let live = true;
@@ -73,9 +74,12 @@ export function ManagerToday({ rid, user, onOpenPrep, readApi = api }) {
   const progress = Object.fromEntries(tracks.filter(t => now[`prep:${t}`]?.data).map(t => [t, now[`prep:${t}`].data]));
   const actions = needsAction({ night: now.night?.data, supply: now.supply?.data, progress }), refresh = () => setEpoch(n => n + 1);
   const deliveries = (now.supply?.data?.requests || []).filter(r => r.store_id === store && r.status !== "cancelled" && (r.status === "sent" || r.run_date === day));
-  const act = a => a.type === "receive" ? incoming.current?.scrollIntoView?.({ block: "start" }) : onOpenPrep?.({ rid, day, track: a.track, ...(a.sub ? { sub: a.sub } : {}) });
+  // Last night's count can be added to this morning; an older one is only looked at.
+  const canCount = a => a.type === "count_missed" && day === todayISO();
+  const act = a => canCount(a) ? setCounting({ rid, event: a.event }) : a.type === "receive" ? incoming.current?.scrollIntoView?.({ block: "start" }) : onOpenPrep?.({ rid, day, track: a.track, ...(a.sub ? { sub: a.sub } : {}) });
   const label = { receive: "Check it in", not_counted: "Open the count", flow_missing: "Open the count", not_requested: "Send it", waiting_request: "Open the Bulk sheet", blocked: "Open Bulk", no_list: "Open Prep", not_released: "Open Prep", accept: "Open the reports", check: "Take a look", short: "See the prep" };
   const summary = waiting.length ? "Checking…" : actions.length ? `${actions.length} ${actions.length === 1 ? "thing needs" : "things need"} you` : failed.length ? "Not everything could be checked" : "Nothing needs you";
+  if (counting?.rid === rid) return <CountMissed rid={rid} eventId={counting.event} maker={maker ? storeName(maker) : null} onClose={saved => { setCounting(null); if (saved) refresh(); }} />;
   return <div className="space-y-4" data-testid="manager-today">
     <div className="flex flex-wrap justify-between items-end gap-3"><div><h1 className="font-display text-3xl font-bold text-jm-ink-strong">{RESTAURANTS.find(r => r.id === rid)?.short || "Store"} today</h1>
         <p role="status" className={`text-lg font-semibold ${actions.length || failed.length ? "text-jm-warn" : waiting.length ? "text-jm-ink-2" : "text-jm-ok"}`} data-testid="today-summary">{summary}</p></div>
@@ -84,7 +88,7 @@ export function ManagerToday({ rid, user, onOpenPrep, readApi = api }) {
     {failed.map(k => <p key={k} role="alert" className="rounded-xl bg-jm-warn-soft text-jm-warn font-semibold p-3">Couldn't read {parts[k]}: {problem(k)}</p>)}
     <section className={card} aria-label="Needs action"><h2 className={h2}>Needs action</h2>
       {actions.map(a => <div key={a.id} className="border-t border-jm-line mt-3 pt-3 flex flex-wrap justify-between items-center gap-3" data-testid="action" data-kind={a.kind}>
-        <span className="text-base max-w-[640px]"><b className="block text-lg text-jm-ink-strong">{a.title}</b>{a.detail}</span><button type="button" className={go} onClick={() => act(a.action)}>{label[a.kind]}</button></div>)}
+        <span className="text-base max-w-[640px]"><b className="block text-lg text-jm-ink-strong">{a.title}</b>{a.detail}</span><button type="button" className={go} onClick={() => act(a.action)}>{canCount(a.action) ? "Count it now" : label[a.kind]}</button></div>)}
       {!actions.length && !waiting.length && <p className="text-base mt-2">{failed.length ? "Nothing in what could be read. Refresh to check the rest." : "You're caught up. New things show here first."}</p>}</section>
     <div className="grid gap-4 md:grid-cols-2 items-start">
       {maker && <section className={card} aria-label="Incoming Bulk" ref={incoming}><h2 className={h2}>Incoming Bulk from {storeName(maker)}</h2>
