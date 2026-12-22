@@ -1,6 +1,6 @@
 /*
  * JMAX design tokens, phase 1 (JMAX UI Library build spec, 2026-11-01).
- * Every value here is today's colour, so nothing on screen changes. Screens use these tokens
+ * Every value in :root is today's colour, so nothing on screen changes. Screens use these tokens
  * (Tailwind `jm-*` colours) instead of raw hex; phase 4 swaps the values for the Option B theme
  * in one place. @jmax/ui ships the same --jm-* names.
  */
@@ -29,4 +29,75 @@
   --jm-store-rudds: #EAB308;
   --jm-store-papa: #E11D48;
   --jm-store-owner: #06B6D4;
+  /* Employee screens: the marks and state fills they had as raw colours. */
+  --jm-brand: #F97316;
+  --jm-brand-soft: rgba(249,115,22,0.12);
+  --jm-shift: #F45A17;
+  --jm-count: #3B82F6;
+  --jm-count-soft: rgba(59,130,246,0.12);
+  --jm-ok-soft: rgba(16,185,129,0.12);
+  --jm-bad-soft: rgba(239,68,68,0.12);
+  --jm-bad-line: rgba(239,68,68,0.75);
+  --jm-bad-ink: #FCA5A5;
+  --jm-saved: #FFFFFF;
 }
+
+/*
+ * Light look for the store screens (Jeff 2026-12-21), only inside an element marked
+ * data-jm-theme="light" (lib/newScreens.js decides when). Back-office tabs stay on :root above.
+ * Text pairs are held to 4.5:1 and box edges to 3:1 by theme/tokens.test.js.
+ */
+[data-jm-theme="light"] {
+  color-scheme: light;
+  color: var(--jm-ink);
+  --jm-bg: #F6F9FE;
+  --jm-surface: #FFFFFF;
+  --jm-surface-2: #EDF3FB;
+  --jm-surface-3: #EDF3FB;
+  --jm-field: #FFFFFF;
+  --jm-line: #DCE5F1;
+  --jm-line-strong: #7F90A8;    /* input and button edges */
+  --jm-ink-strong: #071E46;
+  --jm-ink: #142943;
+  --jm-ink-2: #5A6B83;
+  --jm-ink-3: #5F7085;
+  --jm-on-accent: #FFFFFF;
+  --jm-ok: #23794A;
+  --jm-warn: #8A5A12;
+  --jm-bad: #B3261E;
+  --jm-info: #1F5FAF;
+  --jm-store-berts: #1258B9;
+  --jm-store-rudds: #985027;
+  --jm-store-papa: #356344;
+  --jm-store-owner: #1258B9;
+  --jm-accent: var(--jm-store-owner);
+  --acc: var(--jm-accent);
+  --jm-brand: var(--jm-accent);
+  --jm-brand-soft: #EDF3FB;
+  --jm-shift: var(--jm-accent);
+  --jm-count: var(--jm-info);
+  --jm-count-soft: #EDF3FB;
+  --jm-ok-soft: #E3F3EA;
+  --jm-bad-soft: #FBE5E3;
+  --jm-bad-line: var(--jm-bad);
+  --jm-bad-ink: var(--jm-bad);
+  --jm-saved: var(--jm-ink-strong);
+  /* the plain `border` class reads this one (index.css) */
+  --border: 214 43% 90%;
+}
+[data-jm-theme="light"][data-jm-store="berts"] { --jm-accent: var(--jm-store-berts); }
+[data-jm-theme="light"][data-jm-store="rudds"] { --jm-accent: var(--jm-store-rudds); }
+[data-jm-theme="light"][data-jm-store="papa_leonis"] { --jm-accent: var(--jm-store-papa); }
+
+/* The employee screens still use Tailwind's fixed slate, amber, green and red text, picked for a dark
+   page. Inside the light look those read the tokens instead, so every screen under it (Daily prep and
+   Salad Bar too) stays readable. theme/tokens.test.js fails when a screen uses one that isn't here. */
+[data-jm-theme="light"] :is(.text-slate-100, .hover\:text-white:hover) { color: var(--jm-ink-strong); }
+[data-jm-theme="light"] :is(.text-slate-200, .text-slate-300) { color: var(--jm-ink); }
+[data-jm-theme="light"] .text-slate-400 { color: var(--jm-ink-2); }
+[data-jm-theme="light"] .text-slate-500 { color: var(--jm-ink-3); }
+[data-jm-theme="light"] .placeholder\:text-slate-600::placeholder { color: var(--jm-ink-3); }
+[data-jm-theme="light"] :is(.text-amber-200, .text-amber-300, .text-amber-400) { color: var(--jm-warn); }
+[data-jm-theme="light"] :is(.text-emerald-400, .text-green-400) { color: var(--jm-ok); }
+[data-jm-theme="light"] .text-red-400 { color: var(--jm-bad); }
+[data-jm-theme="light"] .border-slate-700 { border-color: var(--jm-line-strong); }
