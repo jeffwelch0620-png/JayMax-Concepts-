@@ -37,10 +37,10 @@ class NightCountStatusDatabaseTests(day.PrepDayTaskTests):
         r = await self.status(store, night); self.assertEqual(r.status_code, 200, r.text)
         return {f['track']: f for f in r.json()['flows']}
 
-    async def count(self, track=None, at='22:00', by='tester', kind='initial', predecessor=None, lines=0, store='berts', night=NIGHT):
+    async def count(self, track=None, at='22:00', by='tester', kind='initial', predecessor=None, lines=0, store='berts', night=NIGHT, not_counted=None):
         """A nightly count written directly, as a night manager's session or a manager would save it (lines: 0 or 1, the fixture has one item)."""
         event = uuid4()
-        body = {'body': {'track': track}} if track else {}
+        body = {**({'body': {'track': track}} if track else {}), **({'not_counted': not_counted} if not_counted else {})}
         async with self.pool.acquire() as c, c.transaction():
             await c.execute('SET LOCAL session_replication_role = replica')
             prior = await c.fetchrow('SELECT root_id, revision FROM prep_inventory.observations WHERE id=$1', predecessor) if predecessor else None
@@ -86,6 +86,13 @@ class NightCountStatusDatabaseTests(day.PrepDayTaskTests):
         flows = await self.read()
         self.assertEqual((flows['salad']['count']['event_id'], flows['daily']['count']['event_id']), (str(salad), str(walk)))
         self.assertTrue(bulk)
+
+    async def test_items_that_could_not_be_counted_are_named_with_the_reason(self):
+        await self.count('daily', lines=1, not_counted=[{'product_id': 'x', 'product_version_id': 'y', 'name': 'Invented sauce', 'reason': 'not_found'}])
+        await self.count('bulk')
+        flows = await self.read()
+        self.assertEqual(flows['daily']['count']['not_counted'], [{'name': 'Invented sauce', 'reason': 'not_found'}])
+        self.assertEqual(flows['bulk']['count']['not_counted'], [])
 
     async def test_superseded_and_void_counts_are_ignored(self):
         first = await self.count(track='daily', at='21:00', lines=1)

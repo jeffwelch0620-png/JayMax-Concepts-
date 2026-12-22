@@ -26,7 +26,7 @@ import { AdjustmentsTab } from "./components/AdjustmentsTab";
 import { HistoryTab } from "./components/HistoryTab";
 import { NativePurchaseHistory } from "./components/NativePurchaseHistory";
 import { PrepTab } from "./components/PrepTab";
-import { ManagerOverviewTab } from "./components/ManagerOverviewTab";
+import { ManagersPage } from "./components/ManagersPage";
 import { ManagerHandoffTab } from "./components/ManagerHandoffTab";
 import { AnalyticsTab } from "./components/AnalyticsTab";
 import { canSeeAnalytics } from "./lib/positions";
@@ -279,7 +279,7 @@ export default function App() {
         {isOwner ? (
           <OwnerDashboard onOpenLocation={(id) => setLoc(id)} onOpenOrder={openOrder} />
         ) : tab === "managerOverview" && ["owner", "manager"].includes(session?.user?.role) ? (
-          <ManagerOverviewTab key={`${session.user.id}:${loc}`} rid={loc} user={session.user}
+          <ManagersPage key={`${session.user.id}:${loc}`} rid={loc} user={session.user}
             onOpenHandoff={selection => {
               if (!api.managerHandoffEnabled || selection.rid !== loc || !overviewContext(loc, selection.day, selection.track, session.user)) return;
               setHandoffFocus(selection); setActiveTab("managerHandoff");

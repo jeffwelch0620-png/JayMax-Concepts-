@@ -26,6 +26,7 @@ def flows(store):
 async def counts(conn, store, night):
     """The night's current prep counts, newest first, with their line counts."""
     rows = await conn.fetch('''SELECT o.id, o.performed_at, o.recorded_at, o.recorded_by, o.revision, o.review_snapshot->'body'->>'track' AS track,
+            o.review_snapshot->'not_counted' AS not_counted,
             (SELECT count(*) FROM prep_inventory.count_observations c WHERE c.event_id=o.id) AS lines
         FROM prep_inventory.observations o WHERE o.store_id=$1 AND o.purpose='count' AND o.business_date=$2 AND o.kind<>'void'
           AND NOT EXISTS(SELECT 1 FROM prep_inventory.observations n WHERE n.predecessor_id=o.id)
@@ -65,7 +66,9 @@ async def read(conn, store, night):
     for flow in flows(store):
         row = next((r for r in rows if r['track'] in (None, flow)), None)
         count = row and {'event_id': row['id'], 'performed_at': row['performed_at'], 'recorded_at': row['recorded_at'], 'whole_store': row['track'] is None,
-                         'lines': row['lines'], 'corrected': row['revision'] > 1, 'counted_by': who[str(row['recorded_by'])]}
+                         'lines': row['lines'], 'corrected': row['revision'] > 1, 'counted_by': who[str(row['recorded_by'])],
+                         # Items the closer marked "can't count", with the reason (prep_observations.NotCounted); none on older counts.
+                         'not_counted': [{'name': n['name'], 'reason': n['reason']} for n in row['not_counted'] or []]}
         entry = {'track': flow, 'status': 'submitted' if row else 'missing', 'count': count}
         if planned is not None: entry['items_in_scope'] = planned.get(flow, 0)
         out.append(entry)
