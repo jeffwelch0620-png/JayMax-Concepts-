@@ -180,7 +180,7 @@ export default function App() {
   if (!session) {
     return staffOpen
       ? <StaffSheet drafts={drafts.current} onClose={() => setStaffOpen(false)} onPersonalLogin={() => { setStaffOpen(false); setLoginNotice("Manager and owner access requires your personal account."); }} />
-      : <Login onLogin={(sess) => { setLoginNotice(""); setSession(sess); }} onOpenStaff={() => setStaffOpen(true)} notice={loginNotice} />;
+      : <Login onLogin={(sess) => { setLoginNotice(""); setSession(sess); }} onOpenStaff={() => { setLoginNotice(""); setStaffOpen(true); }} notice={loginNotice} />;   // the notice was for the email form; the next person starts fresh
   }
   return (
     <div className="min-h-screen bg-jm-bg text-slate-100" style={{ "--jm-accent": storeMark(current.id), "--acc": "var(--jm-accent)" }}>
