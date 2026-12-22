@@ -1,4 +1,4 @@
-import { needsAction, prepDone, receiveUnit, receivedBase, shortLines } from "./needsAction";
+import { needsAction, partFailed, prepDone, receiveUnit, receivedBase, shortLines } from "./needsAction";
 
 // Invented reads in the shapes of backend/night_count_status.py, bulk_supply.py and prep_progress.py.
 const flow = (track, more = {}) => ({ track, status: "submitted", items_in_scope: 3, count: { counted_by: "Invented closer", not_counted: [] }, ...more });
@@ -32,4 +32,29 @@ test("received can't go above sent, is exact in the base unit, and falls back to
   expect([receivedBase(sauce, "1.5"), receivedBase(sauce, "1"), receivedBase(sauce, "0")]).toEqual(["960.000000000000", "640", "0"]);
   expect(() => receivedBase(sauce, "2")).toThrow("more than was sent");
   expect(receiveUnit({ ...sauce, sent_base_quantity: "100" })).toMatchObject({ unit: "fl_oz", sent: "100", step: 1 });
+});
+
+test("Bulk nobody sent for, prep with no list, held lists, reports and problems all need the manager", () => {
+  const ex = code => ({ code, text: `Invented ${code}` }), counted = { flows: [flow("bulk"), flow("daily")] };
+  const bulk = { dated: { items: [], exceptions: [ex("no_plan")] }, bulk_run: { run_day: true, copy: { store_id: "berts", maker_store_id: "rudds", message: null, exceptions: [ex("not_requested")], lines: [] } } };
+  const progress = { bulk, daily: { dated: { items: [], exceptions: [ex("no_plan")] } }, dough: { dated: { items: [], exceptions: [ex("no_plan")] } },
+    salad: { dated: { exceptions: [ex("not_released")], items: [{ name: "Cucumbers", exceptions: [ex("waiting_acceptance")] }, { name: "Radish", exceptions: [ex("plan_issue")] }] } } };
+  expect(needsAction({ night: counted, progress }).map(a => [a.kind, a.title])).toEqual([["not_requested", "Your Bulk count hasn't been sent to Rudd's"], ["no_list", "No prep list yet for Daily and Dough"],
+    ["not_released", "The Salad Bar list isn't released"], ["accept", "Cook reports to accept for Salad Bar"], ["check", "Radish needs a look"]]);
+});
+
+test("a missing Bulk count is said once, and blocked amounts are said when the count is there", () => {
+  const own = { message: "No Bulk count from the night before this run.", lines: [{ name: "Mac sauce", exceptions: [{ code: "review_required", text: "Not counted" }] }] };
+  const progress = { bulk: { dated: { items: [] }, bulk_run: { run_day: true, own, made_for: [] } } };
+  expect(needsAction({ night: { flows: [flow("bulk", { status: "missing", count: null })] }, progress }).map(a => a.kind)).toEqual(["flow_missing"]);
+  expect(needsAction({ night: { flows: [flow("bulk")] }, progress }).map(a => a.kind)).toEqual(["blocked"]);
+  expect(partFailed({ dated: { available: false, message: "Not set up here" } })).toBe("Not set up here"); expect(partFailed(progress.bulk)).toBeNull();
+});
+
+test("the Bulk kitchen isn't done until the other store's part is made, and says who hasn't sent a count", () => {
+  const made_for = [{ store_id: "berts", message: null, exceptions: [], lines: [{ name: "Ranch", state: "requested", requested: { base_quantity: "640" } }, { name: "Tartar", state: "requested", requested: { base_quantity: "0" } }] }];
+  const run = { run_day: true, own: { lines: [{ name: "Mac sauce", state: "made", exceptions: [] }] }, made_for };
+  expect(prepDone({ dated: { items: [] }, bulk_run: run })).toEqual({ done: 2, total: 3, left: ["Ranch for Bert's"] });
+  const waiting = { ...run, made_for: [{ store_id: "berts", message: null, exceptions: [{ code: "not_requested" }], lines: [] }] };
+  expect(needsAction({ progress: { bulk: { dated: { items: [] }, bulk_run: waiting } } }).map(a => a.title)).toEqual(["Bert's hasn't sent its Bulk count"]);
 });

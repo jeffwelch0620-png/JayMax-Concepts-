@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Delete } from "lucide-react";
 import * as api from "../lib/api";
-import { DEFAULT_TIMEZONE, countStamp } from "../lib/zoneCount";
+import { DEFAULT_TIMEZONE, countStamp, remember } from "../lib/zoneCount";
 import { STORE_CODES } from "../lib/bulkCountSheet";
 import { prepTrackLabel, walkthroughFlows } from "../lib/prepTracks";
 import { countDraft, countNight, draftOwner, keptChoice, keptNumbers, keptText, keptUnits, typed } from "../lib/countDraft";
@@ -90,8 +90,8 @@ export function NightCountPart({ rid, setup, flow, by, scope, active, wasSaved, 
   }
   const fraction = f => { setFresh(false); edit(e => ({ ...e, fracs: { ...e.fracs, [current]: e.fracs[current] === f ? "" : f } })); };
   const wipe = () => { setFresh(true); edit(e => ({ ...e, values: { ...e.values, [current]: "" }, fracs: { ...e.fracs, [current]: "" } })); };
-  const back = () => { setFresh(false); edit(e => e.fracs[current] ? { ...e, fracs: { ...e.fracs, [current]: "" } } : { ...e, values: { ...e.values, [current]: (e.values[current] ?? "").slice(0, -1) } }); };
-  function changeUnit(id) { setFresh(true); edit(e => ({ ...e, units: { ...e.units, [current]: id }, fracs: { ...e.fracs, [current]: "" } })); }
+  const back = () => { if (busy) return; setFresh(false); edit(e => e.fracs[current] ? { ...e, fracs: { ...e.fracs, [current]: "" } } : { ...e, values: { ...e.values, [current]: (e.values[current] ?? "").slice(0, -1) } }); };
+  function changeUnit(id) { if (!line.sheet) remember(line.id, here.zone, id); setFresh(true); edit(e => ({ ...e, units: { ...e.units, [current]: id }, fracs: { ...e.fracs, [current]: "" } })); }
 
   // On to the next empty box after this one, then any missed earlier, then the review.
   function advance(e = entries, from = current) {
@@ -220,6 +220,8 @@ export function NightCountPart({ rid, setup, flow, by, scope, active, wasSaved, 
     <button type="button" className={small} aria-label={`${label} ${l.name}`} onClick={onClick}>{label}</button></div>;
 
   return <section hidden={!active} aria-label={`${partName(flow)} count`} className="space-y-4">
+   {/* Nothing can be changed while a save is on its way, so what is saved is what is on the screen. */}
+   <fieldset disabled={busy} className="min-w-0 space-y-4">
     {wasSaved && <p role="status" className="rounded-xl bg-jm-ok-soft text-jm-ok font-semibold p-3">The {partName(flow)} count was already saved tonight. Only fill this in to count it again; the newer one is used.</p>}
     {restored && <p role="status" className="rounded-xl bg-jm-accent-soft text-jm-ink-strong p-3">The numbers you typed earlier are still here.</p>}
     <nav className="grid gap-2 grid-cols-2 sm:grid-cols-3 lg:grid-cols-6" aria-label="Count areas">
@@ -249,6 +251,7 @@ export function NightCountPart({ rid, setup, flow, by, scope, active, wasSaved, 
           <button type="button" className={big} disabled={busy} onClick={save}>{busy ? "Saving…" : left.length ? "Go to the first line left" : toCheck.length ? "Check the first number" : attempt.current ? `Save ${partName(flow)} count again` : `Save ${partName(flow)} count`}</button>
         </div>
       </div>}
+   </fieldset>
   </section>;
 }
 
