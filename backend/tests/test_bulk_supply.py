@@ -385,6 +385,17 @@ class MakerCopyCountTests(BulkFlowCountTests):
         review, _ = await self.save_count(self.flow_body(stamp='2026-10-08T23:00:00-04:00'))
         self.assertEqual(review['scope'], [self.p['product_id']])
 
+    async def test_a_bulk_count_saved_before_its_items_left_can_still_be_corrected(self):
+        r = await self.edit(self.payload(track='bulk', weekday_par='5', weekend_par='5'), version=3); self.assertEqual(r.status_code, 200, r.text)
+        _, saved = await self.save_count(self.flow_body())
+        r = await self.edit(self.payload(track='bulk', weekday_par='0', weekend_par='0'), version=4); self.assertEqual(r.status_code, 200, r.text)
+        self.assertNotIn(self.p['product_id'], await self.tracks())
+        # Codex P2 on #156: the flow has no items left to count, but the old count keeps its own scope.
+        change = {'kind': 'replacement', 'replacement': self.flow_body(), 'reason': 'Invented recount'}
+        fixed = await self.catalog.post(f"/api/pg/purchases/berts/prep-observations/count/{saved['id']}/change-preview", json=change)
+        self.assertEqual(fixed.status_code, 200, fixed.text)
+        self.assertEqual(fixed.json()['review']['scope'], [self.p['product_id']])
+
     async def test_a_missing_count_with_a_par_is_still_not_zero_stock(self):
         r = await self.edit(self.payload(track='bulk', weekday_par='5', weekend_par='5'), version=3); self.assertEqual(r.status_code, 200, r.text)
         p = await self.preview_day(self.bulk_body())

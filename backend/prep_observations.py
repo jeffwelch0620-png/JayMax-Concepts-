@@ -224,7 +224,8 @@ async def preview(conn, store, purpose, body=None, old_id=None, change=None, con
             if body.track:
                 if not await flows_installed(conn): raise HTTPException(503, 'Counting by prep flow is awaiting setup')
                 products = await count_products(conn, store, body.track)
-                if not products: raise HTTPException(422, f'No prepared items are planned on the {body.track} flow here')
+                # A correction keeps its sealed scope, so it stays possible after the flow empties.
+                if not products and not old: raise HTTPException(422, f'No prepared items are planned on the {body.track} flow here')
             else:
                 products = await conn.fetch('SELECT * FROM prep_inventory.products WHERE store_id=$1 ORDER BY id::text', store)
             p['scope'] = old['review_snapshot']['scope'] if old else [str(x['id']) for x in products]

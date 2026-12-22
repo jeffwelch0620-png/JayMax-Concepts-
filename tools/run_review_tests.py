@@ -60,6 +60,7 @@ DATABASE_CASES = (
  ('bulk_supply','BulkFlowCountTests','test_a_scheduled_request_reads_the_latest_count_covering_bulk'),
  ('bulk_supply','BulkFlowAwaitingSetupTests','test_a_flow_count_waits_for_its_migration_and_the_setup_reports_no_flows'),
  ('bulk_supply','MakerCopyCountTests','test_a_copy_with_no_par_leaves_the_bulk_count_and_the_run_makes_the_request'),
+ ('bulk_supply','MakerCopyCountTests','test_a_bulk_count_saved_before_its_items_left_can_still_be_corrected'),
  ('bulk_supply','MakerCopyCountTests','test_a_missing_count_with_a_par_is_still_not_zero_stock'),
  ('bulk_supply','MakerCopyAwaitingSetupTests','test_a_copy_stays_on_the_bulk_count_and_an_uncounted_copy_is_not_planned'),
  ('bulk_run_days','BulkRunDayDatabaseTests','test_bulk_runs_only_on_tuesday_or_friday_and_spot_requests_any_day'),
