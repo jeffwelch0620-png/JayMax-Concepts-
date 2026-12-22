@@ -152,7 +152,7 @@ function Sheet({ rid, day, data, progress, onSent }) {
       if (earlier.current.has(l.product_id)) {
         const now = await api.prepProgress(rid, day, "bulk").catch(() => null);
         if (!now) { onSent(); return; }   // saved; the page reads what is recorded again rather than guess it
-        earlier.current.delete(l.product_id); setRecorded(recordedMade(now, ownLines));
+        earlier.current.delete(l.product_id); setRecorded(x => ({ ...x, [l.product_id]: recordedMade(now, ownLines)[l.product_id] }));
       } else setRecorded(x => ({ ...x, [l.product_id]: Math.round(((x[l.product_id] || 0) + Number(a.made)) * 100) / 100 }));
       setAgain(x => ({ ...x, [id(l)]: false })); setValues(x => { const y = { ...x }; delete y[id(l)]; return y; });
     } catch (e) {

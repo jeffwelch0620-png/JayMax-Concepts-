@@ -52,8 +52,10 @@ export function NightCountPart({ rid, setup, flow, by, scope, active, wasSaved, 
   const [savedAs, setSavedAs] = useState("");            // what was typed when it was last saved
   const attempt = useRef(null), pad = useRef(null);
 
-  // Kept on the tablet as it is typed; a unit is kept only with a number or when it was changed.
-  const fields = { values: typed(entries.values), fracs: typed(entries.fracs), units: typed(entries.units), cant: typed(entries.cant), ok, oldest: typed(oldest), low: typed(low), thrown, notes };
+  // Kept on the tablet as it is typed. A typed amount keeps its own unit, so it comes back as what was counted
+  // even if someone counts the item in another container on this tablet in between.
+  const keptAs = { ...entries.units, ...Object.fromEntries(boxes.filter(b => filled(entries, b.key)).map(b => [b.key, unitOf(lineOf(b.id), entries, b)?.id || ""])) };
+  const fields = { values: typed(entries.values), fracs: typed(entries.fracs), units: typed(keptAs), cant: typed(entries.cant), ok, oldest: typed(oldest), low: typed(low), thrown, notes };
   const snapshot = JSON.stringify(fields), written = useRef(JSON.stringify(kept));
   const empty = !["values", "fracs", "units", "cant", "oldest", "low"].some(k => Object.keys(fields[k]).length) && !thrown && !notes;
   const [restored] = useState(() => !!kept && !empty);
