@@ -55,8 +55,9 @@ export function BulkCountSheet({ code, setup, onPreview, onSave, now, draft: sco
   const [review, setReview] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState(""), [saved, setSaved] = useState(false);
   const attempt = useRef(null);
   // Only what was typed is kept: boxes left blank stay out of the draft, so they come back blank.
+  // A typed amount keeps its own unit: the tablet's remembered unit can change before the closer is back.
   const fields = { values: typed(values), parts: Object.fromEntries(Object.entries(parts).filter(([, v]) => v !== "0")), oldest: typed(oldest), low: typed(low),
-    units: Object.fromEntries(Object.entries(units).filter(([k, v]) => v !== startUnits[k])), countedBy, when, thrown, notes };
+    units: Object.fromEntries(Object.entries(units).filter(([k, v]) => v && (v !== startUnits[k] || (values[k] ?? "") !== ""))), countedBy, when, thrown, notes };
   const written = useRef(JSON.stringify(kept)), snapshot = JSON.stringify(fields);
   const empty = f => !Object.keys(f.values).length && !Object.keys(f.parts).length && !Object.keys(f.oldest).length && !Object.keys(f.low).length
     && !Object.keys(f.units).length && !f.countedBy && !f.when && !f.thrown && !f.notes;

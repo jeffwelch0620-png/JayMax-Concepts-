@@ -118,6 +118,25 @@ test("last night's draft is not offered the next night, and is removed", async (
   expect(Object.keys(window.localStorage).filter(k => k.startsWith("jm.countDraft."))).toEqual([]);
 });
 
+test("a typed amount comes back in its own unit, even after another closer changes the tablet's unit", async () => {
+  const twoUnits = { ...zoneSetup, profiles: [...profiles, { id: "u-ranch-gal", product_version_id: "v-ranch", source_unit: "gallon" }] };
+  api.staffNightCountSetup.mockResolvedValue(twoUnits);
+  await render(<EveningZoneCount rid="berts" track="bulk" staff now={tonight} />);
+  expect(q("Unit Ranch dressing in Walk-in").value).toBe("u-ranch");
+  await input("Count Ranch dressing in Walk-in", "2");
+  await away();
+  // Closer B uses the tablet meanwhile and switches Ranch to gallons (remembered on the device).
+  api.currentStaffSession.mockReturnValue(closerB);
+  await render(<EveningZoneCount rid="berts" track="bulk" staff now={tonight} />);
+  const select = q("Unit Ranch dressing in Walk-in");
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(select, "u-ranch-gal"); select.dispatchEvent(new Event("change", { bubbles: true })); });
+  await away();
+  api.currentStaffSession.mockReturnValue(closerA);
+  await render(<EveningZoneCount rid="berts" track="bulk" staff now={afterMidnight} />);
+  expect(q("Count Ranch dressing in Walk-in").value).toBe("2");
+  expect(q("Unit Ranch dressing in Walk-in").value).toBe("u-ranch"); // 2 quarts, never 2 gallons
+});
+
 test("the draft is cleared once the count is saved", async () => {
   api.staffNightCountPreview.mockResolvedValue({ reviewHash: "c".repeat(64), review: { lines: [] } });
   api.staffNightCountSave.mockResolvedValue({ event: { id: "count-night" } });

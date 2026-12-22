@@ -76,7 +76,8 @@ export function ZoneCountForm({ setup, track, onPreview, onSave, now, draft: sco
   const [note, setNote] = useState(() => keptText(kept?.note)), [review, setReview] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState(""), [saved, setSaved] = useState(false);
   const attempt = useRef(null);
   // Only what was typed is kept: boxes left blank stay out of the draft, so they come back blank.
-  const fields = { values: typed(values), units: Object.fromEntries(Object.entries(units).filter(([k, v]) => v !== startUnits[k])), note };
+  // A typed amount keeps its own unit: the tablet's remembered unit can change before the closer is back.
+  const fields = { values: typed(values), units: Object.fromEntries(Object.entries(units).filter(([k, v]) => v && (v !== startUnits[k] || (values[k] ?? "") !== ""))), note };
   const written = useRef(JSON.stringify(kept)), snapshot = JSON.stringify(fields);
   const [restored] = useState(() => !!kept && (Object.keys(fields.values).length > 0 || !!fields.note));
   useEffect(() => {
