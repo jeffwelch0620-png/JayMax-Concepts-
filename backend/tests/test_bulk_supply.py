@@ -1,7 +1,7 @@
 """M3 Bulk supply: request (par minus count), the maker's run, sign-off, acceptance, shortfall."""
 import os
 import unittest
-from datetime import date, time
+from datetime import date, datetime, time
 from decimal import Decimal as D
 from unittest.mock import patch
 from uuid import UUID, uuid4
@@ -103,8 +103,9 @@ class BulkSupplyDatabaseTests(day.PrepDayTaskTests):
         self.maker_plan = r.json()['plan']
         self.requester = await self.copy_to_rudds(par='30')
 
-    async def copy_to_rudds(self, par):
-        """Rudd's own copy of the same prepared item, with a Bulk par, written directly."""
+    async def copy_to_rudds(self, par, store='rudds', identity=None, name=None):
+        """Rudd's own copy of the same prepared item, with a Bulk par, written directly. With an identity and a
+        name it is another item, for either store."""
         ids = {k: uuid4() for k in ('product', 'version', 'profile', 'recipe', 'plan')}
         async with self.pool.acquire() as c, c.transaction():
             await c.execute('SET LOCAL session_replication_role = replica')
@@ -112,10 +113,10 @@ class BulkSupplyDatabaseTests(day.PrepDayTaskTests):
             async def copy(table, source_id, changes):
                 await c.execute(f'''INSERT INTO prep_inventory.{table} SELECT (jsonb_populate_record(NULL::prep_inventory.{table},
                     to_jsonb(t) || $2::jsonb)).* FROM prep_inventory.{table} t WHERE id=$1''', source_id,
-                    {'store_id': 'rudds', 'request_key': str(uuid4()), **{k: str(v) if isinstance(v, UUID) else v for k, v in changes.items()}})
+                    {'store_id': store, 'request_key': str(uuid4()), **{k: str(v) if isinstance(v, UUID) else v for k, v in changes.items()}})
             base = {'predecessor_id': None, 'revision': 1}
-            await copy('products', UUID(self.p['product_id']), {'id': ids['product']})
-            await copy('product_versions', UUID(self.p['id']), {'id': ids['version'], 'product_id': ids['product'], **base})
+            await copy('products', UUID(self.p['product_id']), {'id': ids['product'], **({'identity_key': identity} if identity else {})})
+            await copy('product_versions', UUID(self.p['id']), {'id': ids['version'], 'product_id': ids['product'], **({'name': name} if name else {}), **base})
             await copy('unit_profiles', UUID(self.u['id']), {'id': ids['profile'], 'product_version_id': ids['version'], **base})
             await copy('recipe_versions', UUID(self.r['id']), {'id': ids['recipe'], 'product_id': ids['product'], 'product_version_id': ids['version'],
                                                               'output_profile_id': ids['profile'], **base})
@@ -123,14 +124,14 @@ class BulkSupplyDatabaseTests(day.PrepDayTaskTests):
                                                                          'unit_profile_id': ids['profile'], 'weekday_par': par, 'weekend_par': par, **base})
         return ids
 
-    async def rudds_count(self, quantity, business_date='2026-10-08', at='22:00'):
+    async def rudds_count(self, quantity, business_date='2026-10-08', at='22:00', snapshot=None):
         event = uuid4()
         async with self.pool.acquire() as c, c.transaction():
             await c.execute('SET LOCAL session_replication_role = replica')
             await c.execute('''INSERT INTO prep_inventory.observations(id,store_id,purpose,root_id,revision,kind,performed_at,business_date,timezone_name,
                 reason,review_snapshot,review_hash,recorded_by,request_key,request_fingerprint)
                 VALUES($1,'rudds','count',$1,1,'initial',($2::date + $5::time) AT TIME ZONE 'America/New_York',$2,'America/New_York',
-                'Invented Rudd''s Bulk count','{}'::jsonb,$3,'tester',$4,$3)''', event, date.fromisoformat(business_date), b'\x01' * 32, uuid4(), time.fromisoformat(at))
+                'Invented Rudd''s Bulk count',$6,$3,'tester',$4,$3)''', event, date.fromisoformat(business_date), b'\x01' * 32, uuid4(), time.fromisoformat(at), snapshot or {})
             await c.execute('''INSERT INTO prep_inventory.count_observations(event_id,store_id,line_number,product_id,product_version_id,profile_id,base_unit,
                 quantity,factor,base_quantity,evidence) VALUES($1,'rudds',1,$2,$3,$4,'lb',$5,1,$5,'Measured')''',
                 event, self.requester['product'], self.requester['version'], self.requester['profile'], D(quantity))
@@ -322,11 +323,162 @@ class BulkFlowCountTests(BulkSupplyDatabaseTests):
                         {'store_id': 'berts', 'prep_date': RUN, 'track': 'salad', 'base_revision': 0, 'inputs': {'track': 'salad', 'day_group': 'weekend',
                          'count_event_id': bulk_count['id'], 'note': 'x', 'overrides': []}, 'status': 'draft', 'execution_ready': False, 'tasks': []}, b'\x03' * 32, uuid4())
 
+    async def test_an_item_that_could_not_be_counted_saves_without_a_line(self):
+        second = await self.copy_to_rudds('5', store='berts', identity='second-sauce', name='Second sauce')
+        body = self.flow_body()
+        # Left out with no reason: refused, as before.
+        silent = await self.catalog.post('/api/pg/purchases/berts/prep-observations/count/preview', json=body)
+        self.assertEqual(silent.status_code, 422, silent.text)
+        skipped = [dict(product_version_id=str(second['version']), reason='not_found')]
+        review, saved = await self.save_count(body | {'not_counted': skipped})
+        # The database accepts it as is: the scope is what was counted, and the reason is kept beside it.
+        self.assertEqual(review['scope'], [self.p['product_id']])
+        self.assertEqual(saved['review_snapshot']['not_counted'],
+                         [dict(product_id=str(second['product']), product_version_id=str(second['version']), name='Second sauce', reason='not_found')])
+        async with self.pool.acquire() as c:
+            self.assertEqual(await c.fetchval('SELECT count(*) FROM prep_inventory.count_observations WHERE event_id=$1', UUID(saved['id'])), 1)
+            self.assertEqual(await c.fetchval('SELECT count(*) FROM prep_inventory.count_observations WHERE product_id=$1', second['product']), 0)
+        # A correction keeps the counted items and the reason, and cannot mark a counted item as not counted.
+        path = f"/api/pg/purchases/berts/prep-observations/count/{saved['id']}/change-preview"
+        change = {'kind': 'replacement', 'replacement': body, 'reason': 'Invented recount'}
+        fixed = await self.catalog.post(path, json=change); self.assertEqual(fixed.status_code, 200, fixed.text)
+        self.assertEqual(fixed.json()['review']['not_counted'], saved['review_snapshot']['not_counted'])
+        moved = await self.catalog.post(path, json=change | {'replacement': body | {'not_counted': [skipped[0] | {'reason': 'not_reached'}]}})
+        self.assertEqual(moved.status_code, 422, moved.text)
+
+    async def test_the_count_sheet_reads_the_last_count_and_par_for_a_second_look(self):
+        url = '/api/pg/purchases/berts/prep-observations/setup'
+        first = (await self.catalog.get(url)).json()
+        self.assertEqual(first['lastCounts'], {})
+        plan = self.maker_plan; factor = D(self.u['base_units_per_source_unit'])
+        self.assertEqual(D(first['pars'][self.p['product_id']]), max(D(plan['weekday_par']), D(plan['weekend_par'])) * factor)
+        await self.save_count(self.flow_body(stamp='2026-10-07T22:00:00-04:00'))
+        body = self.flow_body(); body['lines'][0]['quantity'] = '3'
+        await self.save_count(body)
+        # The latest one, in base units, with its night; another store's count is never read here.
+        last = (await self.catalog.get(url)).json()['lastCounts'][self.p['product_id']]
+        self.assertEqual((last['business_date'], D(last['base_quantity'])), ('2026-10-08', D(3) * factor))
+        # When it was taken, so the screen can tell tonight's count from one taken earlier in the day.
+        self.assertEqual(datetime.fromisoformat(last['performed_at']), datetime.fromisoformat(body['performed_at']))
+        self.assertEqual((await self.catalog.get(url.replace('berts', 'rudds'))).json()['lastCounts'], {})
+
+    async def test_only_an_item_on_the_count_can_be_marked_not_counted(self):
+        second = await self.copy_to_rudds('5', store='rudds', identity='second-sauce', name='Second sauce')
+        away = await self.catalog.post('/api/pg/purchases/berts/prep-observations/count/preview',
+                                       json=self.flow_body() | {'not_counted': [dict(product_version_id=str(second['version']), reason='not_found')]})
+        self.assertEqual(away.status_code, 422, away.text)
+
+    async def test_one_item_that_could_not_be_counted_does_not_hold_the_request(self):
+        await self.copy_to_rudds('0', store='berts', identity='second-sauce', name='Second sauce')
+        second = await self.copy_to_rudds('9', identity='second-sauce', name='Second sauce')
+        # Missing with no reason still stops the whole request.
+        held = await self.request(dict(run_date=RUN, kind='scheduled', count_event_id=str(await self.rudds_count('12', at='21:00')), note='Bulk count'))
+        self.assertEqual(held.status_code, 409, held.text); self.assertIn('Second sauce', held.text)
+        reason = dict(product_id=str(second['product']), product_version_id=str(second['version']), name='Second sauce', reason='not_found')
+        sent = await self.scheduled(await self.rudds_count('12', snapshot={'body': {'track': 'bulk'}, 'not_counted': [reason]}))
+        self.assertEqual([D(l['requested_base_quantity']) for l in sent['lines']], [D(18)])
+        self.assertEqual(sent['review_snapshot']['not_counted'], [dict(product_id=str(second['product']), name='Second sauce', reason='not_found')])
+
     async def test_a_scheduled_request_reads_the_latest_count_covering_bulk(self):
         whole = await self.rudds_count('12')
         await self.later_salad_count('rudds')
         sent = await self.scheduled(whole)
         self.assertEqual(sent['count_event_id'], str(whole))
+
+
+@unittest.skipUnless(os.getenv('NATIVE_PURCHASE_TEST_DSN'), 'Disposable PG required')
+class MakerCopyCountTests(BulkFlowCountTests):
+    """Jeff 2026-12-21: Rudd's Bulk count is Rudd's own items. A maker's copy of a store it makes for, with no
+    par of its own, leaves the maker's Bulk count; its run still makes exactly what that store requested."""
+    for _name in [n for n in dir(BulkFlowCountTests) if n.startswith('test_')]:
+        locals()[_name] = None
+    del _name
+    UNCOUNTED = True
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        async with self.pool.acquire() as c:
+            for f in ('20261104_bulk_run_days.sql', '20261105_bulk_daily_pars.sql', '20261203_bulk_run_days_tue_fri.sql', '20261221_count_flows.sql',
+                      *(('20261222_maker_copies_uncounted.sql',) if self.UNCOUNTED else ())):  # in apply order
+                await c.execute((day.recovery.counts.native.ROOT / 'migrations' / f).read_text(encoding='utf-8'))
+        # The daily-par migration adds planning columns after setup already queried them; drop cached plans.
+        await self.pool.expire_connections()
+        # Here Bert's makes for Rudd's: Bert's item becomes a copy with no par (Rudd's keeps its par of 30).
+        r = await self.edit(self.payload(track='bulk', weekday_par='0', weekend_par='0'), version=2); self.assertEqual(r.status_code, 200, r.text)
+
+    async def tracks(self):
+        setup = await self.catalog.get('/api/pg/purchases/berts/prep-observations/setup')
+        self.assertEqual(setup.status_code, 200, setup.text)
+        return setup.json()['tracks']
+
+    async def test_a_copy_with_no_par_leaves_the_bulk_count_and_the_run_makes_the_request(self):
+        self.assertNotIn(self.p['product_id'], await self.tracks())
+        held = await self.catalog.post('/api/pg/purchases/berts/prep-observations/count/preview', json=self.flow_body())
+        self.assertEqual(held.status_code, 422, held.text)
+        self.assertIn('No prepared items are planned on the bulk flow', held.text)
+        # A whole-store count still covers every item.
+        _, whole = await self.save_count(self.flow_body(track=None))
+        self.assertTrue(whole['id'])
+        sent = await self.scheduled(await self.rudds_count('12'))
+        self.assertEqual(D(sent['lines'][0]['requested_base_quantity']), D(18))
+        # No Bulk count from the night before: with no par the count cannot change the run, so it plans Rudd's 18.
+        saved = await self.write_day(self.bulk_body())
+        self.assertEqual(saved.status_code, 200, saved.text)
+        t = saved.json()['draft']['review_snapshot']['tasks'][0]
+        self.assertEqual((t['issue'], t['counted_base_quantity'], D(t['target_par']), D(t['needed_base_quantity']), D(t['batches']), D(t['planned_base_quantity'])),
+                         (None, None, D(0), D(18), D(1), D(48)))
+        # Only an active to-par copy leaves: made on a recurring schedule (its own fixed quantity) or retired
+        # (stock may remain), it is counted (Codex P2 on #156).
+        r = await self.edit(self.payload(track='bulk', weekday_par='0', weekend_par='0', schedule='recurring', recur_days=[4], fixed_quantity='1'), version=3)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual((await self.tracks())[self.p['product_id']], 'bulk')
+        r = await self.edit(self.payload(track='bulk', weekday_par='0', weekend_par='0'), version=4); self.assertEqual(r.status_code, 200, r.text)
+        self.assertNotIn(self.p['product_id'], await self.tracks())
+        r = await self.edit(dict(action='retire', note='Invented retirement'), version=5); self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual((await self.tracks())[self.p['product_id']], 'bulk')
+        # With a par of its own the item is this store's again and back on its Bulk count.
+        r = await self.edit(self.payload(track='bulk', weekday_par='5', weekend_par='5'), version=6); self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual((await self.tracks())[self.p['product_id']], 'bulk')
+        review, _ = await self.save_count(self.flow_body(stamp='2026-10-08T23:00:00-04:00'))
+        self.assertEqual(review['scope'], [self.p['product_id']])
+
+    async def test_a_bulk_count_saved_before_its_items_left_can_still_be_corrected(self):
+        r = await self.edit(self.payload(track='bulk', weekday_par='5', weekend_par='5'), version=3); self.assertEqual(r.status_code, 200, r.text)
+        _, saved = await self.save_count(self.flow_body())
+        r = await self.edit(self.payload(track='bulk', weekday_par='0', weekend_par='0'), version=4); self.assertEqual(r.status_code, 200, r.text)
+        self.assertNotIn(self.p['product_id'], await self.tracks())
+        # Codex P2 on #156: the flow has no items left to count, but the old count keeps its own scope.
+        change = {'kind': 'replacement', 'replacement': self.flow_body(), 'reason': 'Invented recount'}
+        fixed = await self.catalog.post(f"/api/pg/purchases/berts/prep-observations/count/{saved['id']}/change-preview", json=change)
+        self.assertEqual(fixed.status_code, 200, fixed.text)
+        self.assertEqual(fixed.json()['review']['scope'], [self.p['product_id']])
+
+    async def test_a_missing_count_with_a_par_is_still_not_zero_stock(self):
+        r = await self.edit(self.payload(track='bulk', weekday_par='5', weekend_par='5'), version=3); self.assertEqual(r.status_code, 200, r.text)
+        p = await self.preview_day(self.bulk_body())
+        self.assertEqual(p.status_code, 200, p.text)
+        t = p.json()['review']['tasks'][0]
+        self.assertEqual((t['planned_quantity'], t['issue']), (None, 'Physical prep count is missing for this product; no zero stock assumed'))
+
+
+@unittest.skipUnless(os.getenv('NATIVE_PURCHASE_TEST_DSN'), 'Disposable PG required')
+class MakerCopyAwaitingSetupTests(MakerCopyCountTests):
+    """Until migrations/20261222_maker_copies_uncounted.sql is applied, the database cannot plan an uncounted
+    item, so a maker's copy stays on its Bulk count."""
+    for _name in [n for n in dir(MakerCopyCountTests) if n.startswith('test_')]:
+        locals()[_name] = None
+    del _name
+    UNCOUNTED = False
+
+    async def test_a_copy_stays_on_the_bulk_count_and_an_uncounted_copy_is_not_planned(self):
+        self.assertEqual((await self.tracks())[self.p['product_id']], 'bulk')
+        review, _ = await self.save_count(self.flow_body())
+        self.assertEqual(review['scope'], [self.p['product_id']])
+        await self.scheduled(await self.rudds_count('12'))
+        p = await self.preview_day(self.bulk_body())
+        self.assertEqual(p.status_code, 200, p.text)
+        t = p.json()['review']['tasks'][0]
+        self.assertEqual((t['planned_quantity'], t['issue']), (None, 'Physical prep count is missing for this product; no zero stock assumed'))
 
 
 @unittest.skipUnless(os.getenv('NATIVE_PURCHASE_TEST_DSN'), 'Disposable PG required')

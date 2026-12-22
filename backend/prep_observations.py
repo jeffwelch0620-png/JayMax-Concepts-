@@ -73,6 +73,16 @@ class CountLine(mapping.Strict):
         return self
 
 
+# Why an item on the count has no number (Jeff 2026-12-21: a closer can finish with "can't count" and a reason).
+NOT_COUNTED = {'not_found': "couldn't find it", 'not_reached': "couldn't get to it", 'not_carried': 'not carried here',
+               'no_container': "couldn't count it because its container isn't set up in the app"}
+
+
+class NotCounted(mapping.Strict):
+    product_version_id: UUID
+    reason: Literal['not_found', 'not_reached', 'not_carried', 'no_container']
+
+
 class CountIn(Stamp):
     complete_scope_confirmed: Literal[True]
     zone_layout_id: UUID | None = None
@@ -81,11 +91,17 @@ class CountIn(Stamp):
     # track. None: every prepared item at the store, as before.
     track: Literal['daily', 'bulk', 'salad'] | None = None
     lines: list[CountLine] = Field(min_length=1, max_length=500)
+    # Items in the count's scope that could not be counted, each with a reason. They get no line, so
+    # nothing downstream sees a number for them: a missing count is never zero.
+    not_counted: list[NotCounted] = Field(default_factory=list, max_length=500)
 
     @model_validator(mode='after')
     def unique(self):
         if len({l.product_version_id for l in self.lines}) != len(self.lines):
             raise ValueError('Count each prepared identity once')
+        named = [n.product_version_id for n in self.not_counted]
+        if len(set(named)) != len(named) or set(named) & {l.product_version_id for l in self.lines}:
+            raise ValueError('An item is either counted or marked as not counted, once')
         if (self.zone_layout_id is None) != all(l.zones is None for l in self.lines) or (self.zone_layout_id and any(l.zones is None for l in self.lines)):
             raise ValueError('A zone count gives zone quantities for every item')
         return self
@@ -97,6 +113,7 @@ def body_dump(body):
     if isinstance(body, CountIn):
         if payload.get('zone_layout_id') is None: payload.pop('zone_layout_id', None)
         if payload.get('track') is None: payload.pop('track', None)
+        if not payload.get('not_counted'): payload.pop('not_counted', None)
         for line in payload['lines']:
             if line.get('zones') is None: line.pop('zones', None)
             # Zones counted in the line's own unit keep their earlier shape and fingerprints.
@@ -223,11 +240,31 @@ async def preview(conn, store, purpose, body=None, old_id=None, change=None, con
                 raise HTTPException(422, 'A count correction keeps the original prep flow')
             if body.track:
                 if not await flows_installed(conn): raise HTTPException(503, 'Counting by prep flow is awaiting setup')
-                products = await track_products(conn, store, body.track)
-                if not products: raise HTTPException(422, f'No prepared items are planned on the {body.track} flow here')
+                products = await count_products(conn, store, body.track)
+                # A correction keeps its sealed scope, so it stays possible after the flow empties.
+                if not products and not old: raise HTTPException(422, f'No prepared items are planned on the {body.track} flow here')
             else:
                 products = await conn.fetch('SELECT * FROM prep_inventory.products WHERE store_id=$1 ORDER BY id::text', store)
-            p['scope'] = old['review_snapshot']['scope'] if old else [str(x['id']) for x in products]
+            required = old['review_snapshot']['scope'] if old else [str(x['id']) for x in products]
+            skipped = []
+            for n in body.not_counted:
+                product = await mapping.current_product(conn, store, n.product_version_id)
+                skipped.append({'product_id': str(product['product_id']), 'product_version_id': str(product['id']), 'name': product['name'], 'reason': n.reason})
+            skipped.sort(key=lambda x: x['product_id'])
+            if old:
+                # The database seals a correction to the original counted scope, so it neither adds a number for
+                # an item that was not counted nor takes one away.
+                kept = old['review_snapshot'].get('not_counted') or []
+                if {(x['product_id'], x['reason']) for x in skipped} - {(x['product_id'], x['reason']) for x in kept}:
+                    raise HTTPException(422, 'A count correction keeps the items that were counted; it cannot mark one as not counted')
+                skipped = kept
+            else:
+                outside = [x['name'] for x in skipped if x['product_id'] not in required]
+                if outside: raise HTTPException(422, f"Not on this count, so it cannot be marked as not counted: {', '.join(outside)}")
+            # The counted items only: a database trigger compares the scope to the saved lines exactly.
+            left_out = {x['product_id'] for x in skipped}
+            p['scope'] = [x for x in required if x not in left_out]
+            if skipped: p['not_counted'] = skipped
             resolved = []
             layout = await count_zones.get_layout(conn, store, body.zone_layout_id) if body.zone_layout_id else None
             placed = count_zones.placements(layout) if layout else {}
@@ -254,7 +291,7 @@ async def preview(conn, store, purpose, body=None, old_id=None, change=None, con
                         quantity = count_zones.in_line_unit(product['name'], batches.exact_sum([z['base_quantity'] for z in counted]), profile)
                 resolved.append({'product': product, 'profile': profile, 'quantity': quantity, 'evidence': l.evidence, 'zones': counted})
             if len(resolved) != len(p['scope']) or sorted(str(x['product']['product_id']) for x in resolved) != p['scope']:
-                raise HTTPException(422, 'Full prep count requires every item in its declared scope once, with an explicit quantity including zero')
+                raise HTTPException(422, 'Full prep count requires every item in its declared scope once, with an explicit quantity including zero, or a reason it could not be counted')
             for n, x in enumerate(sorted(resolved, key=lambda x: str(x['product']['product_id'])), 1):
                 v, u = x['product'], x['profile']
                 p['lines'].append({'line_number': n, 'product_id': v['product_id'], 'product_version_id': v['id'], 'profile_id': u['id'],
@@ -289,6 +326,51 @@ async def track_products(conn, store, track):
         WHERE v.product_id=p.id ORDER BY v.revision DESC LIMIT 1) ORDER BY p.id::text''', store, track)
 
 
+async def copies_uncounted(conn):
+    """migrations/20261222_maker_copies_uncounted.sql: a to-par task with no par plans without a count
+    line. Until it is applied a maker's copies stay in its Bulk count, so its run can still plan them."""
+    return bool(await conn.fetchval("""SELECT bool_or(position('coalesce(counted,0)' in p.prosrc) > 0) FROM pg_proc p
+        JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='prep_inventory' AND p.proname='guard_day_task'"""))
+
+
+async def made_for_others(conn, store):
+    """A Bulk maker's copies of the stores it makes for, by product id: the maker's active to-par Bulk items
+    (the plans bulk_supply.maker_products routes requests to) with the same identity as a requesting store's
+    active Bulk item and no par of their own (every par 0). A recurring item makes its own fixed quantity and a
+    retired one may still have stock, so both stay counted. Copies exist so that store's requests reach this
+    store's run; they are made to the request
+    and leave on delivery, so the maker's nightly Bulk count leaves them out (Jeff 2026-12-21: Rudd's Bulk is
+    Rudd's own eleven items). With no par the count never changes the run, which makes exactly what was
+    requested (prep_day_tasks.batch_plan). Empty at a store that makes for no one, and until the day task
+    guard plans a no-par item without a count (copies_uncounted)."""
+    import bulk_supply  # bulk_supply builds on prep_day_tasks, which builds on this module
+    requesters = sorted(s for s, m in bulk_supply.MAKERS.items() if m == store)
+    if not requesters or not await copies_uncounted(conn): return set()
+    rows = await conn.fetch('''SELECT p.id::text AS id FROM prep_inventory.products p
+        JOIN LATERAL (SELECT * FROM prep_inventory.planning_versions v WHERE v.product_id=p.id ORDER BY v.revision DESC LIMIT 1) v ON true
+        WHERE p.store_id=$1 AND v.active AND v.track='bulk' AND v.schedule='daily' AND coalesce(v.weekday_par,0)=0 AND coalesce(v.weekend_par,0)=0
+          AND (v.daily_pars IS NULL OR 0=ALL(v.daily_pars))
+          AND p.identity_key IN (SELECT o.identity_key FROM prep_inventory.products o
+            JOIN LATERAL (SELECT * FROM prep_inventory.planning_versions w WHERE w.product_id=o.id ORDER BY w.revision DESC LIMIT 1) w ON true
+            WHERE o.store_id=ANY($2::text[]) AND w.active AND w.track='bulk')''', store, requesters)
+    return {r['id'] for r in rows}
+
+
+async def count_products(conn, store, track):
+    """What a count for this prep flow must cover: the flow's items (track_products), less a Bulk maker's
+    copies of other stores' items on its Bulk count."""
+    products = await track_products(conn, store, track)
+    if track != 'bulk': return products
+    copies = await made_for_others(conn, store)
+    return [p for p in products if str(p['id']) not in copies]
+
+
+def not_counted(event):
+    """Items a saved count could not count, by product id: {name, reason, text}. Empty for a count without any."""
+    snapshot = event.get('review_snapshot') or {}
+    return {x['product_id']: {'name': x['name'], 'reason': x['reason'], 'text': NOT_COUNTED[x['reason']]} for x in snapshot.get('not_counted') or []}
+
+
 async def flows_installed(conn):
     """migrations/20261221_count_flows.sql: the dated draft and Bulk request guards take the latest
     count covering their flow. Until it is applied, a flow count could not feed a run."""
@@ -299,11 +381,36 @@ async def flows_installed(conn):
 
 async def tracks(conn, store):
     """Each prepared item's current prep flow, for the count screens; None until counting by flow is
-    set up (the screens then count the whole store)."""
+    set up (the screens then count the whole store). A Bulk maker's copies of other stores' items are on
+    no flow's count (made_for_others), so the screens leave them out as the server does."""
     if not await conn.fetchval("SELECT to_regclass('prep_inventory.planning_versions') IS NOT NULL") or not await flows_installed(conn): return None
     rows = await conn.fetch('''SELECT DISTINCT ON (v.product_id) v.product_id::text AS product_id, v.track FROM prep_inventory.planning_versions v
         JOIN prep_inventory.products p ON p.id=v.product_id WHERE p.store_id=$1 ORDER BY v.product_id, v.revision DESC''', store)
-    return {r['product_id']: r['track'] for r in rows}
+    copies = await made_for_others(conn, store)
+    return {r['product_id']: r['track'] for r in rows if r['product_id'] not in copies}
+
+
+async def second_look(conn, store):
+    """What the count screen compares a typed amount with before asking for a second look, in base units:
+    each item's latest saved count, and the larger of its two pars. Items with neither are left out, and
+    nothing here is ever filled in as a count."""
+    last = await conn.fetch('''SELECT DISTINCT ON (c.product_id) c.product_id::text AS product_id, o.business_date, o.performed_at, c.base_quantity
+        FROM prep_inventory.count_observations c JOIN prep_inventory.observations o ON o.id=c.event_id
+        WHERE o.store_id=$1 AND o.purpose='count' AND o.kind<>'void' AND NOT EXISTS(SELECT 1 FROM prep_inventory.observations x WHERE x.predecessor_id=o.id)
+        ORDER BY c.product_id, o.performed_at DESC, o.id''', store)
+    pars = {}
+    if await conn.fetchval("SELECT to_regclass('prep_inventory.planning_versions') IS NOT NULL"):
+        import prep_day_tasks as day_tasks, prep_planning as planning  # both build on this module
+        mode = await planning.bulk_par_mode(conn, store)
+        for plan in map(dict, await conn.fetch('''SELECT v.*, u.base_units_per_source_unit AS factor FROM (SELECT DISTINCT ON (product_id) * FROM prep_inventory.planning_versions
+                WHERE store_id=$1 ORDER BY product_id, revision DESC) v JOIN prep_inventory.unit_profiles u ON u.id=v.unit_profile_id
+                WHERE v.active AND v.schedule='daily' ''', store)):
+            # A Tuesday and a Friday: a Bulk item's par depends on the run it covers.
+            days = (date(2026, 1, 6), date(2026, 1, 9)) if plan['track'] == 'bulk' else ()
+            each = [day_tasks.bulk_run_target(plan, d, mode) for d in days] or [plan['weekday_par'], plan['weekend_par']]
+            known = [Decimal(x) for x in each if x is not None]
+            if known: pars[str(plan['product_id'])] = mapping.times(max(known), plan['factor'])
+    return {'lastCounts': {r['product_id']: {k: r[k] for k in ('business_date', 'performed_at', 'base_quantity')} for r in last}, 'pars': pars}
 
 
 async def persist(conn, store, plan, key, digest, actor):
@@ -346,14 +453,14 @@ async def setup(conn, store):
                    'lots': batch['lots'], 'policy': batch['policy'], 'events': [dict(x) for x in events],
                    'zoneLayout': await count_zones.get_layout(conn, store) if zoned else None,
                    'proposedZoneLayout': await count_zones.proposed_layout(conn, store) if zoned else None,
-                   'tracks': await tracks(conn, store),
+                   'tracks': await tracks(conn, store), **await second_look(conn, store),
                    'scope': 'Full prepared inventory; purchased items excluded', 'countBehavior': 'Observation only; no balance reset',
                    'cost': {'status': 'not_calculated', 'amount': None}})
 
 
 # What the nightly count sheet reads. A night manager's name + PIN session (actor 'member:<id>', see
-# staff_login.night_count_request) gets only this, never the observation journal, lots or raw items.
-COUNT_SHEET = ('products', 'profiles', 'policy', 'zoneLayout', 'proposedZoneLayout', 'tracks', 'scope', 'countBehavior')
+# staff_login.night_count_request) gets only this (with each item's last count and par, for the second look), never the observation journal, lots or raw items.
+COUNT_SHEET = ('products', 'profiles', 'policy', 'zoneLayout', 'proposedZoneLayout', 'tracks', 'lastCounts', 'pars', 'scope', 'countBehavior')
 
 
 def count_sheet_view(full):

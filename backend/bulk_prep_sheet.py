@@ -16,6 +16,7 @@ from pydantic import Field, field_validator, model_validator
 import bulk_supply as bulk
 import prep_day_tasks as day_tasks
 import prep_mapping as mapping
+import prep_observations as observations
 import prep_planning as planning
 from purchase_api import serial
 
@@ -105,6 +106,11 @@ async def made_for_keys(conn, maker):
         WHERE p.store_id = ANY($1::text[]) AND v.active AND v.track='bulk' ''', requesters)}
 
 
+def not_counted_issue(item):
+    return f"Check before prep: last night's closer {item['text']}." if item['reason'] != 'not_carried' else \
+        "Check before prep: last night's closer marked this as not carried here."
+
+
 async def own_section(conn, store, day, setup):
     products = {p['product_id']: p for p in setup['products']}
     keys = {str(r['id']): r['identity_key'] for r in await conn.fetch('SELECT id, identity_key FROM prep_inventory.products WHERE store_id=$1', store)}
@@ -114,7 +120,7 @@ async def own_section(conn, store, day, setup):
     plans, fixed = to_par(setup['plans'])
     available = await day_tasks.counts(conn, store, day, 'bulk')
     count = dict(available[0]) if available else None
-    counted = {}
+    counted, skipped = {}, observations.not_counted(count) if count else {}
     if count:
         counted = {str(l['product_id']): l['base_quantity'] for l in await conn.fetch(
             'SELECT product_id, base_quantity FROM prep_inventory.count_observations WHERE event_id=$1', count['id'])}
@@ -138,6 +144,11 @@ async def own_section(conn, store, day, setup):
         line.update(factor=factor, par=target, par_base_quantity=mapping.times(target, factor) if target is not None else None)
         if target is None:
             line['issue'] = 'Enter daily pars for this Bulk item; this store uses daily Bulk pars'; continue
+        if p['product_id'] in skipped:
+            # Not zero and not a number: no need or batches, but the batch size stays so what is made can be entered.
+            size = Decimal(str(recipe['usable_base_yield']))
+            line.update(issue=not_counted_issue(skipped[p['product_id']]), not_counted_reason=skipped[p['product_id']]['reason'],
+                        batch_base_yield=size, batch_yield=day_tasks.exact_source_quantity(size, factor)); continue
         if p['product_id'] not in counted:
             line['issue'] = 'Not in last night\'s Bulk count; a missing count is not zero'; continue
         on_hand = counted[p['product_id']]
@@ -167,10 +178,11 @@ async def made_for_section(conn, requester, maker, day, setup):
     request would ask (its Bulk plans and last night's Bulk count only, as the request itself carries)."""
     yields = maker_yields(setup)
     theirs = await planning.setup(conn, requester)  # their containers: on hand is their count
-    section = {'store_id': requester, 'kind': 'made_for', 'count': None, 'request': None, 'issue': None, 'lines': [], 'not_on_sheet': []}
+    section = {'store_id': requester, 'kind': 'made_for', 'count': None, 'request': None, 'issue': None, 'lines': [], 'not_counted': [], 'not_on_sheet': []}
     request = await live_request(conn, requester, maker, day)
     if request:
         section['request'] = {k: request[k] for k in ('id', 'status', 'count_event_id', 'note', 'created_at')}
+        section['not_counted'] = request['review_snapshot'].get('not_counted') or []
         rows = request['lines']
     else:
         available = await day_tasks.counts(conn, requester, day, 'bulk')
@@ -183,6 +195,7 @@ async def made_for_section(conn, requester, maker, day, setup):
         except HTTPException as e:
             section['issue'] = e.detail
             return section
+        section['not_counted'] = preview['review'].get('not_counted') or []
         rows = preview['review']['lines']
     for l in rows:
         factor = Decimal(str(l['factor']))
