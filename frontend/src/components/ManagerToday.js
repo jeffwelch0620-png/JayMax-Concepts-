@@ -45,7 +45,7 @@ function Receive({ rid, request, by, onDone }) {
         <span className="inline-flex items-center gap-2"><button type="button" className={key} aria-label={`Less ${l.name}`} disabled={busy || n <= 0} onClick={() => set(l, tidy(Math.max(0, n - u.step)))}>−</button>
           <input aria-label={`Received ${l.name}`} inputMode="decimal" className="w-[84px] h-[56px] rounded-xl border border-jm-line-strong bg-jm-field text-jm-ink-strong text-2xl font-bold text-center" value={typed[l.ordinal]} disabled={busy}
             onChange={e => /^\d*\.?\d*$/.test(e.target.value) && Number(e.target.value || 0) <= sent && set(l, e.target.value)} />
-          <button type="button" className={key} aria-label={`More ${l.name}`} disabled={busy || n >= sent} onClick={() => set(l, tidy(Math.min(sent, n + u.step)))}>+</button></span></div>; })}
+          <button type="button" className={key} aria-label={`More ${l.name}`} disabled={busy || n >= sent} onClick={() => set(l, String(Math.min(sent, Number(tidy(n + u.step)))))}>+</button></span></div>; })}
     {!all && <label className="block text-base font-semibold text-jm-ink pt-2">What happened? (optional)<input aria-label="Receiving note" className="w-full min-h-[52px] rounded-xl border border-jm-line-strong bg-jm-field text-jm-ink-strong text-base p-3 mt-1" maxLength={500} value={note} onChange={e => { attempt.current = null; setNote(e.target.value); }} /></label>}
     {error && <p role="alert" className="rounded-xl bg-jm-bad-soft text-jm-bad font-semibold p-3">{error}</p>}
     <button type="button" className={`${go} w-full !mt-3`} disabled={busy || !valid} onClick={save}>{busy ? "Saving…" : attempt.current ? "Try the same again" : all ? "It all came" : "Save what came"}</button>
