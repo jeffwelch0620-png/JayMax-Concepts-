@@ -77,3 +77,16 @@ test("an uncounted item opens the count, and the page uses plain words", async (
   expect(onOpenPrep).toHaveBeenCalledWith({ rid: "berts", day, track: "bulk", sub: "count" });
   expect(container.textContent).not.toMatch(/\btrack\b|revision/i);
 });
+
+test("a prep read that answers but isn't available counts as not read", async () => {
+  api.prepProgress.mockImplementation((rid, asked, track) => Promise.resolve(progress(track, track === "daily" ? { dated: { available: false, message: "Prep lists aren't set up" } } : {})));
+  await render();
+  expect(summary()).toBe("Not everything could be checked"); expect(container.textContent).toContain("Prep lists aren't set up"); expect(container.textContent).not.toContain("caught up");
+});
+
+test("minus on an uneven amount gives a tidy number", async () => {
+  api.bulkSupply.mockResolvedValue({ store_id: "berts", requests: [request("sent", { sent_base_quantity: "1472" })] });   // 2.3 buckets
+  await render(); await press("Less Pizza sauce");
+  expect(container.querySelector('[aria-label="Received Pizza sauce"]').value).toBe("1.8");
+  await press("Save what came"); expect(api.signBulkStep.mock.calls[0][2].lines[0].base_quantity).toBe("1152");
+});

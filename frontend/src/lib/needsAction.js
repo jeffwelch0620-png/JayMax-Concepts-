@@ -1,12 +1,18 @@
+import { RESTAURANTS } from "./calc";
 import { prepTrackLabel } from "./prepTracks";
 import { decimalText, overviewDecimal } from "./overviewDecimal";
 
 // What a manager has to deal with today, from the reads the Managers page already makes: Bulk to check in,
-// items the closer couldn't count, a part of the count nobody saved, and prep that came up short.
+// items the closer couldn't count, a part of the count nobody saved, Bulk nobody sent for, prep with no list
+// or with a problem, cook reports to accept, and prep that came up short.
 export const REASON_TEXT = { not_found: "couldn't be found", not_reached: "couldn't be reached", not_carried: "marked as not carried here" };
 export const partName = track => prepTrackLabel(track).replace(/ Prep$/, "");
+const storeName = id => RESTAURANTS.find(r => r.id === id || (id === "papa" && r.id === "papa_leonis"))?.short || id;
 const has = (row, ...codes) => (row.exceptions || []).some(e => codes.includes(e.code));
 const lastComment = row => [...(row.comments || [])].reverse().find(c => /short|comment|note/i.test(c.source) && c.text)?.text || "";
+
+// A prep read can answer and still say that a part of it isn't available; that counts as not read.
+export const partFailed = progress => [progress?.dated, progress?.bulk_run].find(p => p?.available === false)?.message || null;
 
 export function shortLines(progress) {
   const run = progress?.bulk_run, dated = progress?.dated?.items || [];
@@ -28,6 +34,28 @@ export function needsAction({ night, supply, progress = {} }) {
   }
   for (const f of night?.flows || []) if (f.status === "missing" && f.items_in_scope !== 0)
     items.push({ id: `flow_missing:${f.track}`, kind: "flow_missing", title: `${partName(f.track)} wasn't counted last night`, detail: "Today's prep for it can't be worked out from last night.", action: { type: "prep", track: f.track, sub: "count" } });
+  const known = new Set((night?.flows || []).flatMap(f => (f.count?.not_counted || []).map(m => m.name))), uncounted = t => (night?.flows || []).some(f => f.track === t && f.status === "missing" && f.items_in_scope !== 0);
+  const run = progress.bulk?.bulk_run, bulk = action => ({ type: "prep", track: "bulk", ...action });
+  if (run?.run_day) {
+    if (run.copy && !run.copy.message && has(run.copy, "not_requested")) items.push({ id: "not_requested", kind: "not_requested", title: `Your Bulk count hasn't been sent to ${storeName(run.copy.maker_store_id)}`, detail: "They can't record what they make for you until it's sent.", action: bulk() });
+    for (const c of run.made_for || []) if (c.message || has(c, "not_requested")) items.push({ id: `waiting_request:${c.store_id}`, kind: "waiting_request", title: `${storeName(c.store_id)} hasn't sent its Bulk count`, detail: c.message || "What you make for them can't be recorded until they send it.", action: bulk({ sub: "sheet" }) });
+    // Said once: the count that is missing already has its own line above.
+    for (const c of [run.own, run.copy]) if (c?.message && !uncounted("bulk")) items.push({ id: `blocked:${c.store_id || "own"}`, kind: "blocked", title: "Bulk amounts can't be worked out", detail: c.message, action: bulk() });
+  }
+  // Bulk made from the Bulk sheet, or on a day with no run, has no dated list to wait for.
+  const dated = Object.entries(progress).filter(([track, p]) => p?.dated?.available !== false && !(track === "bulk" && p?.bulk_run));
+  const names = tracks => { const all = tracks.map(([t]) => partName(t)); return all.length > 1 ? `${all.slice(0, -1).join(", ")} and ${all[all.length - 1]}` : all[0]; };
+  const noList = dated.filter(([, p]) => has(p.dated || {}, "no_plan")), held = dated.filter(([, p]) => has(p.dated || {}, "not_released"));
+  if (noList.length) items.push({ id: "no_list", kind: "no_list", title: `No prep list yet for ${names(noList)}`, detail: "Make today's list so the kitchen can see it.", action: { type: "prep", track: noList[0][0] } });
+  if (held.length) items.push({ id: "not_released", kind: "not_released", title: `The ${names(held)} list isn't released`, detail: "The kitchen can't see it until you release it.", action: { type: "prep", track: held[0][0] } });
+  for (const [track, p] of Object.entries(progress)) {
+    const rows = [...(p?.dated?.items || []), ...(track === "bulk" && run?.run_day ? run.own?.lines || [] : [])];
+    const wait = rows.filter(r => has(r, "waiting_acceptance"));
+    if (wait.length) items.push({ id: `accept:${track}`, kind: "accept", title: `Cook reports to accept for ${partName(track)}`, detail: `${wait.map(r => r.name).join(", ")}.`, action: { type: "prep", track, sub: "accept" } });
+    const look = rows.filter(r => has(r, "plan_issue", "review_required") && !known.has(r.name) && !(track === "bulk" && (uncounted("bulk") || run?.own?.message)));
+    if (look.length) items.push({ id: `check:${track}`, kind: "check", title: look.length === 1 ? `${look[0].name} needs a look` : `${look.length} ${partName(track)} items need a look`,
+      detail: look.map(r => `${r.name}: ${r.exceptions.find(e => ["plan_issue", "review_required"].includes(e.code)).text}`).join("; "), action: { type: "prep", track, ...(track === "bulk" && run?.own ? { sub: "sheet" } : {}) } });
+  }
   for (const [track, p] of Object.entries(progress)) {
     const short = shortLines(p);
     if (short.length) items.push({ id: `short:${track}`, kind: "short", title: short.length === 1 ? `${short[0].name} came up short` : `${short.length} ${partName(track)} items came up short`,
@@ -36,12 +64,17 @@ export function needsAction({ night, supply, progress = {} }) {
   return items;
 }
 
+const nothingAsked = l => l.requested && Number(l.requested.base_quantity) === 0;
 const DONE = ["finished", "finished_short", "made", "made_short", "nothing_needed", "sent", "accepted"];
 // How far today's prep is on one flow, or null when there is no list for it.
 export function prepDone(progress) {
-  const run = progress?.bulk_run?.run_day === false ? null : progress?.bulk_run, bulk = run?.copy?.lines?.length ? run.copy.lines : run?.own?.lines?.length ? run.own.lines : null;
+  const run = progress?.bulk_run?.run_day === false ? null : progress?.bulk_run;
+  // A kitchen that makes Bulk for another store isn't done until that store's part is made too.
+  const theirs = (run?.made_for || []).flatMap(c => (c.lines || []).map(l => ({ ...l, name: `${l.name} for ${storeName(c.store_id)}` })));
+  const all = run?.copy?.lines?.length ? run.copy.lines : [...(run?.own?.lines || []), ...theirs], bulk = all.length ? all : null;
+  const isDone = l => DONE.includes(l.state) || nothingAsked(l);
   const lines = bulk || (progress?.dated?.items?.length ? progress.dated.items : null);
-  return lines ? { done: lines.filter(l => DONE.includes(l.state)).length, total: lines.length, left: lines.filter(l => !DONE.includes(l.state)).map(l => l.name) } : null;
+  return lines ? { done: lines.filter(isDone).length, total: lines.length, left: lines.filter(l => !isDone(l)).map(l => l.name) } : null;
 }
 
 // Receiving is typed in the item's own container (1.5 buckets) when the sent amount is a tidy number of them,
