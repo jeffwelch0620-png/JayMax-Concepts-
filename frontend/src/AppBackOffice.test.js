@@ -32,6 +32,7 @@ test("an owner lands on Managers with three daily tabs, and every other tab open
   expect(find("back-office-nav")).toBeNull(); await click("nav-back-office");
   const inBack = labels("back-office-nav");
   await act(async () => { newScreensOn.mockReturnValue(false); window.dispatchEvent(new Event("test-screens-changed")); });   // back to the old screens
+  expect(container.textContent).toContain("TEST ONLY managers berts");   // the page being switched stays
   const before = labels("main-nav"); expect(find("nav-back-office")).toBeNull();
   expect([...inBack, "Managers", "Prep", "Enter Counts"].sort()).toEqual(before.sort());
 });

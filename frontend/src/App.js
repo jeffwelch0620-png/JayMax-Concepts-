@@ -74,9 +74,10 @@ export default function App() {
   }, []);
   const [loc, setLoc] = useState(() => api.currentSession()?.user?.role === "owner" ? "owner" : (api.currentSession()?.user?.locations || [])[0] || "berts");
   const [activeTab, setActiveTab] = useState(null);   // null: nothing picked yet, so the login's first tab
-  const [newLook, setNewLook] = useState(newScreensOn), [backOpen, setBackOpen] = useState(false);
+  const [newLook, setNewLook] = useState(newScreensOn), [backOpen, setBackOpen] = useState(false), shownTab = useRef(null);
   useEffect(() => {
-    const follow = () => setNewLook(newScreensOn());
+    // The page on screen stays put; only the row of tabs around it changes.
+    const follow = () => { setNewLook(newScreensOn()); setActiveTab(shownTab.current); };
     window.addEventListener(SCREENS_CHANGED_EVENT, follow);
     return () => window.removeEventListener(SCREENS_CHANGED_EVENT, follow);
   }, []);
@@ -107,6 +108,7 @@ export default function App() {
   const { main: mainTabs, back: backTabs } = groupTabs(visibleTabs, session?.user, newLook);
   const tab = visibleTabs.some(t => t.id === activeTab) ? activeTab : (mainTabs[0] || visibleTabs[0])?.id;
   const inBack = backTabs.some(t => t.id === tab), backShown = backOpen || inBack;
+  shownTab.current = tab || null;
 
   useEffect(() => {
     setCostingFocus(null);
