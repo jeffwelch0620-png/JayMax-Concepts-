@@ -148,3 +148,11 @@ test("nothing can be changed while a save is on its way", async () => {
   await act(async () => answer({ event: { id: "count-1" } }));
   expect(status()).toBe("Not finished: Daily is not saved yet");
 });
+
+test("a typed amount comes back in the container it was counted in, whatever the tablet used since", async () => {
+  api.staffNightCountSetup.mockResolvedValue({ ...setup, tracks: { cuc: "daily" }, products: [setup.products[2]], profiles: [...setup.profiles, { id: "u-cuc-lb", product_version_id: "v-cuc", source_unit: "lb", base_units_per_source_unit: "1" }] });
+  window.localStorage.setItem("jm.zoneUnit.cuc.walk-in", "u-cuc");
+  await render(); expect(unit()).toBe("quarter pan"); await press("3");
+  await act(async () => root.render(<div />)); window.localStorage.setItem("jm.zoneUnit.cuc.walk-in", "u-cuc-lb"); await render();
+  await click("Review and saveNot saved yet"); expect(part().textContent).toContain("Walk-in: 3 quarter pan");
+});
