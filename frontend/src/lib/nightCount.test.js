@@ -1,4 +1,4 @@
-import { amount, amountText, baseTotal, buildCount, lineState, needsCheck, overPar, question, savedTonight, toBody, unitKeys } from "./nightCount";
+import { amount, amountText, answered, baseTotal, buildCount, lineState, needsCheck, overPar, question, savedTonight, startContainer, toBody, unitKeys } from "./nightCount";
 
 // Invented counts on staging item names and containers.
 const product = (id, name, base_unit = "lb") => ({ id: `v-${id}`, product_id: id, name, base_unit });
@@ -29,7 +29,7 @@ test("Bulk follows the paper's order and boxes, and an item with no place is sti
 test("other flows are walked zone by zone, with a box in each place the item is kept", () => {
   const salad = buildCount({ code: "BRT", flow: "salad", setup });
   expect(salad.rows.map(r => [r.area, r.line.id, r.boxes.length])).toEqual([["Walk-in", "cuc", 1], ["Salad station", "cuc", 1]]);
-  expect(lineState(salad.lines[0], { ...none, values: { "cuc|walk-in": "1" } })).toBe("open");
+  expect(lineState(salad.lines[0], { ...none, values: { "cuc|walk-in": "1" }, units: { "cuc|walk-in": "u-cuc-quarter pan" } })).toBe("open");
 });
 
 test("a full bucket count of 2 plus the half key is 2.5, exactly", () => {
@@ -87,9 +87,21 @@ test("a part is already saved only when its last count was taken this evening", 
 
 test("an item off the paper sheet starts in the container this tablet last used, when it still exists", () => {
   const more = { ...setup, profiles: [...setup.profiles, unit("cuc", "lb", "1")] }, starts = () => buildCount({ code: "BRT", flow: "salad", setup: more }).lines[0].boxes.map(b => b.start);
-  window.localStorage.clear(); expect(starts()).toEqual(["u-cuc-lb", "u-cuc-lb"]);
+  window.localStorage.clear(); expect(starts()).toEqual(["", ""]);   // never picked: the closer picks
   window.localStorage.setItem("jm.zoneUnit.cuc.walk-in", "u-cuc-quarter pan"); window.localStorage.setItem("jm.zoneUnit.cuc.station", "gone"); window.localStorage.setItem("jm.zoneUnit.gp.backup", "u-gp-lb");
-  expect(starts()).toEqual(["u-cuc-quarter pan", "u-cuc-lb"]);
+  expect(starts()).toEqual(["u-cuc-quarter pan", ""]);
   expect(buildCount({ code: "BRT", flow: "bulk", setup: more }).lines[0].boxes[0].start).toBe("u-gp-bucket");   // the paper sheet decides
   window.localStorage.clear();
+});
+
+test("line and backup have their own container, and an unknown one is never filled in", () => {
+  // Bert's Dec 21: ranch had only a bucket set up, so its line pans were saved as buckets.
+  const items = [product("ranch", "Ranch (Bert's)", "fl_oz"), product("onion", "Chopped white onion")];
+  const ranch = { products: items, tracks: { ranch: "bulk", onion: "bulk" }, profiles: [unit("ranch", "bucket", "512"), unit("onion", "bucket", "20"), unit("onion", "lb", "1"), unit("onion", "third pan", "2.5")],
+    zoneLayout: { header: { id: "l" }, zones: [{ zone_code: "backup", name: "Backup", product_ids: ["ranch", "onion"] }, { zone_code: "line", name: "Line", product_ids: ["ranch", "onion"] }] } };
+  const lines = buildCount({ code: "BRT", flow: "bulk", setup: ranch }).lines, starts = id => lines.find(l => l.id === id).boxes.map(b => b.start);
+  expect(starts("ranch")).toEqual(["u-ranch-bucket", ""]); expect(starts("onion")).toEqual(["u-onion-bucket", "u-onion-third pan"]);
+  const line = lines.find(l => l.id === "ranch"), typed = { ...none, values: { "ranch|backup": "1", "ranch|line": "3" } };
+  expect([answered(line, typed, line.boxes[1]), lineState(line, typed)]).toEqual([false, "open"]);   // a number with no container isn't counted
+  expect([startContainer([unit("x", "each", "1")]), startContainer([unit("x", "bucket", "20")]), startContainer([unit("x", "lb", "1"), unit("x", "bucket", "20")])]).toEqual(["u-x-each", "", ""]);
 });

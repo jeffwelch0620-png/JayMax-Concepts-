@@ -51,7 +51,7 @@ test("counts box by box, saves once, and only calls the night done when every pa
   expect(sent.body.not_counted).toBeUndefined();
   // One part saved is not the night done.
   expect(status()).toBe("Not finished: Daily is not saved yet");
-  await click("Next: Daily count"); await press("4", "Next", "Save Daily count");
+  await click("Next: Daily count"); await press("Count in quarter pan", "4", "Next", "Save Daily count");
   expect(status()).toBe("Tonight's count is done. All 2 parts are saved.");
 });
 
@@ -155,4 +155,29 @@ test("a typed amount comes back in the container it was counted in, whatever the
   await render(); expect(unit()).toBe("quarter pan"); await press("3");
   await act(async () => root.render(<div />)); window.localStorage.setItem("jm.zoneUnit.cuc.walk-in", "u-cuc-lb"); await render();
   await click("Review and saveNot saved yet"); expect(part().textContent).toContain("Walk-in: 3 quarter pan");
+});
+
+test("a line with no pan set up asks for the container before a number, and is never saved as a bucket by default", async () => {
+  // Ranch at Bert's on Dec 21: 3 pans on the line, only a bucket set up.
+  api.staffNightCountSetup.mockResolvedValue({ ...setup, products: [{ id: "v-r", product_id: "r", name: "Ranch (Bert's)", base_unit: "fl_oz" }, setup.products[1]], tracks: { r: "bulk", rib: "bulk" }, lastCounts: {},
+    profiles: [{ id: "u-r", product_version_id: "v-r", source_unit: "bucket", base_units_per_source_unit: "512" }, setup.profiles[2]],
+    zoneLayout: { header: { id: "layout-1" }, zones: [{ zone_code: "backup", name: "Backup", product_ids: ["r"] }, { zone_code: "line", name: "Line", product_ids: ["r", "rib"] }] } });
+  await render(); expect(unit()).toBe("bucket"); await press("1", "Next");
+  expect(part().querySelector('[data-testid="pick-container"]').textContent).toContain("What is it in?");
+  expect(part().querySelector('[data-testid="night-number"]')).toBeNull();
+  await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "3" })));   // an attached keyboard can't get past it either
+  await click("Skip for now"); await press("2", "4", "Next");
+  expect(part().querySelector('[data-testid="pick-container"]')).not.toBeNull();   // back to the one left
+  await press("Can't count", "Its container isn't listed");
+  await click("Save Bulk count");
+  const { body } = api.staffNightCountSave.mock.calls[0][1];
+  expect(body.lines.map(l => l.product_version_id)).toEqual(["v-rib"]); expect(body.not_counted).toEqual([{ product_version_id: "v-r", reason: "no_container" }]);
+});
+
+test("picking the bucket on the line is a choice, and is still asked about", async () => {
+  api.staffNightCountSetup.mockResolvedValue({ ...setup, products: [setup.products[0]], tracks: { gp: "bulk" }, profiles: [setup.profiles[0]] });
+  await render(); await press("1", "Next", "Count in bucket", "3", "Next");
+  expect(part().textContent).toContain("3 full bucket on the line?"); expect(part().textContent).toContain("This item's pan isn't set up yet");
+  await click("Yes, that's right"); await click("Save Bulk count");
+  expect(api.staffNightCountSave.mock.calls[0][1].body.lines[0].zones.map(z => z.quantity)).toEqual(["1", "3"]);
 });

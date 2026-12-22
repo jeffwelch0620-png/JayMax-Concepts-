@@ -11,7 +11,7 @@ import { PrintablePrepSheet, batchesText, clean, decimal, detail, dropSave, inBa
 // production, line by line; another store's as the one sign-off of its Bulk request.
 
 export const SHORT_REASONS = ["Ran out of product", "Ran out of time", "Batch came out bad"];
-const MISSING = { not_found: "couldn't find it", not_reached: "couldn't get to it", not_carried: "marked it as not carried there" };
+const MISSING = { not_found: "couldn't find it", not_reached: "couldn't get to it", not_carried: "marked it as not carried there", no_container: "couldn't count it because its container isn't set up in the app" };
 
 const card = "bg-jm-surface border border-jm-line rounded-2xl";
 const go = "min-h-[60px] rounded-xl px-5 text-lg font-bold bg-jm-accent text-jm-on-accent disabled:opacity-40";
