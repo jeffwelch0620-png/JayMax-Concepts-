@@ -297,9 +297,11 @@ async def copies_uncounted(conn):
 
 
 async def made_for_others(conn, store):
-    """A Bulk maker's copies of the stores it makes for, by product id: the maker's Bulk items with the same
-    identity as a requesting store's active Bulk item and no par of their own (every par 0). They exist so
-    that store's requests reach this store's run (bulk_supply.maker_products); they are made to the request
+    """A Bulk maker's copies of the stores it makes for, by product id: the maker's active to-par Bulk items
+    (the plans bulk_supply.maker_products routes requests to) with the same identity as a requesting store's
+    active Bulk item and no par of their own (every par 0). A recurring item makes its own fixed quantity and a
+    retired one may still have stock, so both stay counted. Copies exist so that store's requests reach this
+    store's run; they are made to the request
     and leave on delivery, so the maker's nightly Bulk count leaves them out (Jeff 2026-12-21: Rudd's Bulk is
     Rudd's own eleven items). With no par the count never changes the run, which makes exactly what was
     requested (prep_day_tasks.batch_plan). Empty at a store that makes for no one, and until the day task
@@ -309,7 +311,7 @@ async def made_for_others(conn, store):
     if not requesters or not await copies_uncounted(conn): return set()
     rows = await conn.fetch('''SELECT p.id::text AS id FROM prep_inventory.products p
         JOIN LATERAL (SELECT * FROM prep_inventory.planning_versions v WHERE v.product_id=p.id ORDER BY v.revision DESC LIMIT 1) v ON true
-        WHERE p.store_id=$1 AND v.track='bulk' AND coalesce(v.weekday_par,0)=0 AND coalesce(v.weekend_par,0)=0
+        WHERE p.store_id=$1 AND v.active AND v.track='bulk' AND v.schedule='daily' AND coalesce(v.weekday_par,0)=0 AND coalesce(v.weekend_par,0)=0
           AND (v.daily_pars IS NULL OR 0=ALL(v.daily_pars))
           AND p.identity_key IN (SELECT o.identity_key FROM prep_inventory.products o
             JOIN LATERAL (SELECT * FROM prep_inventory.planning_versions w WHERE w.product_id=o.id ORDER BY w.revision DESC LIMIT 1) w ON true

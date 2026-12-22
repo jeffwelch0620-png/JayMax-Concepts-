@@ -370,8 +370,17 @@ class MakerCopyCountTests(BulkFlowCountTests):
         t = saved.json()['draft']['review_snapshot']['tasks'][0]
         self.assertEqual((t['issue'], t['counted_base_quantity'], D(t['target_par']), D(t['needed_base_quantity']), D(t['batches']), D(t['planned_base_quantity'])),
                          (None, None, D(0), D(18), D(1), D(48)))
+        # Only an active to-par copy leaves: made on a recurring schedule (its own fixed quantity) or retired
+        # (stock may remain), it is counted (Codex P2 on #156).
+        r = await self.edit(self.payload(track='bulk', weekday_par='0', weekend_par='0', schedule='recurring', recur_days=[4], fixed_quantity='1'), version=3)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual((await self.tracks())[self.p['product_id']], 'bulk')
+        r = await self.edit(self.payload(track='bulk', weekday_par='0', weekend_par='0'), version=4); self.assertEqual(r.status_code, 200, r.text)
+        self.assertNotIn(self.p['product_id'], await self.tracks())
+        r = await self.edit(dict(action='retire', note='Invented retirement'), version=5); self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual((await self.tracks())[self.p['product_id']], 'bulk')
         # With a par of its own the item is this store's again and back on its Bulk count.
-        r = await self.edit(self.payload(track='bulk', weekday_par='5', weekend_par='5'), version=3); self.assertEqual(r.status_code, 200, r.text)
+        r = await self.edit(self.payload(track='bulk', weekday_par='5', weekend_par='5'), version=6); self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual((await self.tracks())[self.p['product_id']], 'bulk')
         review, _ = await self.save_count(self.flow_body(stamp='2026-10-08T23:00:00-04:00'))
         self.assertEqual(review['scope'], [self.p['product_id']])
