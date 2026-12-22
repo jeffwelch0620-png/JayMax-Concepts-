@@ -74,12 +74,13 @@ class CountLine(mapping.Strict):
 
 
 # Why an item on the count has no number (Jeff 2026-12-21: a closer can finish with "can't count" and a reason).
-NOT_COUNTED = {'not_found': "couldn't find it", 'not_reached': "couldn't get to it", 'not_carried': 'not carried here'}
+NOT_COUNTED = {'not_found': "couldn't find it", 'not_reached': "couldn't get to it", 'not_carried': 'not carried here',
+               'no_container': "couldn't count it because its container isn't set up in the app"}
 
 
 class NotCounted(mapping.Strict):
     product_version_id: UUID
-    reason: Literal['not_found', 'not_reached', 'not_carried']
+    reason: Literal['not_found', 'not_reached', 'not_carried', 'no_container']
 
 
 class CountIn(Stamp):

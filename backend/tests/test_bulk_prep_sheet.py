@@ -7,6 +7,7 @@ from uuid import uuid4
 from pydantic import ValidationError
 
 import bulk_prep_sheet as sheet
+import prep_observations as observations
 
 
 class SheetModelTests(unittest.TestCase):
@@ -19,6 +20,13 @@ class SheetModelTests(unittest.TestCase):
         self.assertEqual((sheet.line_math(D(5), D(9), D(48), D(1))['need_base_quantity'], sheet.line_math(D(5), D(9), D(48), D(1))['batches']), (D(0), D(0)))
         # Another store's request is already par minus its count.
         self.assertEqual(sheet.line_math(None, None, D(48), D(1), D(49))['batches'], D(2))
+
+    def test_every_reason_an_item_was_not_counted_is_accepted_and_has_words(self):
+        for reason in observations.NOT_COUNTED:
+            self.assertEqual(observations.NotCounted(product_version_id=uuid4(), reason=reason).reason, reason)
+        self.assertEqual(sheet.not_counted_issue({'reason': 'no_container', 'text': observations.NOT_COUNTED['no_container']}),
+                         "Check before prep: last night's closer couldn't count it because its container isn't set up in the app.")
+        with self.assertRaises(ValidationError): observations.NotCounted(product_version_id=uuid4(), reason='guess')
 
     def test_amounts_in_batches_for_the_sheet(self):
         line = sheet.batch_columns({'batch_base_yield': D(1088), 'par_base_quantity': D(620), 'on_hand_base_quantity': D(248),
