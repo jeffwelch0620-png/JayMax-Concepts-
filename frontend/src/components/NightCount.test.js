@@ -125,7 +125,7 @@ test("a lost reply retries with the same key and the same count", async () => {
 });
 
 test("a part saved earlier tonight says so after a reload, and a late count says how it is dated", async () => {
-  api.staffNightCountSetup.mockResolvedValue({ ...setup, lastCounts: { cuc: { business_date: "2026-12-21", base_quantity: "4" } } });
+  api.staffNightCountSetup.mockResolvedValue({ ...setup, lastCounts: { cuc: { business_date: "2026-12-21", performed_at: "2026-12-22 02:10:00+00:00", base_quantity: "4" } } });
   await render(() => new Date("2026-12-22T05:20:00Z"));
   expect(status()).toBe("Not finished: Bulk is not saved yet");
   expect(container.textContent).toContain("a count saved now is dated 2026-12-22");
@@ -138,4 +138,13 @@ test("fixing a number after saving is not saved again until it is", async () => 
   expect(status()).toBe("Not finished: Bulk and Daily are not saved yet");
   await click("Save Bulk count");
   expect(api.staffNightCountSave.mock.calls.map(c => c[2])).toEqual(["key-1", "key-2"]);
+});
+
+test("nothing can be changed while a save is on its way", async () => {
+  await render(); await bulk();
+  let answer; api.staffNightCountSave.mockReturnValueOnce(new Promise(done => { answer = done; }));
+  await click("Save Bulk count");
+  expect(part().querySelector("fieldset").disabled).toBe(true); expect(part().querySelector('[aria-label="Notes for prep"]').matches(":disabled")).toBe(true);
+  await act(async () => answer({ event: { id: "count-1" } }));
+  expect(status()).toBe("Not finished: Daily is not saved yet");
 });

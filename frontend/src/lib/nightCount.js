@@ -1,4 +1,4 @@
-import { countStamp, lineUnit } from "./zoneCount";
+import { countStamp, lineUnit, remembered } from "./zoneCount";
 import { countNight } from "./countDraft";
 import { hasUnit, matchSheet, sheetColumn, startUnit } from "./bulkCountSheet";
 import { locationTotal } from "./overviewDecimal";
@@ -25,7 +25,8 @@ export function unitKeys(unit) {
 
 // One line per item: { id, versionId, name, baseUnit, sheet (its paper line or null), profiles, boxes }.
 // One row per item in each area; an item kept in two walking zones has a row in both. On the Bulk
-// sheet an area is a paper section and one row holds all of the item's boxes.
+// sheet an area is a paper section and one row holds all of the item's boxes. An item off the paper sheet
+// starts in the container this tablet last counted it in, as on the old screens.
 export function buildCount({ code, flow, setup }) {
   const byFlow = !!(setup.tracks && flow), layout = setup.zoneLayout;
   const products = byFlow ? setup.products.filter(p => setup.tracks[p.product_id] === flow) : setup.products;
@@ -37,9 +38,9 @@ export function buildCount({ code, flow, setup }) {
   const lines = placed.map(([p, sheet, area]) => {
     const profiles = setup.profiles.filter(u => u.product_version_id === p.id), zones = layout.zones.filter(z => z.product_ids.includes(p.product_id));
     return { id: p.product_id, versionId: p.id, name: sheet?.name || p.name, baseUnit: p.base_unit || "", sheet, profiles, area: zones.length ? area : NO_PLACE,
-      boxes: zones.map(z => { const column = sheetColumn(z.name);
+      boxes: zones.map(z => { const column = sheetColumn(z.name), used = sheet ? "" : remembered(p.product_id, z.zone_code);
         return { key: boxKey(p.product_id, z.zone_code), id: p.product_id, zone: z.zone_code, area: area || z.name, column, label: label(z, sheet),
-          start: startUnit(profiles, column === "line" ? sheet?.panUnits : column ? sheet?.bulkUnits : []) }; }) };
+          start: profiles.some(u => u.id === used) ? used : startUnit(profiles, column === "line" ? sheet?.panUnits : column ? sheet?.bulkUnits : []) }; }) };
   });
   const rows = [];
   const add = (area, line, boxes) => { const row = rows.find(r => r.area === area && r.line === line); if (row) row.boxes.push(...boxes); else rows.push({ area, line, boxes: [...boxes] }); };
@@ -98,10 +99,18 @@ export function question(line, entries, setup, ok = {}, box = null) {
   return overPar(total, par) ? { id, kind: "par", total, compare: par } : null;
 }
 
-// The parts of tonight's count: saved here, or already saved tonight (from the server's last counts).
+// Whether a part was already saved tonight, from when the server's last count of it was taken. A count from
+// earlier in the day (before 3 PM), or the late save of the night before, is not tonight's; when the server
+// doesn't say when it was taken, it isn't called saved either.
+const EVENING = "15";
 export function savedTonight(setup, count, timezone, now) {
-  const night = countNight(timezone, now), today = countStamp(timezone, now).business_date;
-  return count.lines.some(l => { const d = setup.lastCounts?.[l.id]?.business_date; return !!d && d >= night && d <= today; });
+  const night = countNight(timezone, now);
+  return count.lines.some(l => {
+    const at = new Date(String(setup.lastCounts?.[l.id]?.performed_at || "").replace(" ", "T").replace(/(\.\d{3})\d+/, "$1"));
+    if (Number.isNaN(at.getTime()) || at > now || countNight(timezone, at) !== night) return false;
+    const taken = countStamp(timezone, at);
+    return taken.business_date !== night || taken.performed_at.slice(11, 13) >= EVENING;
+  });
 }
 
 export function toBody({ count, entries, timezone, now, by, extras = {} }) {
