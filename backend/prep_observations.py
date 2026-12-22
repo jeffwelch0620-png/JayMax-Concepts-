@@ -393,7 +393,7 @@ async def second_look(conn, store):
     """What the count screen compares a typed amount with before asking for a second look, in base units:
     each item's latest saved count, and the larger of its two pars. Items with neither are left out, and
     nothing here is ever filled in as a count."""
-    last = await conn.fetch('''SELECT DISTINCT ON (c.product_id) c.product_id::text AS product_id, o.business_date, c.base_quantity
+    last = await conn.fetch('''SELECT DISTINCT ON (c.product_id) c.product_id::text AS product_id, o.business_date, o.performed_at, c.base_quantity
         FROM prep_inventory.count_observations c JOIN prep_inventory.observations o ON o.id=c.event_id
         WHERE o.store_id=$1 AND o.purpose='count' AND o.kind<>'void' AND NOT EXISTS(SELECT 1 FROM prep_inventory.observations x WHERE x.predecessor_id=o.id)
         ORDER BY c.product_id, o.performed_at DESC, o.id''', store)
@@ -409,7 +409,7 @@ async def second_look(conn, store):
             each = [day_tasks.bulk_run_target(plan, d, mode) for d in days] or [plan['weekday_par'], plan['weekend_par']]
             known = [Decimal(x) for x in each if x is not None]
             if known: pars[str(plan['product_id'])] = mapping.times(max(known), plan['factor'])
-    return {'lastCounts': {r['product_id']: {'business_date': r['business_date'], 'base_quantity': r['base_quantity']} for r in last}, 'pars': pars}
+    return {'lastCounts': {r['product_id']: {k: r[k] for k in ('business_date', 'performed_at', 'base_quantity')} for r in last}, 'pars': pars}
 
 
 async def persist(conn, store, plan, key, digest, actor):

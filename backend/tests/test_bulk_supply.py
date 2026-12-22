@@ -1,7 +1,7 @@
 """M3 Bulk supply: request (par minus count), the maker's run, sign-off, acceptance, shortfall."""
 import os
 import unittest
-from datetime import date, time
+from datetime import date, datetime, time
 from decimal import Decimal as D
 from unittest.mock import patch
 from uuid import UUID, uuid4
@@ -358,6 +358,8 @@ class BulkFlowCountTests(BulkSupplyDatabaseTests):
         # The latest one, in base units, with its night; another store's count is never read here.
         last = (await self.catalog.get(url)).json()['lastCounts'][self.p['product_id']]
         self.assertEqual((last['business_date'], D(last['base_quantity'])), ('2026-10-08', D(3) * factor))
+        # When it was taken, so the screen can tell tonight's count from one taken earlier in the day.
+        self.assertEqual(datetime.fromisoformat(last['performed_at']), datetime.fromisoformat(body['performed_at']))
         self.assertEqual((await self.catalog.get(url.replace('berts', 'rudds'))).json()['lastCounts'], {})
 
     async def test_only_an_item_on_the_count_can_be_marked_not_counted(self):

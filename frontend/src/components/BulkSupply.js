@@ -3,6 +3,7 @@ import * as api from "../lib/api";
 import { Field, cardCls, inpCls, btnAcc, btnGhost } from "./common";
 import { RESTAURANTS, todayISO } from "../lib/calc";
 import { bulkDayGroup, bulkDayGroupLabel } from "../lib/prepTracks";
+import { checkFirst } from "../lib/notCounted";
 import { BulkQuickCount } from "./BulkQuickCount";
 
 // M3 Bulk supply (Jeff 2026-10-29): Bert's Bulk is made at Rudd's from Bert's own goods.
@@ -59,7 +60,7 @@ export function RequestForm({ rid, maker, onSent }) {
     try { const b = body(); setReview({ body: b, result: await api.previewBulkRequest(rid, b) }); setChecked(false); }
     catch (e) { s.setError(detail(e)); }
   }
-  const lines = review?.result?.review?.lines || [];
+  const lines = review?.result?.review?.lines || [], missed = review?.result?.review?.not_counted || [];
   return <section className={`${cardCls} p-4 space-y-3`} aria-label="Send Bulk request">
     <h3 className="font-semibold">Send Bulk count to {storeName(maker)}</h3>
     <p className="text-sm text-slate-400">Uses last night's prep count. Each item's request is its Bulk par minus what you counted. One par covers your Bulk wherever it is kept, so your count includes your Bulk held at {storeName(maker)} (the "Held at {storeName(maker)}" zone). Monday night count is for Tuesday's run; Thursday night count is for Friday's.</p>
@@ -71,6 +72,7 @@ export function RequestForm({ rid, maker, onSent }) {
     {counts && !latest && <p role="alert">No prep count from the night before {runDate}. Count Bulk items first.</p>}
     {s.error && <p role="alert">{s.error}</p>}
     {review ? <>
+      {missed.map(x => <p key={x.product_id} role="alert">{checkFirst(x)}</p>)}
       <div className="overflow-auto"><table className="ops-table"><thead><tr><th>Item</th><th>Par</th><th>Counted</th><th>Request</th></tr></thead>
         <tbody>{lines.map(l => <tr key={l.ordinal}><td>{l.name}</td><td>{l.target_par} {l.source_unit}</td><td>{amount(l.counted_base_quantity, l.base_unit)}</td><td><strong>{amount(l.requested_base_quantity, l.base_unit)}</strong></td></tr>)}</tbody></table></div>
       <label><input type="checkbox" aria-label="Review Bulk request" checked={checked} onChange={e => setChecked(e.target.checked)} /> I checked the items and amounts.</label>

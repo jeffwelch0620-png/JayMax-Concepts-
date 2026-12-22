@@ -6,6 +6,7 @@ import { bulkDayGroupLabel } from "../lib/prepTracks";
 import { ManifestButton, hasManifest, nextRunDate, storeName } from "./BulkSupply";
 import { simpleBatch } from "./StaffPrepProduction";
 import { STORE_CODES, isPieceItem } from "../lib/bulkCountSheet";
+import { checkFirst } from "../lib/notCounted";
 
 // The tablet Bulk Prep Sheet (Jeff 2026-12-21): one page for the Bulk kitchen on a Tuesday or Friday
 // run, every Bulk item it makes for itself and for the stores it makes for, each line tagged with its
@@ -192,6 +193,7 @@ function MadeForSection({ rid, day, maker, section, onSaved, runNote }) {
     <h4 className="font-semibold rounded px-3 py-2 bg-jm-accent text-jm-on-accent">{owner.toUpperCase()} BULK (made here, stays {owner}'s)</h4>
     {section.issue && <p role="alert">{section.issue}</p>}
     {!request && !section.issue && <p role="alert">{owner} hasn't sent its Bulk request for this run yet. These numbers are from {owner}'s Bulk count last night. {owner} sends it from its Bulk tab (Send Bulk count) before you can sign off what was made.</p>}
+    {(section.not_counted || []).map(x => <p key={x.product_id} role="alert">{checkFirst(x, owner)}</p>)}
     {request && <div className="flex flex-wrap gap-3 items-center"><p className="text-sm">{STATUS[request.status] || request.status}</p>
       {hasManifest(request) && <ManifestButton rid={rid} request={{ ...request, store_id: section.store_id, run_date: day, kind: "scheduled" }} />}</div>}
     {section.lines.map(l => <Line key={l.ordinal} l={l} made={made[l.ordinal] ?? ""} disabled={!open || frozen} onMade={v => { reset(); setMade(x => ({ ...x, [l.ordinal]: v })); }}
@@ -253,7 +255,8 @@ export function PrintablePrepSheet({ data }) {
     <p className="cps-how">Amounts are in batches of the recipe; steaks and chops in pieces. Need = par − on hand (last night's Bulk count) − on the way, rounded up to whole batches to make. Write how many batches were actually made, then enter them in the app.</p>
     <table className="cps-table"><thead><tr><th>Item</th><th>Store</th><th>Par</th><th>On hand</th><th>Need</th><th>Batches</th><th>Made</th><th>Comment</th></tr></thead>
       <tbody>{data.sections.flatMap(s => [<tr key={`h:${s.store_id}`} className="cps-section"><td colSpan={8}>{storeName(s.store_id).toUpperCase()} BULK</td></tr>,
-        ...s.lines.map(l => <tr key={`${s.store_id}:${l.product_id}`}><td><b>{l.name}</b></td><td>{storeName(l.store_id)}</td>
+        ...(s.not_counted || []).map(x => <tr key={`check:${s.store_id}:${x.product_id}`}><td colSpan={8}><b>{checkFirst(x)}</b></td></tr>),
+        ...s.lines.map(l => <tr key={`${s.store_id}:${l.product_id}`}><td><b>{l.name}</b>{l.not_counted_reason ? <><br /><small>{l.issue}</small></> : null}</td><td>{storeName(l.store_id)}</td>
           {pieces(l) ? <><td>{l.par != null ? `${plain(l.par)} ${l.source_unit}` : "—"}</td><td>{shown(l.on_hand_quantity, l.on_hand_base_quantity, l)}</td>
           <td>{shown(l.need_quantity, l.need_base_quantity, l)}</td></> : <><td>{inBatches(l.par_batches) ?? "—"}</td><td>{onHandText(l) ?? "—"}</td>
           <td>{inBatches(l.need_batches) ?? "—"}</td></>}<td className="cps-center">{l.batches != null ? plain(l.batches) : "—"}</td><td>_______ <small>{pieces(l) ? l.source_unit : "batches"}</small></td><td className="cps-comment"></td></tr>)])}</tbody></table>
