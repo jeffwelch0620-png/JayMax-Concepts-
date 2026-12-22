@@ -1,13 +1,13 @@
 import { countStamp, lineUnit, remembered } from "./zoneCount";
 import { countNight } from "./countDraft";
-import { hasUnit, matchSheet, sheetColumn, startUnit } from "./bulkCountSheet";
+import { hasUnit, matchSheet, sheetColumn } from "./bulkCountSheet";
 import { locationTotal } from "./overviewDecimal";
 
 // The new nightly count (Jeff 2026-12-21), without the screen: which lines and boxes there are, in
 // walking order, when a number gets a second look, and what is sent. The server does the math that is
 // saved. The sums here are only for the second look.
 
-export const REASONS = { not_found: "Couldn't find it", not_reached: "Couldn't get to it", not_carried: "Not carried here" };
+export const REASONS = { not_found: "Couldn't find it", not_reached: "Couldn't get to it", not_carried: "Not carried here", no_container: "Its container isn't listed" };
 export const FRACTIONS = [["0.25", "¼"], ["0.5", "½"], ["0.75", "¾"]];
 export const NO_PLACE = "No place set";
 const FRACTION_TEXT = Object.fromEntries(FRACTIONS);
@@ -23,10 +23,20 @@ export function unitKeys(unit) {
   return /\b(each|portion|piece|bag|shaker)s?\b/i.test(unit || "") ? "whole" : "fraction";
 }
 
+// The container a box starts on, only when it is known: the paper's own for that column (the backup's bucket,
+// the line's pan), one a closer picked for that place on this tablet before, or pieces when that is all there is.
+// Otherwise it starts on none and the closer picks. It never falls back to the first unit in the list: on
+// Dec 21 that saved line pans of ranch, onion and pork as full buckets.
+export function startContainer(profiles, preferred = [], used = "") {
+  const paper = preferred.map(name => profiles.find(u => hasUnit([u], [name]))).find(Boolean);
+  if (paper) return paper.id;
+  if (used && profiles.some(u => u.id === used)) return used;
+  return profiles.length === 1 && /^(each|piece|portion)s?$/i.test(String(profiles[0].source_unit).trim()) ? profiles[0].id : "";
+}
+
 // One line per item: { id, versionId, name, baseUnit, sheet (its paper line or null), profiles, boxes }.
 // One row per item in each area; an item kept in two walking zones has a row in both. On the Bulk
-// sheet an area is a paper section and one row holds all of the item's boxes. An item off the paper sheet
-// starts in the container this tablet last counted it in, as on the old screens.
+// sheet an area is a paper section and one row holds all of the item's boxes. 
 export function buildCount({ code, flow, setup }) {
   const byFlow = !!(setup.tracks && flow), layout = setup.zoneLayout;
   const products = byFlow ? setup.products.filter(p => setup.tracks[p.product_id] === flow) : setup.products;
@@ -40,7 +50,7 @@ export function buildCount({ code, flow, setup }) {
     return { id: p.product_id, versionId: p.id, name: sheet?.name || p.name, baseUnit: p.base_unit || "", sheet, profiles, area: zones.length ? area : NO_PLACE,
       boxes: zones.map(z => { const column = sheetColumn(z.name), used = sheet ? "" : remembered(p.product_id, z.zone_code);
         return { key: boxKey(p.product_id, z.zone_code), id: p.product_id, zone: z.zone_code, area: area || z.name, column, label: label(z, sheet),
-          start: profiles.some(u => u.id === used) ? used : startUnit(profiles, column === "line" ? sheet?.panUnits : column ? sheet?.bulkUnits : []) }; }) };
+          start: startContainer(profiles, column === "line" ? sheet?.panUnits : column ? sheet?.bulkUnits : [], used) }; }) };
   });
   const rows = [];
   const add = (area, line, boxes) => { const row = rows.find(r => r.area === area && r.line === line); if (row) row.boxes.push(...boxes); else rows.push({ area, line, boxes: [...boxes] }); };
@@ -65,9 +75,11 @@ export function amountText(entries, key) {
   return frac && typed === "0" ? frac : `${typed}${frac}`;
 }
 export const unitOf = (line, entries, box) => line.profiles.find(u => u.id === (entries.units[box.key] || box.start)) || null;
+// A box is answered once it has both a container and a number.
+export const answered = (line, entries, box) => filled(entries, box.key) && !!unitOf(line, entries, box);
 export function lineState(line, entries) {
   if (entries.cant[line.id]) return "cant";
-  return line.boxes.length && line.boxes.every(b => filled(entries, b.key) && unitOf(line, entries, b)) ? "counted" : "open";
+  return line.boxes.length && line.boxes.every(b => answered(line, entries, b)) ? "counted" : "open";
 }
 
 // Under half or over double the last count. With no last count there is nothing to compare.
