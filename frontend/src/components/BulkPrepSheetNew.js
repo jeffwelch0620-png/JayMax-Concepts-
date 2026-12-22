@@ -43,12 +43,13 @@ export function recordedMade(progress, lines) {
   }));
 }
 
+const tidy = n => String(Math.round(n * 100) / 100);
 function Stepper({ value, onChange, by, name, max, disabled }) {
   const n = Number(value) || 0, key = "w-[56px] h-[56px] rounded-xl border-2 border-jm-line-strong bg-jm-surface text-jm-ink-strong text-3xl leading-none disabled:opacity-30";
   return <span className="inline-flex items-center gap-2">
-    <button type="button" className={key} aria-label={`Less ${name}`} disabled={disabled || n <= 0} onClick={() => onChange(String(Math.max(0, n - by)))}>−</button>
+    <button type="button" className={key} aria-label={`Less ${name}`} disabled={disabled || n <= 0} onClick={() => onChange(tidy(Math.max(0, n - by)))}>−</button>
     <input aria-label={name} inputMode="decimal" className={`${box} w-[84px] h-[56px] text-center !text-2xl font-bold`} value={value} disabled={disabled} onChange={e => /^\d*\.?\d*$/.test(e.target.value) && onChange(e.target.value)} />
-    <button type="button" className={key} aria-label={`More ${name}`} disabled={disabled || (max != null && n + by > max)} onClick={() => onChange(String(n + by))}>+</button>
+    <button type="button" className={key} aria-label={`More ${name}`} disabled={disabled || (max != null && n + by > max)} onClick={() => onChange(tidy(n + by))}>+</button>
   </span>;
 }
 
@@ -121,6 +122,8 @@ function Sheet({ rid, day, data, progress, onSent }) {
   const [handoff, setHandoff] = useState(kept.handoff === "pickup" ? "pickup" : "delivery"), [note, setNote] = useState(typeof kept.note === "string" ? kept.note : "");
   const [tab, setTab] = useState("all"), [page, setPage] = useState("list"), [allMath, setAllMath] = useState(false), [busy, setBusy] = useState(""), [errors, setErrors] = useState({}), [error, setError] = useState("");
   const setup = useRef(null), signOff = useRef(null);
+  // Saves left unconfirmed before this page loaded: the server may have them, and then they are in "recorded" already.
+  const earlier = useRef(new Set(Object.keys(pending)));
   useEffect(() => { if (key && sendable) writeShare(key, { values, reasons, stay, pack, ready, handoff, note }); }, [key, sendable, values, reasons, stay, pack, ready, handoff, note]);
 
   const isOwn = l => l.ordinal == null, id = lineId;
@@ -146,10 +149,14 @@ function Sheet({ rid, day, data, progress, onSent }) {
       const r = await api.saveNativePrepBatch(rid, a.body, a.key);
       if (!r?.event?.id) throw new Error("The save wasn't confirmed.");
       dropSave(rid, day, l.product_id); setPending(x => { const y = { ...x }; delete y[l.product_id]; return y; });
-      setRecorded(x => ({ ...x, [l.product_id]: Math.round(((x[l.product_id] || 0) + Number(a.made)) * 100) / 100 }));
+      if (earlier.current.has(l.product_id)) {
+        const now = await api.prepProgress(rid, day, "bulk").catch(() => null);
+        if (!now) { onSent(); return; }   // saved; the page reads what is recorded again rather than guess it
+        earlier.current.delete(l.product_id); setRecorded(recordedMade(now, ownLines));
+      } else setRecorded(x => ({ ...x, [l.product_id]: Math.round(((x[l.product_id] || 0) + Number(a.made)) * 100) / 100 }));
       setAgain(x => ({ ...x, [id(l)]: false })); setValues(x => { const y = { ...x }; delete y[id(l)]; return y; });
     } catch (e) {
-      if (refused(e)) { dropSave(rid, day, l.product_id); setPending(x => { const y = { ...x }; delete y[l.product_id]; return y; }); }
+      if (refused(e)) { earlier.current.delete(l.product_id); dropSave(rid, day, l.product_id); setPending(x => { const y = { ...x }; delete y[l.product_id]; return y; }); }
       setErrors(x => ({ ...x, [id(l)]: detail(e) }));
     } finally { setBusy(""); }
   }

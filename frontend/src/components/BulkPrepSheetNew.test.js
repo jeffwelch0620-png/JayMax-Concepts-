@@ -89,6 +89,8 @@ test("a save whose answer was lost is sent again with the same key after a reloa
   api.saveNativePrepBatch.mockRejectedValueOnce(new Error("Network Error"));
   await open([mac], []);
   await press("Made all 3"); expect(has("This save wasn't confirmed")).toBe(true);
+  // The server had it after all, so it is in what is recorded already and isn't added a second time.
+  api.prepProgress.mockResolvedValue({ bulk_run: { own: { lines: [{ product_id: "mac-r", made: { base_quantity: "1920" } }] } } });
   await act(async () => root.render(<div />)); await open([mac], []);
   await press("Try the same save again");
   const [first, second] = api.saveNativePrepBatch.mock.calls;
@@ -138,4 +140,12 @@ test("an item Bert's couldn't count is named, and the other lines stay", async (
   await open([], [sauce], { id: "req-1", status: "requested" }, { not_counted: [{ product_id: "t", name: "Tartar sauce", reason: "not_found" }] });
   expect(has("Check before prep: Tartar sauce for Bert's. Last night's closer couldn't find it")).toBe(true);
   expect(line("berts:1")).not.toBeNull();
+});
+
+test("a try again on the same page adds what was made, and plus and minus keep tidy numbers", async () => {
+  api.saveNativePrepBatch.mockRejectedValueOnce(new Error("Network Error"));
+  await open([mac], []);
+  await press("Made all 3"); await press("Try the same save again"); expect(has("Saved: 3 batches made")).toBe(true);
+  await open([], [{ ...sauce, batches: "2.3" }]); await act(async () => root.render(<div />)); await open([], [{ ...sauce, batches: "2.3" }]);
+  await press("Less Made Pizza sauce for Bert's"); expect(line("berts:1").querySelector("input").value).toBe("1.8");
 });
