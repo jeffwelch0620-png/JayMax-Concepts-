@@ -13,10 +13,11 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation, Inexact, localcontext
 from pathlib import Path
 
-PARSER_VERSION = 'vendor-csv-v1'
+PARSER_VERSION = 'vendor-csv-v2'
 FIELD_MAP = json.loads(Path(__file__).with_name('purchase_fields.json').read_text(encoding='utf-8'))
 VENDOR_IDS = {'PFG': 'pfg', 'US Foods': 'us_foods'}
 NUMERIC = re.compile(r'^[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$')
+CATCH_WEIGHT_SUFFIX = re.compile(r'\s*/\s*lbs?$', re.IGNORECASE)
 
 
 def json_value(value):
@@ -40,6 +41,10 @@ def typed(value, kind):
     if value is None or not value.strip():
         return None
     raw = value.strip()
+    if kind == 'weight':
+        # PFG writes catch-weight pounds as "121.67/lb"; the original cell stays in raw rows.
+        raw = CATCH_WEIGHT_SUFFIX.sub('', raw)
+        kind = 'numeric'
     if kind == 'numeric':
         if not NUMERIC.fullmatch(raw):
             raise ValueError('Expected a decimal number')
@@ -47,7 +52,7 @@ def typed(value, kind):
         if not result.is_finite():
             raise ValueError('Number must be finite')
         return result
-    for fmt in ('%m/%d/%Y', '%Y-%m-%d'):
+    for fmt in ('%m/%d/%Y', '%Y-%m-%d', '%Y/%m/%d'):
         try:
             return datetime.strptime(raw, fmt).date()
         except ValueError:
@@ -126,7 +131,8 @@ def normalize(result, names):
         header = projections['documents']
         number = (header.get('document_number') or '').strip()
         dtype_raw = (header.get('document_type_raw') or '').strip().lower()
-        dtype = {'invoice': 'invoice', 'credit': 'credit', 'credit memo': 'credit',
+        # fwc_inv: a US Foods will-call (pickup) invoice; its lines add up like a delivery invoice.
+        dtype = {'invoice': 'invoice', 'fwc_inv': 'invoice', 'credit': 'credit', 'credit memo': 'credit',
                  'creditmemo': 'credit', 'credit_memo': 'credit'}.get(dtype_raw)
         customer = (header.get('customer_number') or '').strip()
         branch = (header.get('vendor_branch_reference') or '').strip()
