@@ -34,6 +34,10 @@ test("a blank is never sent as zero, and an item missing one of its areas isn't 
   expect(p.text()).toContain("Not counted: Sample shredded cheese, Sample flour, Sample fryer oil, Sample to-go boxes"); await p.press("Save it, not finished"); const [body] = saves();
   expect(line(body, "cheese")).toMatchObject({ counted_quantity: null, inventory_value: null, confirmed: false, locations: [{ counted_quantity: "2" }, { counted_quantity: null }] }); expect(line(body, "fries").locations).toEqual([{ location_code: "freezer", counted_quantity: "1" }]);
 });
+test.each([["numbers typed after leaving and coming back stay", true], ["an untouched count is done with", false]])("when a save that was on its way lands, %s", async (_, more) => {
+  let land; api.actualSaveCount.mockImplementationOnce((...a) => new Promise(r => { land = () => r(server.actualSaveCount(...a)); })); await show(); await walk(); await p.press("Save it, not finished"); await p.show(<div />); await show(); if (more) { await p.press("Keep counting"); await fill("Walk-in", { "Sample shredded cheese": "9" }); }
+  await act(async () => land()); await p.show(<div />); await show(); expect(p.text().includes("You have a count started")).toBe(more); if (more) { await p.press("Keep counting"); expect(p.field("Sample shredded cheese in Walk-in").value).toBe("9"); }
+});
 test("what was typed is still there after leaving or a reload, and only for the same login", async () => {
   await show(); await p.press("Start the count"); await fill("Walk-in", { "Sample shredded cheese": "7" }); await p.press("Stop for now"); expect(p.text()).toContain("You have a count started"); await p.show(<div />); await show(); await p.press("Keep counting"); expect(p.field("Sample shredded cheese in Walk-in").value).toBe("7");
   api.currentSession.mockReturnValue({ user: { id: "login-2", name: "Someone else" } }); await p.show(<div />); await show(); expect(p.text()).not.toContain("You have a count started");

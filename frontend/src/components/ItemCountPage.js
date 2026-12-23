@@ -91,9 +91,10 @@ function CountWalk({ rid, scope, layout, recount, typed = null, items, profiles,
   const same = !recount && counts.find(c => c.scope_id === scope.header.id && c.count_date === count.date && c.timing === count.timing && !replacedIds(counts).has(c.id));
   const sized = scope.items.filter(i => totalOf(walk, count, i.item_code) != null && !unitReady(count.units[i.item_code])), finished = p.counted === p.total && p.valued === p.total, dated = !!count.date && count.date <= todayISO();
   async function send() {
-    const body = countBody({ scope, walk, count, by, checked: finished && checked, recount });
-    const r = await save.run(id, async () => ({ body, typed: JSON.stringify(kept.read()) }), a => api.actualSaveCount(rid, a.body, a.key), x => !!x?.header?.id && x.header.scope_id === scope.header.id && x.lines?.length === scope.items.length, JSON.stringify(body));
-    if (r) kept.clear(); if (r && save.isLive()) onSaved(r);
+    const body = countBody({ scope, walk, count, by, checked: finished && checked, recount }); let sent;
+    const r = await save.run(id, async () => ({ body, typed: JSON.stringify(kept.read()) }), a => { sent = a.typed; return api.actualSaveCount(rid, a.body, a.key); }, x => !!x?.header?.id && x.header.scope_id === scope.header.id && x.lines?.length === scope.items.length, JSON.stringify(body));
+    // Numbers typed since, in a copy of this page opened while it was on its way, stay.
+    if (r && JSON.stringify(kept.read()) === sent) kept.clear(); if (r && save.isLive()) onSaved(r);
   }
   const amount = i => { const t = totalOf(walk, count, i.item_code), u = count.units[i.item_code]; return t == null ? "Not counted" : `${short(t)} ${u.unit}${unitReady(u) && u.unit !== i.base_unit ? ` × ${short(u.per)} = ${short(Number(t) * Number(u.per))} ${i.base_unit}` : ""}`; };
   return <fieldset disabled={!!save.busy || busy} className="min-w-0 space-y-4" aria-label={recount ? "Count again" : "New count"}>
