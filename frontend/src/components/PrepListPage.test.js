@@ -2,6 +2,7 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { PrepListPage, listTracks } from "./PrepListPage";
 import * as api from "../lib/api";
+import * as cook from "../testFixtures/cookReport";
 import { releasedRows } from "../lib/prepList";
 import { prepServer, uid } from "../testFixtures/prepServer";
 
@@ -164,8 +165,13 @@ test("leaving while a record is being prepared sends nothing, and one recorded e
 
 test("an item a cook already reported waits for that decision", async () => {
   await render(); await press("Release to the kitchen"); const task = server.tasks()[0].id, event = { id: uid(950), root_id: uid(950), task_id: task, kind: "submit" };
-  api.staffProductionReviewSetup.mockRejectedValue(new Error("down")); await press("Refresh"); expect(text()).toContain("Couldn't check whether a cook already reported an item");
+  api.staffProductionReviewSetup.mockRejectedValue(new Error("down")); await press("Refresh"); expect(text()).toContain("Couldn't check whether a cook already reported an item"); expect(button("Record Coleslaw")).toBeUndefined();   // unknown is not "none"
+  api.staffProductionReviewSetup.mockImplementation(server.staffProductionReviewSetup); await press("Refresh"); await press("Record Coleslaw"); api.staffProductionReviewSetup.mockRejectedValueOnce(new Error("Couldn't check what cooks reported."));
+  await press("Save, it's finished"); expect(server.state.batches).toHaveLength(0); expect(text()).toContain("Couldn't check what cooks reported.");
   expect(releasedRows(server.execution(), [], [], [event])[0].reports).toEqual([event]);
+  const report = JSON.parse(JSON.stringify(cook.state()).replaceAll(cook.day, day).replaceAll(cook.task.id, task));
+  api.staffProductionReviewSetup.mockResolvedValue(report); await press("Save, it's finished");   // it came in while the form was open
+  expect(server.state.batches).toHaveLength(0); expect(text()).toContain("A cook just reported this one."); expect(button("Record Coleslaw")).toBeUndefined(); await press("Refresh"); expect(text()).toContain("A cook reported this one. Accept it or send it back first");
 });
 
 test("an amount that doesn't fit three decimals is recorded exactly as planned", async () => {

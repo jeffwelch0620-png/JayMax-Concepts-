@@ -19,6 +19,13 @@ const note = "rounded-xl bg-jm-warn-soft text-jm-warn font-semibold p-3 text-bas
 const row = "border-t border-jm-line py-3 flex flex-wrap justify-between items-center gap-3";
 const pick = on => `${alt} ${on ? "!bg-jm-accent !text-jm-on-accent" : ""}`;
 const me = () => { const u = api.currentSession?.()?.user; return u?.name || "the signed-in manager"; };
+// What cooks sent in for this list that no manager has decided on yet.
+async function cookReports(rid, day, track) {
+  if (!api.staffPrepProductionEnabled) return [];
+  const s = await api.staffProductionReviewSetup(rid, day, track);
+  if (!validProductionState(s, rid, day, track)) throw new Error("Couldn't check what cooks reported. Try again.");
+  return s.submissions.map(waitingReport).filter(Boolean);
+}
 const workKey = (rid, day, track) => `prep-list:${rid}:${day}:${track}`;
 export const listTracks = rid => staffPrepTracks(rid).filter(t => t.id !== "bulk");   // Bulk has its own page
 
@@ -40,7 +47,7 @@ function DayList({ rid, day, track, drafts, onBusy, onOpen }) {
     const n = ++reads.current;
     try {
       const people = api.staffPrepTasksEnabled ? api.staffPrepTaskSetup(rid, day, track) : api.prepExecution(rid, day, track).then(execution => ({ execution, members: [], assignments: [], alone: true }));
-      const sent = api.staffPrepProductionEnabled ? api.staffProductionReviewSetup(rid, day, track).then(s => { if (!validProductionState(s, rid, day, track)) throw new Error("Reports weren't confirmed."); return s.submissions.map(waitingReport).filter(Boolean); }).catch(() => null) : [];
+      const sent = cookReports(rid, day, track).catch(() => null);
       const [draft, given, production, reports] = await Promise.all([api.prepDayDraft(rid, day, track), people, api.nativePrepBatchSetup(rid).catch(() => null), sent]);
       if (!alive.current || n !== reads.current) return null;
       if (draft?.store_id !== store || draft.prep_date !== day || draft.track !== track || !Array.isArray(draft.counts) || !Array.isArray(draft.planning?.plans)
@@ -157,6 +164,7 @@ function MakeList({ rid, day, track, data, drafts, load, onBusy, onOpen }) {
 }
 
 const OVER = "Someone finished or changed this item since. Look at it before you record more.";
+const TOLD = "A cook just reported this one. Accept it or send it back first, so it isn't counted twice.";
 const STATE = { open: ["Not started", "text-jm-ink-2"], started: ["Part made", "text-jm-warn"], done: ["Done", "text-jm-ok"], changed: ["Changed, needs a look", "text-jm-warn"] };
 
 function Released({ rid, day, track, data, drafts, load, onBusy, onOpen }) {
@@ -192,12 +200,13 @@ function Released({ rid, day, track, data, drafts, load, onBusy, onOpen }) {
     return on && finish ? finishItem(r) : on;
   }
   const finishItem = r => step(`finish:${r.id}`, { action: "finish", task_id: r.id, link_event_id: null, task_complete: null });
-  const fresh = async r => { const [setup, execution] = await Promise.all([api.nativePrepBatchSetup(rid), api.prepExecution(rid, day, track)]); return { setup, now: releasedRows(execution, [], setup.events).find(x => x.id === r.id) }; };
+  const fresh = async r => { const [setup, execution, sent] = await Promise.all([api.nativePrepBatchSetup(rid), api.prepExecution(rid, day, track), cookReports(rid, day, track)]); return { setup, now: releasedRows(execution, [], setup.events, sent).find(x => x.id === r.id) }; };
   async function record(r, entry, finish) {
     setSaid("");
     const saved = await save.run(`make:${r.id}`, async () => {
       const { setup, now } = await fresh(r);
       if (!now || ["done", "changed"].includes(now.state)) throw new Error(OVER);
+      if (now.reports.length) throw new Error(TOLD);
       if (now.loose.length) throw new Error("Something was just recorded for this item. Look at it before you record more.");
       const batch = madeBatch({ setup, row: r, day, made: entry.made, who: me(), note: entry.note, lots: entry.lots }), p = await api.previewNativePrepBatch(rid, batch);
       return { body: { batch, expected_review_hash: p.reviewHash, reviewed: true }, made: entry.made, links: r.links };
@@ -206,6 +215,7 @@ function Released({ rid, day, track, data, drafts, load, onBusy, onOpen }) {
       if (a.tried) {
         const { setup, now } = await fresh(r), landed = setup.events.some(e => e.request_key === a.key);
         if (!landed && (!now || ["done", "changed"].includes(now.state))) throw new Error(OVER);
+        if (!landed && now.reports.length) throw new Error(TOLD);
         if (!landed && (now.links !== a.links || now.loose.length)) throw new Error("More was recorded for this item since. If that covers it, don't send this one.");
       }
       a.tried = true; return api.saveNativePrepBatch(rid, a.body, a.key);
@@ -231,7 +241,7 @@ function Released({ rid, day, track, data, drafts, load, onBusy, onOpen }) {
         <button type="button" className={go} disabled={locked} onClick={async () => { const r = await step("reopen", { action: "reopen" }); await after(r, ""); }}>{save.busy === "reopen" ? "Taking it back…" : "Take the list back"}</button></div>}
       {save.error?.id === "reopen" && <p role="alert" className={`${bad} w-full`}>{save.error.text}</p>}</div>
     {said && <p role="status" className="text-base font-semibold text-jm-ok">{said}</p>}
-    {reports === null && <p role="alert" className={note}>Couldn't check whether a cook already reported an item. Refresh before you record one, so nothing is counted twice.</p>}
+    {reports === null && <p role="alert" className={note}>Couldn't check whether a cook already reported an item. Refresh to record what was made; until then it stays off, so nothing is counted twice.</p>}
     {!production && <p role="alert" className={note}>Couldn't read what's already recorded for this day. Refresh before you record an item, so nothing is recorded twice.</p>}
     <section className={card + " p-5"} aria-label="On the list"><h2 className={h2}>On the list</h2>{!rows.length && <p className="text-base mt-2">Nothing to make on this list.</p>}
       {rows.map(r => { const [label, tone] = STATE[r.state], stuck = landed(r) ? null : save.waiting(`make:${r.id}`), told = r.reports.length > 0, member = r.assignment?.current_member; return <div key={r.id} className={row} data-testid="released-line" data-state={r.state}>
@@ -239,7 +249,7 @@ function Released({ rid, day, track, data, drafts, load, onBusy, onOpen }) {
         <span className="flex flex-wrap items-center gap-2">
           {!given.alone && !["done", "changed"].includes(r.state) && <select aria-label={`Who makes ${r.name}`} className={`${box} min-h-[52px]`} value={!member?.active ? "" : r.assignment.roster_changed ? "again" : member.id} disabled={locked} onChange={e => give(r, e.target.value)}>{member?.active && r.assignment.roster_changed && <option value="again">{member.name}, changed</option>}<option value="">Nobody yet</option>{staff.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}</select>}
           {given.alone || !["done", "changed"].includes(r.state) ? null : member && <span className="text-base text-jm-ink-2">{member.name}</span>}
-          {["open", "started"].includes(r.state) && production && !r.loose.length && !told && <button type="button" className={alt} aria-label={`Record ${r.name}`} aria-expanded={open === r.id} disabled={locked} onClick={() => setOpen(open === r.id ? null : r.id)}>{stuck ? "Save it again" : r.state === "started" ? "Record more" : "Record it"}</button>}
+          {["open", "started"].includes(r.state) && production && reports && !r.loose.length && !told && <button type="button" className={alt} aria-label={`Record ${r.name}`} aria-expanded={open === r.id} disabled={locked} onClick={() => setOpen(open === r.id ? null : r.id)}>{stuck ? "Save it again" : r.state === "started" ? "Record more" : "Record it"}</button>}
           {r.state === "started" && !told && <button type="button" className={alt} aria-label={`Finish ${r.name}`} disabled={locked} onClick={async () => after(await finishItem(r), `${r.name} is done.`)}>It's finished</button>}</span>
         {r.assignment?.roster_changed && r.state !== "done" && <p className={`${note} w-full`}>{member?.name || "The person on this item"} changed on the staff list. Pick a name again.</p>}
         {told && r.state !== "done" && <div className={`${note} w-full flex flex-wrap justify-between items-center gap-3`}><span>A cook reported this one. Accept it or send it back first, so it isn't counted twice.</span>{onOpen && <button type="button" className={alt} onClick={() => onOpen({ track, day, sub: "accept" })}>Open approvals</button>}</div>}
@@ -248,7 +258,7 @@ function Released({ rid, day, track, data, drafts, load, onBusy, onOpen }) {
         {r.changed.map(c => { const gone = c.effective_batch.kind === "void"; return <div key={c.execution_id} className={`${note} w-full flex flex-wrap justify-between items-center gap-3`}><span>{gone ? "What was recorded was taken back." : `What was recorded was corrected to ${batchAmount(c.effective_batch, r) || "another amount"}.`}</span>
           <span className="flex flex-wrap gap-2">{!gone && r.changed.length === 1 && <button type="button" className={alt} disabled={locked} onClick={async () => after(await reconcile(r, c, true), `${r.name} is done.`)}>That's right, finished</button>}
             <button type="button" className={alt} disabled={locked} onClick={async () => after(await reconcile(r, c, false), `${r.name} is open again.`)}>{gone ? "Open it again" : "That's right, more to make"}</button></span></div>; })}
-        {open === r.id && ["open", "started"].includes(r.state) && !r.loose.length && !told && <Made key={`${r.id}:${stuck?.key || ""}`} r={r} setup={production} stuck={stuck} busy={locked} onSave={(entry, finish) => record(r, entry, finish)} onDrop={() => drop(r)} onClose={() => setOpen(null)} />}
+        {open === r.id && ["open", "started"].includes(r.state) && reports && !r.loose.length && !told && <Made key={`${r.id}:${stuck?.key || ""}`} r={r} setup={production} stuck={stuck} busy={locked} onSave={(entry, finish) => record(r, entry, finish)} onDrop={() => drop(r)} onClose={() => setOpen(null)} />}
         {failed(r.id)}</div>; })}</section>
   </>;
 }
