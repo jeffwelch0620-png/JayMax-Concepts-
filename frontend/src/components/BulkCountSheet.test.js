@@ -161,7 +161,7 @@ test("an item in two backup areas has one opened container, and each box says wh
   const two = { ...setup, zoneLayout: { ...layout, zones: [...layout.zones, { zone_code: "cooler", name: "Walk In Cooler", walk_position: 4, product_ids: ["gp"] }] } }, preview = jest.fn().mockResolvedValue({ reviewHash: "e".repeat(64), review: { lines: [] } });
   await render(<BulkCountSheet code="BRT" setup={two} onPreview={preview} onSave={jest.fn()} now={now} />);
   expect(container.querySelectorAll('[aria-label="Partial bulk Green pepper, chopped"]')).toHaveLength(1);
-  await input("Chopped green pepper Backup", "1"); await input("Chopped green pepper Walk In Cooler", "0"); await click(q("Partial ½ Green pepper, chopped"));
+  await input("Chopped green pepper Backup", "1"); await input("Chopped green pepper Walk In Cooler", "0"); await input("Chopped green pepper On the line", "0"); await input("Ribeye 14 oz Pieces", "24"); await input("Sliced deli ham Bulk backup", "4"); await input("Sliced deli ham On the line", "1"); await click(q("Partial ½ Green pepper, chopped"));
   await click(button("Enter 0 for every other item")); await input("Counted by", "Invented closer"); await click(button("Mon close (for Tue run)")); await click(button("Review totals"));
   expect(preview.mock.calls[0][0].lines.find(l => l.product_version_id === "v-gp").zones.map(z => [z.zone_code, z.quantity])).toEqual([["backup", "1.5"], ["line", "0"], ["cooler", "0"]]);
 });
