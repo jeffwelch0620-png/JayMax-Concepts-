@@ -18,9 +18,9 @@ const Compared = ({ rows }) => rows.map(r => <div key={r.po_line_id} className="
 export function DeliveryCheck({ rid, orderRef, drafts, canCheckIn = true, onSaved, onOpen }) {
   const [data, setData] = useState(null), [error, setError] = useState(""), [invoice, setInvoice] = useState(""), [doc, setDoc] = useState(null), [match, setMatch] = useState({}), [all, setAll] = useState(null), [note, setNote] = useState(""), [plan, setPlan] = useState(null), [busy, setBusy] = useState(false), [again, setAgain] = useState(null);
   const live = useRef(true), reads = useRef(0), save = useSave(`delivery:${rid}:${orderRef}`, drafts);
-  async function load() {
-    const n = ++reads.current; setError("");
-    try { const d = await api.nativeOrderReceiptSetup(rid, orderRef); if (!live.current || n !== reads.current) return; if (d?.order?.ref !== orderRef || !Array.isArray(d.invoices) || !Array.isArray(d.history) || !Array.isArray(d.lines)) throw new Error("The answer wasn't complete."); setData(d); }
+  async function load(why = "") {
+    const n = ++reads.current; setError(why);
+    try { const d = await api.nativeOrderReceiptSetup(rid, orderRef); if (!live.current || n !== reads.current) return; if (d?.order?.ref !== orderRef || !Array.isArray(d.invoices) || !Array.isArray(d.history) || !Array.isArray(d.lines)) throw new Error("The answer wasn't complete."); if (d.order.status === "received") save.forget("link"); setData(d); }
     catch (e) { if (live.current && n === reads.current) setError(`Couldn't read this delivery: ${errorText(e)}`); }
   }
   useEffect(() => { live.current = true; load(); return () => { live.current = false; }; }, [rid, orderRef]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -50,11 +50,11 @@ export function DeliveryCheck({ rid, orderRef, drafts, canCheckIn = true, onSave
   }
   async function confirm() {
     const r = await save.run("link", () => ({ body: { ...plan.review, expected_plan_hash: plan.planHash } }), a => api.linkNativeOrderReceipt(rid, orderRef, a.body, a.key), (got, a) => !!got?.receipt?.id && got.receipt.reviewed_plan?.planHash === a.body.expected_plan_hash && got.receipt.reviewed_plan?.poRef === orderRef, plan.planHash);
-    if (r) { onSaved?.(r); if (live.current) { fresh(); load(); } } else if (save.status() === 409 && live.current) { setPlan(null); setError("Something changed since you compared them. Pick the invoice again."); setInvoice(""); setDoc(null); setMatch({}); setAll(null); load(); }
+    if (r) { onSaved?.(r); if (live.current) { fresh(); load(); } } else if (save.status() === 409 && live.current) { setPlan(null); setInvoice(""); setDoc(null); setMatch({}); setAll(null); load("Something changed since you compared them, so it isn't checked in. Pick the invoice again."); }
   }
   const named = m => doc?.lines.find(l => l.id === m.line_id)?.description_snapshot || data?.lines.find(l => l.item_code === m.item_code)?.name || m.item_code;
-  const choice = (value, label) => <button type="button" className={`${alt} ${all === value ? "!bg-jm-accent !text-jm-on-accent" : ""}`} aria-pressed={all === value} onClick={() => { setAll(value); setError(""); }}>{label}</button>;
-  if (!data) return error ? <div role="alert" className={`${bad} flex flex-wrap justify-between items-center gap-3`}><span>{error}</span><button type="button" className={alt} onClick={load}>Try again</button></div> : <p role="status" className="text-base">Loading the delivery…</p>;
+  const choice = (value, label) => <button type="button" className={`${alt} ${all === value ? "!bg-jm-accent !text-jm-on-accent" : ""}`} aria-pressed={all === value} disabled={busy} onClick={() => { setAll(value); setError(""); }}>{label}</button>;
+  if (!data) return error ? <div role="alert" className={`${bad} flex flex-wrap justify-between items-center gap-3`}><span>{error}</span><button type="button" className={alt} onClick={() => load()}>Try again</button></div> : <p role="status" className="text-base">Loading the delivery…</p>;
   const taking = canCheckIn && ["sent", "receiving"].includes(data.order.status), stale = data.history.some(h => h.stale);
   return <section className={`${card} p-5 space-y-3`} aria-label="Delivery"><h2 className={h2}>{taking ? "Check in the delivery" : "What was delivered"}</h2>
     {data.history.map(h => <div key={h.id} className="border-t border-jm-line pt-3"><b className="text-base text-jm-ink-strong">Checked in {dayOf(h.confirmed_at)}{h.note ? `: ${h.note}` : ""}</b><Compared rows={h.reviewed_plan.comparison} />
@@ -65,7 +65,7 @@ export function DeliveryCheck({ rid, orderRef, drafts, canCheckIn = true, onSave
       <h3 className="text-lg font-bold text-jm-ink-strong">Invoice {number} against this order</h3><Compared rows={plan.comparison} />
       {lines.filter(m => match[m.line_id] === EXTRA).map(m => <p key={m.line_id} className="text-base text-jm-warn font-semibold">{named(m)}: on the invoice, not on this order.</p>)}
       {plan.blocks.map(b => <p key={b} role="alert" className={bad}>{b}</p>)}
-      {plan.complete_order === false || all === false ? <p className={soft}>The order stays open for the rest.</p> : <p className={soft}>The order is finished once you check this in.</p>}
+      {plan.review.complete_order === false ? <p className={soft}>The order stays open for the rest.</p> : <p className={soft}>The order is finished once you check this in.</p>}
       {off && !text && <p className={warn}>It isn't all as ordered. Go back and say what happened, so it can be checked in.</p>}
       {(error || save.error) && <p role="alert" className={bad}>{error || save.error.text}</p>}
       <div className="flex flex-wrap gap-3"><button type="button" className={go} disabled={!!save.busy || plan.status !== "ready" || (off && !text)} onClick={confirm}>{save.busy ? "Saving…" : "Check it in"}</button><button type="button" className={alt} disabled={!!save.busy || !!save.waiting("link")} onClick={() => { setPlan(null); save.clear(); }}>Go back</button></div>

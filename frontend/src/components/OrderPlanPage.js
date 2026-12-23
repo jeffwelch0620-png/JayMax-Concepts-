@@ -41,8 +41,8 @@ export function OrderPlanPage({ rid, items, drafts, onMade, showToast }) {
     setError(""); setLook(v);
   }
   async function make(v) {
-    // The one that was waiting has been saved since: pressing again must not start another.
-    if (held && !save.waiting(v)) { setLook(null); setEpoch(n => n + 1); return showToast?.(`The ${v} order was saved. It's under Orders.`); }
+    // The one that was waiting was answered since, while another copy of this page had it: pressing again must not start another.
+    if (held && !save.waiting(v)) { setLook(null); setEpoch(n => n + 1); return setError(`The ${v} order isn't waiting any more. Look under Orders before you send it again.`); }
     const lines = on(v), first = lines[0]?.sku;
     const r = await save.run(v, () => ({ body: { vendor: v, vendorId: first.vendorId || null, createdBy: api.currentSession()?.user?.email || "", note: form.note.trim(),
       lines: lines.map(x => ({ itemCode: x.item.itemCode, controlNumber: x.item.controlNumber, name: x.item.name, vendorSku: x.sku.vendorSku, qty: x.qty.trim(), purchaseUnit: x.sku.purchaseUnit, unitCost: x.sku.price == null ? null : text(x.sku.price) })) } }),

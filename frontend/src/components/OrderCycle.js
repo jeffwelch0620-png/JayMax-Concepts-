@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import * as api from "../lib/api";
 import { canonicalStoreId } from "../lib/purchaseContract";
+import { asDate } from "../lib/prepList";
 import { errorText, useSave } from "../lib/useSave";
 import { alt, box, card } from "./BulkPrepSheetNew";
 
@@ -12,7 +13,7 @@ const TONE = { due: "text-jm-warn", overdue: "text-jm-bad", done: "text-jm-ok", 
 export const dayText = d => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric", timeZone: "UTC" });
 
 // A moment, as the day it was here. A date with no time in it is already a day.
-export const dayOf = at => { const d = new Date(at); return !at || Number.isNaN(d.getTime()) ? "" : dayText(d.toLocaleDateString("en-CA")); };
+export const dayOf = at => { const d = asDate(at); return !at || Number.isNaN(d.getTime()) ? "" : dayText(d.toLocaleDateString("en-CA")); };
 
 export function OrderCycle({ rid, epoch = 0, onRead }) {
   const [view, setView] = useState(null), [error, setError] = useState(""), [reason, setReason] = useState(""), reads = useRef(0), live = useRef(true), save = useSave(`late-count:${rid}`), tell = useRef(onRead); tell.current = onRead;

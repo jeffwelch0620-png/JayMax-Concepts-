@@ -39,10 +39,10 @@ export function SavedPurchase({ details }) {
 export function usePurchaseReview({ document, onPost, onCheckSaved, onInspectSaved, busy, correctionMode = false, kept = null, keptAs = "" }) {
   const mappings = correctionMode ? document.currentMappings || [] : [];
   const retained = !correctionMode ? document.pendingRequest : null;
-  const early = !retained && kept?.get(keptAs), begun = early && document.lines.every(l => early.reviews[l.id]) ? early : null;
+  const begun = !retained && kept?.get(keptAs);
   const [receivedDate, setReceivedDate] = useState(retained?.body.received_date ?? begun?.receivedDate ?? mappings.find(m => m.movement_kind === "receipt")?.inventory_record_date ?? "");
   const [currencyConfirmed, setCurrencyConfirmed] = useState(retained?.body.confirmed_currency === "USD" || !!begun?.currencyConfirmed);
-  const [reviews, setReviews] = useState(() => begun?.reviews || Object.fromEntries(document.lines.map(line => {
+  const [fresh] = useState(() => Object.fromEntries(document.lines.map(line => {
     const retainedLine = retained?.body.lines.find(r => r.line_id === line.id);
     if (retainedLine) return [line.id, { ...retainedLine,
       item_code: retainedLine.item_code ?? "", base_unit: retainedLine.base_unit ?? "", received_quantity: retainedLine.received_quantity ?? "",
@@ -56,6 +56,8 @@ export function usePurchaseReview({ document, onPost, onCheckSaved, onInspectSav
       base_units_per_received_unit: m?.base_units_per_received_unit || u?.base_units_per_source_unit || "", movement_date: m?.inventory_record_date || "", original_line_id: m?.credit_original_line_id || "", verified: false, note: "",
     }];
   })));
+  // Only the lines someone changed come back; the rest start from the invoice as it reads now.
+  const [reviews, setReviews] = useState(() => begun ? { ...fresh, ...begun.reviews } : fresh);
   const [error, setError] = useState(""), [refused, setRefused] = useState(false);
   const [savedStatus, setSavedStatus] = useState("");
   const [checkingSaved, setCheckingSaved] = useState(false);
@@ -82,7 +84,7 @@ export function usePurchaseReview({ document, onPost, onCheckSaved, onInspectSav
       if (!currencyConfirmed) throw new Error("Confirm the invoice currency.");
       request.current = { key: crypto.randomUUID(), body: { confirmed_currency: "USD", received_date: empty(receivedDate), lines } };
     }
-    try { await onPost(document.id, request.current.body, request.current.key); }
+    try { if (await onPost(document.id, request.current.body, request.current.key) === true) kept?.delete(keptAs); }
     catch (e) { if (correctionMode) request.current = null; setRefused([400, 403, 404, 409, 422].includes(e?.response?.status)); setError(errorText(e)); }
   }
   async function checkSaved() {
@@ -98,13 +100,13 @@ export function usePurchaseReview({ document, onPost, onCheckSaved, onInspectSav
   const posted = document.status === "posted" || corrected;
   const blockedRetry = ["held", "other_request"].includes(recovery?.kind);
   const frozen = posted || busy || !!request.current;
-  const first = useRef(reviews);
   useEffect(() => {
     if (!kept) return;
-    if (posted) kept.delete(keptAs);
+    const changed = Object.fromEntries(Object.entries(reviews).filter(([id, r]) => retained || r !== fresh[id]));
+    if (posted || (!retained && (document.status === "held" || !(Object.keys(changed).length || receivedDate || currencyConfirmed)))) kept.delete(keptAs);
     // What was sent and not confirmed is its own record; this copy is for changing it if that one is dropped.
-    else if (retained ? !kept.has(keptAs) : reviews !== first.current || receivedDate || currencyConfirmed) kept.set(keptAs, { reviews, receivedDate, currencyConfirmed });
-  }, [kept, keptAs, posted, retained, reviews, receivedDate, currencyConfirmed]);
+    else if (!retained || !kept.has(keptAs)) kept.set(keptAs, { reviews: changed, receivedDate, currencyConfirmed });
+  }, [kept, keptAs, posted, retained, document.status, fresh, reviews, receivedDate, currencyConfirmed]);
   async function inspect() {
     setDetailsError(""); setSavedDetails(null);
     try { setSavedDetails(await onInspectSaved(document.id)); } catch (e) { setDetailsError(errorText(e)); }
@@ -414,8 +416,8 @@ export function usePurchaseInvoices({ restaurantId, actorId }) {
       catch { throw new Error("Saved outcome was not confirmed. Retry this request."); }
       if (!["saved", "saved_corrected"].includes(outcome.kind)) throw new Error("Saved outcome was not confirmed. Retry this request.");
       resolvePending(id, key);
-      if (!scope.active) return;
-      applyRecovery(id, outcome);
+      if (scope.active) applyRecovery(id, outcome);
+      return true;
     } catch (e) {
       // An earlier request can commit after a negative read. Reconcile a conflict
       // without resending or interpreting another request's batch as our save.
