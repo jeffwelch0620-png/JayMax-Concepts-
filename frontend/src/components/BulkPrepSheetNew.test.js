@@ -219,13 +219,13 @@ test("a corrected entry, or an item saved meanwhile, stops the save and reads th
   const saves = api.saveNativePrepBatch.mock.calls.length, previews = api.previewBulkSheetSignOff.mock.calls.length;
   api.bulkPrepSheet.mockResolvedValue(sheet([entered(mac, "2", { recorded_at: "t2", reason: "Ran out of time" })], [entered(sauce, "2", { recorded_at: "t1" })]));
   await press("Save that item");
-  expect(api.saveNativePrepBatch.mock.calls.length).toBe(saves); expect(has("Nothing was saved just now.")).toBe(true); expect(line("rudds:mac-r").querySelector("input").value).toBe("2");
+  expect(api.saveNativePrepBatch.mock.calls.length).toBe(saves); expect(has("The sheet was read again")).toBe(true); expect(line("rudds:mac-r").querySelector("input").value).toBe("2");
   api.prepProgress.mockResolvedValue({ bulk_run: { own: { lines: [{ product_id: "mac-r", made: { base_quantity: "1280" } }] } } });     // another manager saved it
   await press("Save that item");
   expect(api.saveNativePrepBatch.mock.calls.length).toBe(saves); expect(has("Saved: 2 batches made of 3")).toBe(true);
   api.bulkPrepSheet.mockResolvedValue(sheet([], [entered(sauce, "1", { recorded_at: "t3", reason: "Ran out of time" })]));
   await press("Send Bert's their Bulk"); await press("Send to Bert's");
-  expect(api.previewBulkSheetSignOff.mock.calls.length).toBe(previews); expect(has("Nothing was saved just now.")).toBe(true);
+  expect(api.previewBulkSheetSignOff.mock.calls.length).toBe(previews); expect(has("The sheet was read again")).toBe(true);
 });
 
 test("when what is recorded can't be read, the prep tablet's items aren't offered together", async () => {
@@ -244,4 +244,22 @@ test("an amount the manager typed is kept apart from the prep tablet's entry", a
   await press("Send Bert's their Bulk"); await press("Send to Bert's");
   const body = api.previewBulkSheetSignOff.mock.calls.slice(-1)[0][2];
   expect(body.lines[0].made).toBe("1.5"); expect(body.note).toContain("made by Invented manager"); expect(body.note).not.toContain("prep lead");
+});
+
+test("Fix it keeps the prep tablet's reason when the short amount stays", async () => {
+  await open([], [entered(sauce, "1", { reason: "Ran out of time" })]);
+  await press("Fix Pizza sauce for Bert's"); await press("Save 1");
+  await press("Send Bert's their Bulk"); await press("Send to Bert's");
+  expect(api.previewBulkSheetSignOff.mock.calls.slice(-1)[0][2].note).toContain("1 of 2 made: Ran out of time");
+});
+
+test("leaving while a save is being prepared sends nothing, so it can't be saved twice", async () => {
+  let ready; api.previewNativePrepBatch.mockReturnValue(new Promise(r => { ready = r; }));
+  await open([mac], []);
+  const saves = api.saveNativePrepBatch.mock.calls.length;
+  await press("Made all 3"); expect([...container.querySelectorAll("button")].find(b => b.textContent === "Refresh").disabled).toBe(true);
+  await act(async () => root.render(<div />));
+  await act(async () => ready({ reviewHash: "a".repeat(64), review: {} }));
+  expect(api.saveNativePrepBatch.mock.calls.length).toBe(saves);
+  await open([mac], []); expect(line("rudds:mac-r").textContent).not.toContain("This save wasn't confirmed");
 });
