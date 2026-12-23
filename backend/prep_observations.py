@@ -376,8 +376,9 @@ async def made_for_others(conn, store):
 async def retired_cleared(conn, store):
     """Retired items with nothing left to count, by product id (Jeff 2026-12-22, "Build it"): the item's
     latest plan is retired and its latest saved count line was 0, or it was never counted, and no stock of
-    it can have arrived since: no production, no accepted Bulk delivery, no Bulk delivery on its way and no
-    cook report waiting (the same arrival paths prep_missed_counts.waiting checks). A retired item that may
+    it can have arrived since: no production, no accepted Bulk delivery, no Bulk delivery on its way, none of
+    it held for this store at the maker (bulk_supply: held goods are on this store's count) and no cook
+    report waiting (the arrival paths prep_missed_counts.waiting checks, plus held goods). A retired item that may
     be on hand stays on its flow's count until it is counted down to 0, so no stock leaves the count unseen."""
     if not await conn.fetchval("SELECT to_regclass('prep_inventory.planning_versions') IS NOT NULL"): return set()
     since = '(c.performed_at IS NULL OR {at}>c.performed_at)'
@@ -386,9 +387,10 @@ async def retired_cleared(conn, store):
     if await conn.fetchval("SELECT to_regclass('prep_inventory.bulk_event_lines') IS NOT NULL"):
         lines = '''FROM prep_inventory.bulk_events e JOIN prep_inventory.bulk_event_lines x ON x.event_id=e.id
             JOIN prep_inventory.bulk_request_lines l ON l.request_id=x.request_id AND l.ordinal=x.ordinal
-            WHERE l.store_id=p.store_id AND l.product_id=p.id AND x.base_quantity>0'''
-        arrivals.append(f"EXISTS(SELECT 1 {lines} AND e.action='accept' AND {since.format(at='e.created_at')})")
-        arrivals.append(f'''EXISTS(SELECT 1 {lines} AND e.action='fulfill'
+            WHERE l.store_id=p.store_id AND l.product_id=p.id'''
+        arrivals.append(f"EXISTS(SELECT 1 {lines} AND x.base_quantity>0 AND e.action='accept' AND {since.format(at='e.created_at')})")
+        arrivals.append(f"EXISTS(SELECT 1 {lines} AND x.held_base_quantity>0 AND e.action='fulfill' AND {since.format(at='e.created_at')})")
+        arrivals.append(f'''EXISTS(SELECT 1 {lines} AND x.base_quantity>0 AND e.action='fulfill'
             AND NOT EXISTS(SELECT 1 FROM prep_inventory.bulk_events d WHERE d.request_id=e.request_id AND d.action IN ('accept','cancel')))''')
     if await conn.fetchval("SELECT to_regclass('prep_inventory.staff_production_submissions') IS NOT NULL"):
         arrivals.append('''EXISTS(SELECT 1 FROM prep_inventory.staff_production_submissions s JOIN prep_inventory.day_tasks t ON t.id=s.task_id

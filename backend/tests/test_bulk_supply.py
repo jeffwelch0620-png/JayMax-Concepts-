@@ -646,11 +646,26 @@ class BulkFlowCountTests(BulkSupplyDatabaseTests):
         async def write(sql, *args):
             async with self.pool.acquire() as c, c.transaction():
                 await c.execute('SET LOCAL session_replication_role = replica'); await c.execute(sql, *args)
-        async def step(action, quantity, handoff=None):
+        async def step(action, quantity, handoff=None, held='0', request=request):
             event = uuid4()
             await write("INSERT INTO prep_inventory.bulk_events(id,request_id,action,store_id,handoff,note,actor,request_key,request_fingerprint) VALUES($1,$2,$3,'berts',$4,'x','tester',$5,$6)",
                         event, request, action, handoff, uuid4(), b'\x01' * 32)
-            await write('INSERT INTO prep_inventory.bulk_event_lines(event_id,request_id,ordinal,base_quantity) VALUES($1,$2,1,$3)', event, request, D(quantity))
+            await write('INSERT INTO prep_inventory.bulk_event_lines(event_id,request_id,ordinal,base_quantity,held_base_quantity) VALUES($1,$2,1,$3,$4)', event, request, D(quantity), D(held))
+        async def open_request(request):
+            await write("""INSERT INTO prep_inventory.bulk_requests(id,store_id,maker_store_id,run_date,kind,day_group,count_event_id,note,actor,review_snapshot,request_key,request_fingerprint)
+                VALUES($1,'berts','rudds',$2,'scheduled','weekend',$3,'x','tester','{}'::jsonb,$4,$5)""", request, date.fromisoformat(RUN), UUID(zero['id']), uuid4(), b'\x01' * 32)
+            await write("""INSERT INTO prep_inventory.bulk_request_lines(request_id,store_id,maker_store_id,ordinal,product_id,maker_product_id,base_unit,requested_base_quantity)
+                VALUES($1,'berts','rudds',1,$2,$2,$3,3)""", request, UUID(pid), self.p['base_unit'])
+        # Codex P2 on #168: everything held at the maker for this store is still this store's stock on its count.
+        held = uuid4(); await open_request(held)
+        await step('fulfill', '0', 'delivery', held='3', request=held)
+        self.assertEqual((await self.flow_tracks())[pid], 'bulk')
+        await step('accept', '0', request=held)
+        self.assertEqual((await self.flow_tracks())[pid], 'bulk')
+        async with self.pool.acquire() as c, c.transaction():  # set that one aside to check the delivered path alone
+            await c.execute('SET LOCAL session_replication_role = replica')
+            await c.execute('DELETE FROM prep_inventory.bulk_event_lines WHERE request_id=$1', held)
+        self.assertNotIn(pid, await self.flow_tracks())
         await write("""INSERT INTO prep_inventory.bulk_requests(id,store_id,maker_store_id,run_date,kind,day_group,count_event_id,note,actor,review_snapshot,request_key,request_fingerprint)
             VALUES($1,'berts','rudds',$2,'scheduled','weekend',$3,'x','tester','{}'::jsonb,$4,$5)""", request, date.fromisoformat(RUN), UUID(zero['id']), uuid4(), b'\x01' * 32)
         await write("""INSERT INTO prep_inventory.bulk_request_lines(request_id,store_id,maker_store_id,ordinal,product_id,maker_product_id,base_unit,requested_base_quantity)
