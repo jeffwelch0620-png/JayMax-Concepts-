@@ -35,6 +35,8 @@ export const canChangePar = user => user?.role === "owner" || ["OPS", "GM", "BPM
 const lead = extra => user => user?.role === "owner" || (user?.role === "manager" && (!user.position || ["OPS", "GM", "KM", "BPM", ...extra].includes(user.position)));
 export const canMovePeople = lead(["SL-BOH"]);
 export const canSetStations = lead([]);
+// Unlocking someone after too many wrong PINs (positions.py unlock_pins). Shift leaders can't.
+export const canUnlockStaff = lead(["FOHM"]);
 // Who may hold more than one store besides owners (positions.py store_limit): the Prep Manager runs Bulk for both
 // kitchens, and a read-only login reads them all. Every other manager and staff login has one store (Jeff 2026-12-22).
 export const manyStores = (position, role) => position === "BPM" || (POSITIONS.find(p => p.code === position)?.role || role) === "readonly";

@@ -1,0 +1,124 @@
+import * as api from "./api";
+import { nextControlNumber } from "./calc";
+import { checkedPars, checkedParSave } from "./inventoryPars";
+import { MEASURES, same, times, unitFactor } from "./prepSetup";
+import { plain } from "../components/PrepPlanning";
+
+// Purchased items for the Items and pars page (Jeff 2026-12-22, step 4 of the new screens). One item is up to four
+// records on the server: the item itself (name, area, suppliers), what one counted unit holds, what one of each
+// supplier's packs holds, and its par. One Save sends the ones that changed, in the order they depend on each other.
+// It reads the server again before each, so what already landed is never sent twice.
+const PER = { qt: ["fl_oz", "32"], pt: ["fl_oz", "16"], cup: ["fl_oz", "8"], ct: ["each", "1"], dozen: ["each", "12"] };
+const FAMILY = { lb: "w", oz: "w", g: "w", kg: "w", fl_oz: "v", gal: "v", ml: "v", l: "v", qt: "v", pt: "v", cup: "v", each: "c", ct: "c", dozen: "c" };
+export const known = u => u === "fl oz" ? "fl_oz" : u;
+export const SIZE_UNITS = ["lb", "oz", "gal", "qt", "fl_oz", "each"];
+export const PACK_UNITS = [...SIZE_UNITS, "pt", "g", "kg", "ml", "l", "dozen"];
+export const COUNT_UNITS = ["case", "box", "bag", "each", "lb", "gal", "bucket", "tub", "bottle", "can", "jug", "roll", "sleeve", "flat"];
+const BASE = { w: "lb", v: "fl_oz", c: "each" }, FIXED = ["lb", "oz", "g", "kg", "fl_oz", "ml", "l", "gal", "each"];
+export const sameKind = (a, b) => !!FAMILY[known(a)] && FAMILY[known(a)] === FAMILY[known(b)];
+const cut = v => { const [i, f = ""] = plain(v).split("."); return f.length > 12 ? `${i}.${f.slice(0, 12)}` : plain(v); };   // the server keeps 12 decimals
+// An amount in the unit this item is kept in, as exact text; null when they don't measure the same kind of thing.
+export function toBase(quantity, unit, base) {
+  const u = known(unit), b = known(base); if (!sameKind(u, b)) return null;
+  const [step, per] = MEASURES[b]?.[u] ? [b, MEASURES[b][u]] : PER[u] || [u, "1"];
+  return cut(times(times(quantity, per), step === b ? "1" : unitFactor(step, b)));
+}
+// What this item is kept in. The first saved size fixes it for good, so until then it follows the unit that was picked.
+export const baseFor = (item, setup, unit) => setup?.native || (item && FIXED.includes(known(item.baseUnit)) && sameKind(item.baseUnit, unit) ? known(item.baseUnit) : BASE[FAMILY[known(unit)]]);
+export const packSize = v => v.packCount === "" || v.packCount == null || v.unitQty === "" || v.unitQty == null || !v.unitUOM ? null : times(v.packCount, v.unitQty);
+
+export async function readItemSetup(rid) {
+  const [units, pars] = await Promise.all([api.nativeUnitSetup(rid), api.inventoryPars(rid)]);
+  if (!Array.isArray(units?.items) || !Array.isArray(units.profiles)) throw new Error("That answer wasn't complete. Refresh.");
+  checkedPars(pars, rid);
+  const by = Object.fromEntries(units.items.map(i => [i.code, { native: i.native_base_unit || null, countHash: i.countSource?.hash || null, countUnit: i.countSource?.unit || null, packs: Object.fromEntries((i.supplierProducts || []).map(s => [s.id, s.hash])), profiles: {}, par: null }]));
+  for (const p of units.profiles) if (by[p.item_code]) by[p.item_code].profiles[p.profile_kind === "count" ? "count" : p.vendor_item_id] = { unit: p.source_unit, base: p.base_unit, size: plain(p.base_units_per_source_unit), stale: !!p.stale };
+  for (const p of pars.items) if (by[p.code]) by[p.code].par = p;
+  return { by, pars: pars.available };
+}
+export const parOf = s => s?.par?.review?.confirmed ? { quantity: plain(s.par.review.quantity), unit: s.par.review.source_unit, right: s.par.status === "confirmed" } : null;
+export const countReady = s => !!s?.profiles.count && !s.profiles.count.stale;
+export const packReady = (s, sku) => !!s?.profiles[sku.id] && !s.profiles[sku.id].stale;
+// What still has to be filled in for an item, in the order it matters.
+export function missing(item, s) {
+  if (!item.active) return [];
+  const out = []; if (!countReady(s)) out.push("count"); if (!parOf(s)?.right) out.push("par");
+  if (!item.vendorSkus.some(v => v.available !== false)) out.push("supplier"); else if (item.vendorSkus.some(v => v.available !== false && !packReady(s, v))) out.push("pack");
+  if (item.needsReview) out.push("look"); return out;
+}
+export const MISSING = { count: "How it's counted isn't set", par: "No par", supplier: "No supplier", pack: "A supplier's pack size isn't set", look: "Marked for a look" };
+
+export const FIELDS = ["name", "storageArea", "countActive", "orderEnabled", "active", "countUnit"], SKU_FIELDS = ["purchaseUnit", "packCount", "unitQty", "unitUOM", "price", "available", "preferred"];
+const WORD = { name: "the name", storageArea: "the storage area", countActive: "whether it's counted", orderEnabled: "whether it's ordered", active: "whether it's used here", countUnit: "what it's counted by", par: "the par", count: "how much one holds" };
+const eq = (a, b) => { const e = v => v == null || v === "" ? null : v; const x = e(a), y = e(b); return x === y || (x !== null && y !== null && typeof x !== "boolean" && typeof y !== "boolean" && !Number.isNaN(Number(x)) && Number(x) === Number(y)); };
+const packText = v => `${plain(v.packCount)} x ${plain(v.unitQty)} ${v.unitUOM === "fl_oz" ? "fl oz" : v.unitUOM}`;
+// The item with these changes on it, or null when it already has them. want: { fields, skus: { id: {changed} }, added: [sku], count: { size, measure } }.
+export function withChanges(item, want, setup) {
+  let changed = false; const next = { ...item };
+  for (const [k, v] of Object.entries(want.fields || {})) if (!eq(item[k], v)) { next[k] = v; changed = true; }
+  if (changed && next.active === false) next.salesTracked = false;
+  // The catalog's own size for one counted unit follows the confirmed one when both are kept in the same unit.
+  if (want.count && sameKind(item.baseUnit, want.count.measure)) { const size = toBase(want.count.size, want.count.measure, item.baseUnit); if (!same(item.basePerCountUnit, size)) { next.basePerCountUnit = size; changed = true; } }
+  next.vendorSkus = item.vendorSkus.map(v => { const w = want.skus?.[v.id]; if (!w || !Object.keys(w).some(k => !eq(v[k], w[k]))) return v; changed = true; const n = { ...v, ...w };
+    if (["purchaseUnit", "packCount", "unitQty", "unitUOM"].some(k => k in w && !eq(v[k], w[k]))) { n.basePerPurchaseUnit = packSize(n) ? toBase(packSize(n), n.unitUOM, item.baseUnit) : null; n.price = null; n.packDescription = packSize(n) ? packText(n) : ""; } return n; });
+  for (const a of want.added || []) if (!next.vendorSkus.some(v => v.vendor === a.vendor && v.vendorSku === a.vendorSku)) { changed = true; next.vendorSkus.push({ ...a, packDescription: packText(a), basePerPurchaseUnit: toBase(packSize(a), a.unitUOM, item.baseUnit), price: a.price === "" ? null : a.price }); }
+  const picked = Object.entries(want.skus || {}).find(([, w]) => w.preferred)?.[0], fresh = (want.added || []).find(a => a.preferred);
+  if (picked || fresh) next.vendorSkus = next.vendorSkus.map(v => ({ ...v, preferred: picked ? v.id === picked : v.vendor === fresh.vendor && v.vendorSku === fresh.vendorSku }));
+  if (item.needsReview) { next.needsReview = false; changed = true; }
+  return changed ? next : null;
+}
+// tried: what earlier presses of Save sent from here, so a part that landed without an answer isn't taken for theirs.
+export function itemClashes(was, now, want, tried = []) {
+  const out = [], w = was.item, n = now.item, all = [want, ...tried];
+  for (const k of Object.keys(want.fields || {})) if (!eq(n[k], w[k]) && !all.some(t => t.fields && k in t.fields && eq(n[k], t.fields[k]))) out.push(WORD[k]);
+  for (const [id, s] of Object.entries(want.skus || {})) { const a = w.vendorSkus.find(x => x.id === id), b = n.vendorSkus.find(x => x.id === id); if (!b || Object.keys(s).some(k => !eq(b[k], a[k]) && !all.some(t => t.skus?.[id] && k in t.skus[id] && eq(b[k], t.skus[id][k])) && !(k === "price" && b[k] == null))) out.push(`${a.vendor}'s line`); }
+  const c = s => s?.profiles.count, x = c(was.setup), y = c(now.setup), pa = parOf(was.setup), pb = parOf(now.setup);
+  if (want.count && !eq(x?.size, y?.size) && !all.some(t => t.count && y && same(y.size, toBase(t.count.size, t.count.measure, y.base)))) out.push(WORD.count);
+  if (want.par !== undefined && !eq(pa?.quantity, pb?.quantity) && !all.some(t => t.par !== undefined && eq(pb?.quantity, t.par))) out.push(WORD.par);
+  return [...new Set(out)];
+}
+
+const NOTE = "Set on the Items and pars page";
+// store: { refresh() gives { items, revision }, save(items, revision) }. code is null for a new item (want.fields has its
+// name). Returns { items, setup, code }; a failure carries what was saved so far.
+export async function saveItem(rid, { code, was, want, tried, prefix }, store, { onPart = () => {} } = {}) {
+  const done = [], stop = (text, extra) => { throw Object.assign(new Error(text), { done, ...extra }); };
+  const read = async () => { const [state, setup] = [await store.refresh(), await readItemSetup(rid)]; if (!state) stop("Couldn't read what's saved now. Try again."); return { state, setup, item: state.items.find(i => code ? i.itemCode === code : i.name.trim().toLowerCase() === want.fields.name.toLowerCase()) }; };
+  let part = "", at = code, now;
+  const send = async (name, act) => { part = name; onPart(name, done); try { await act(); } catch (e) { throw Object.assign(e, { done, part, made: at }); } if (!done.includes(name)) done.push(name); };
+  now = await read();
+  if (code && !now.item) stop("This item isn't in the list any more. Refresh.");
+  if (code && was) { const hit = itemClashes(was, { item: now.item, setup: now.setup.by[code] }, want, tried); if (hit.length) stop(`Someone else changed ${hit.join(" and ")} while this was open. Close it, look at what's there now, and change it again if it still needs it.`, { stop: true }); }
+  // A new item with the same name is this one, saved by a try whose answer was lost, only when want.sent says there was one.
+  if (!code && now.item && !want.sent) stop(`${now.item.name} is already on the list${now.item.active ? "" : ", turned off"}.`, { stop: true });
+  const base = now.item || (() => { const kept = known(want.count.measure), b = baseFor(null, null, kept); return { controlNumber: nextControlNumber(prefix, now.state.items), itemType: "portion", active: true, countActive: true, orderEnabled: true, salesTracked: false, par: "0", packCount: "", unitQty: "", unitUOM: b, portionSize: "", portionUOM: b === "lb" ? "oz" : b, baseUnit: b, basePerCountUnit: null, vendorSkus: [], needsReview: false, lastCounted: "" }; })();
+  // A new count unit or size makes the server ask for every pack size again (native_units.py _source_values), so the
+  // ones that were right before this save are confirmed again with it.
+  const right = now.item ? now.item.vendorSkus.filter(v => packReady(now.setup.by[now.item.itemCode], v)).map(v => v.id) : [];
+  const next = withChanges(base, want, now.setup.by[code]);
+  if (next) {
+    await send("the item", async () => { const r = await store.save(now.item ? now.state.items.map(i => i === now.item ? next : i) : [...now.state.items, next], now.state.revision);
+      if (!r || r.ok === false || !Number.isSafeInteger(r.revision)) throw Object.assign(new Error(r?.errorMessage || "That save wasn't confirmed."), { sent: true }); });
+    now = await read(); if (!now.item) stop("The item was saved but isn't in the list yet. Refresh.");
+  }
+  at = now.item.itemCode; code = at;
+  const profile = async (name, kind, sku, size, unit) => {
+    const s = now.setup.by[at], b = baseFor(now.item, s, unit), held = toBase(size, unit, b), had = s.profiles[sku || "count"];
+    if (!held) stop(`${now.item.name} is kept in ${b === "fl_oz" ? "fl oz" : b}, so it can't be measured in ${unit}.`, { made: at });
+    if (had && !had.stale && had.base === b && same(had.size, held)) return;
+    await send(name, async () => { const r = await api.saveNativeUnitProfile(rid, { item_code: at, profile_kind: kind, vendor_item_id: sku || null, base_unit: b, base_units_per_source_unit: held, expected_source_hash: sku ? s.packs[sku] : s.countHash, verified: true, note: NOTE }, crypto.randomUUID()); if (r?.profile?.item_code !== at) throw new Error("That save wasn't confirmed."); });
+    now.setup = await readItemSetup(rid);
+  };
+  if (want.count) await profile(`how much a ${now.item.countUnit} holds`, "count", null, want.count.size, want.count.measure);
+  for (const v of now.item.vendorSkus) { const had = now.setup.by[at].profiles[v.id]; if (right.includes(v.id) && had?.stale && !want.skus?.[v.id]) await profile(`${v.vendor}'s pack size`, "purchase", v.id, had.size, had.base); else if (packSize(v) && (want.skus?.[v.id] || (want.added || []).some(a => a.vendor === v.vendor && a.vendorSku === v.vendorSku) || want.packs?.includes(v.id))) await profile(`${v.vendor}'s pack size`, "purchase", v.id, packSize(v), v.unitUOM); }
+  if (want.par !== undefined) {
+    const row = now.setup.by[at].par, had = parOf(now.setup.by[at]), prior = row?.review || null, version = prior?.revision || 0;
+    const body = want.par === null ? had && { action: "withdraw", coverage_note: NOTE, verified: true } : !(had?.right && same(had.quantity, want.par)) && { action: "confirm", quantity: want.par, unit_profile_id: row?.count_profile?.id, coverage_note: NOTE, verified: true };
+    if (body) {
+      if (body.action === "confirm" && !row?.count_profile) stop("Say how it's counted before setting a par.", { made: at });
+      await send("the par", async () => { const key = crypto.randomUUID(), r = await api.reviewInventoryPar(rid, at, body, version, key); checkedParSave(r, { key, code: at, version, body, profile: row.count_profile, prior }, rid); });
+    }
+  }
+  if (done.length) now = await read();
+  return { items: now.state.items, setup: now.setup, item: now.item, done };
+}

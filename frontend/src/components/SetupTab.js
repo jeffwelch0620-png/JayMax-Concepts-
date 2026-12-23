@@ -57,7 +57,9 @@ const ITEM_GROUPS = [
   { label: "catalog participation", fields: ["active", "countActive", "orderEnabled", "salesTracked"] },
 ];
 
-export function SetupTab({ items, revision = 0, persistItems, areas, persistAreas, showToast, showError = () => {}, drafts, rid, actorId, onCatalogLinked, onVerifySupplier }) {
+// tools: opened from the new menu, which has its own pages for items, pars and prep items (Jeff 2026-12-22). What's left
+// here waits for the Buying and Reports steps.
+export function SetupTab({ tools = false, items, revision = 0, persistItems, areas, persistAreas, showToast, showError = () => {}, drafts, rid, actorId, onCatalogLinked, onVerifySupplier }) {
   const [form, editForm, clearForm, , reconcileForm] = useRetainedDraft(`item:${rid}`, emptyForm(areas), drafts);
   const [editingKey, setEditingCN, clearEditing] = useRetainedDraft(`item-edit:${rid}`, null, drafts);
   const editingCN = editingKey || form.draftBase?.controlNumber || null;
@@ -200,20 +202,20 @@ export function SetupTab({ items, revision = 0, persistItems, areas, persistArea
 
   return (
     <div className="fade-slide-in" data-testid="setup-tab">
-      <PageTitle>Item Setup</PageTitle>
-      {api.catalogMappingEnabled && <SharedCatalogLink key={`catalog-${rid}`} restaurantId={rid} drafts={drafts} onLinked={onCatalogLinked} showToast={showToast} />}
+      <PageTitle>{tools ? "More setup" : "Item Setup"}</PageTitle>
+      {!tools && api.catalogMappingEnabled && <SharedCatalogLink key={`catalog-${rid}`} restaurantId={rid} drafts={drafts} onLinked={onCatalogLinked} showToast={showToast} />}
       {error && <p role="alert">{error}</p>}
       {api.actualInventoryEnabled && <NativeInventoryPosition key={`inventory-position-${rid}`} restaurantId={rid} />}
-      {api.actualInventoryEnabled && <InventoryParSetup rid={rid} actorId={actorId} drafts={drafts} onSaved={onCatalogLinked} showToast={showToast}/>}
-      {api.prepSetupEnabled && <PreparedItemSetup key={`prep-${rid}`} restaurantId={rid} />}
-      {api.prepPlanningEnabled && <PrepPlanning rid={rid} drafts={drafts} showToast={showToast}/>}
+      {!tools && api.actualInventoryEnabled && <InventoryParSetup rid={rid} actorId={actorId} drafts={drafts} onSaved={onCatalogLinked} showToast={showToast}/>}
+      {!tools && api.prepSetupEnabled && <PreparedItemSetup key={`prep-${rid}`} restaurantId={rid} />}
+      {!tools && api.prepPlanningEnabled && <PrepPlanning rid={rid} drafts={drafts} showToast={showToast}/>}
       {api.prepBatchesEnabled && <PreparedBatchLedger key={`prep-batches-${rid}`} restaurantId={rid} />}
       {api.prepObservationsEnabled && <PrepObservations key={`prep-observations-${rid}`} restaurantId={rid} />}
       {api.prepObservationsEnabled && <PrepPeriodComparison key={`prep-periods-${rid}`} restaurantId={rid} />}
       {api.prepObservationsEnabled && <PrepPeriodJournal key={`prep-journal-${rid}`} restaurantId={rid} />}
       {api.prepObservationsEnabled && <PrepOpeningStock key={`prep-openings-${rid}`} restaurantId={rid} />}
       {api.catalogMappingEnabled && !editingCN && <SupplierPriceHistory key={`supplier-prices-${rid}`} restaurantId={rid} items={items} drafts={drafts} onSaved={onCatalogLinked} showToast={showToast} />}
-      <form onSubmit={submit} className={`${cardCls} p-5 mb-6`}>
+      {!tools && <><form onSubmit={submit} className={`${cardCls} p-5 mb-6`}>
         {sharedProduct && <p>This product is shared across locations. Product and pack changes require shared catalog review; location flags, pars and supplier prices remain editable.</p>}
         <div className="flex justify-between items-center mb-4 flex-wrap gap-2">
           <SectionLabel className="mb-0">{editingCN ? `Editing ${editingCN}` : "New Item"}</SectionLabel>
@@ -319,6 +321,8 @@ export function SetupTab({ items, revision = 0, persistItems, areas, persistArea
         </div>
       </div>
 
+      </>}
+
       {api.supplierContactsEnabled ? <SupplierContacts key={`supplier-contacts-${rid}`} rid={rid} drafts={drafts} onSaved={onCatalogLinked} showToast={showToast}/> : <div className={`${cardCls} p-4 mb-6`} data-testid="vendor-emails-card">
         <SectionLabel>Supplier Order Emails</SectionLabel>
         <div className="text-[11px] text-slate-500 mb-3">Saved addresses are used as the default recipient when emailing a Purchase Order to a supplier (editable at send time).</div>
@@ -334,7 +338,7 @@ export function SetupTab({ items, revision = 0, persistItems, areas, persistArea
         </div>
       </div>}
 
-      {items.length === 0 ? <EmptyState text="No items yet — add your first one above." /> : (
+      {tools ? null : items.length === 0 ? <EmptyState text="No items yet — add your first one above." /> : (
         <>
         {reviewCount > 0 && (
           <div className="flex items-center gap-3 mb-3" data-testid="review-filter-bar">

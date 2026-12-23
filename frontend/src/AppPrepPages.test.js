@@ -19,6 +19,11 @@ jest.mock("./components/StationsPage", () => ({ StationsPage: p => <p>TEST ONLY 
 jest.mock("./components/NightCountPage", () => ({ NightCountPage: p => <p>TEST ONLY night count {p.rid} {p.initialDay}</p> }));
 jest.mock("./components/ItemCountPage", () => ({ ItemCountPage: p => <p>TEST ONLY item count {p.rid}</p> }));
 jest.mock("./components/ActualInventoryTab", () => ({ ActualInventoryTab: () => <p>TEST ONLY old counts</p> }));
+jest.mock("./components/ItemsPage", () => ({ ItemsPage: p => <p>TEST ONLY items {p.rid} {p.user.role}</p> }));
+jest.mock("./components/PrepItemsPage", () => ({ PrepItemsPage: p => <p>TEST ONLY prep items {p.rid}</p> }));
+jest.mock("./components/StaffPage", () => ({ StaffPage: p => <p>TEST ONLY staff {p.rid} {p.user.position}</p> }));
+jest.mock("./components/StoreSetupPage", () => ({ StoreSetupPage: p => <button data-testid="to-stations" onClick={() => p.onOpen("stations")}>TEST ONLY store setup {p.rid}</button> }));
+jest.mock("./components/SetupTab", () => ({ SetupTab: p => <p>TEST ONLY old setup {String(p.tools)}</p> }));
 let root, container;
 const text = () => container.textContent, find = id => container.querySelector(`[data-testid="${id}"]`), click = id => act(async () => find(id).click());
 beforeEach(() => { global.IS_REACT_ACT_ENVIRONMENT = true; useStoreState.mockImplementation((loc, session, initial) => ({ state: initial, isCurrent: () => true, refresh: jest.fn() })); root = createRoot(container = document.createElement("div")); document.body.appendChild(container); });
@@ -43,3 +48,10 @@ test("a build without counts and batches of its own leaves those two pages out, 
   api.prepObservationsEnabled = false; try { await open(gm); await click("go-daily-count"); expect(text()).toContain("TEST ONLY old prep true count"); expect(find("nav-page-stock")).toBeNull(); await click("nav-tab-counts"); expect(text()).toContain("TEST ONLY item count"); expect(find("nav-page-nightCount")).toBeNull(); } finally { api.prepObservationsEnabled = true; }
 });
 test("a staff login keeps the prep page it has", async () => { await open({ role: "staff", position: "LC-PRP", locations: ["berts"] }); expect(text()).toContain("TEST ONLY old prep false"); expect(find("nav-page-bulk")).toBeNull(); });
+test("Setup has a page each for items, prep items, staff and the store, and the rest of the old page under More setup", async () => {
+  await open({ role: "owner" }); await click("location-tab-berts"); for (const [id, page] of [["setup", "TEST ONLY items berts owner"], ["prepItems", "TEST ONLY prep items berts"], ["team", "TEST ONLY staff berts"], ["storeSetup", "TEST ONLY store setup berts"], ["setupMore", "TEST ONLY old setup true"]]) { await click(`nav-page-${id}`); expect(text()).toContain(page); }
+  await click("nav-page-storeSetup"); await click("to-stations"); expect(text()).toContain("TEST ONLY stations berts");
+});
+test("a General Manager opens items and staff, and none of the pages that change a store", async () => {
+  await open(gm); await click("nav-page-setup"); expect(text()).toContain("TEST ONLY items berts manager"); await click("nav-page-team"); expect(text()).toContain("TEST ONLY staff berts GM"); for (const id of ["prepItems", "storeSetup", "setupMore"]) expect(find(`nav-page-${id}`)).toBeNull();
+});
