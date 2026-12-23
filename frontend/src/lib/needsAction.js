@@ -76,7 +76,9 @@ export function prepDone(progress) {
   const theirs = (run?.made_for || []).flatMap(c => (c.lines || []).map(l => ({ ...l, name: `${l.name} for ${storeName(c.store_id)}` })));
   const all = run?.copy?.lines?.length ? run.copy.lines : [...(run?.own?.lines || []), ...theirs], bulk = all.length ? all : null;
   const isDone = l => DONE.includes(l.state) || nothingAsked(l);
-  const lines = bulk || (progress?.dated?.items?.length ? progress.dated.items : null);
+  // An item made on set days is on the dated list only, so it counts beside the run's lines, never twice.
+  const onRun = new Set(all.map(l => l.product_id).filter(Boolean)), dated = (progress?.dated?.items || []).filter(i => !onRun.has(i.product_id));
+  const lines = bulk ? [...bulk, ...dated] : dated.length ? dated : null;
   return lines ? { done: lines.filter(isDone).length, total: lines.length, left: lines.filter(l => !isDone(l)).map(l => l.name) } : null;
 }
 

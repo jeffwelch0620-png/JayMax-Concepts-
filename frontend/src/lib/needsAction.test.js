@@ -66,3 +66,9 @@ test("a part with nothing planned needs no list, a held Bulk list is said, and s
   const bulk = { dated: { items: [], exceptions: [ex("not_released")] }, bulk_run: { run_day: true, own: { message: null, lines: [] }, made_for } };
   expect(needsAction({ progress: { bulk } }).map(a => [a.kind, a.title, a.action.sub])).toEqual([["not_released", "The Bulk list isn't released", undefined], ["check", "Ranch for Bert's needs a look", "sheet"]]);
 });
+
+test("a set-days Bulk item on the dated list still counts beside the run, once", () => {
+  const run = { run_day: true, own: { lines: [{ product_id: "mac", name: "Mac sauce", state: "made" }] } };
+  const dated = { items: [{ product_id: "mac", name: "Mac sauce", state: "open" }, { product_id: "mar", name: "Marinara", state: "open" }] };
+  expect(prepDone({ dated, bulk_run: run })).toEqual({ done: 1, total: 2, left: ["Marinara"] });
+});
