@@ -22,9 +22,12 @@ test("a move whose answer was lost shows on the board that is read next, and isn
   await show(); server.state.lose.push("move"); await p.press(name("Sample prep lead")); await p.press("Prep"); expect(p.text()).toContain("No answer came back"); expect(at("PRP")).toContain("Sample prep lead"); expect(server.state.open.filter(o => o.staff_member_id === cid(91))).toHaveLength(1);
 });
 test("only a shift leader and up moves people, and only a kitchen manager and up picks an item's station", async () => {
-  await show({ role: "manager", position: "FOHM" }); expect(p.button(name("Sample prep lead")).disabled).toBe(true); expect(p.text()).toContain("A BOH shift leader or a kitchen manager moves people"); expect(p.text()).not.toContain("Which station makes each item");
-  await show({ role: "manager", position: "SL-BOH" }); expect(p.button(name("Sample prep lead")).disabled).toBe(false); expect(p.text()).not.toContain("Which station makes each item");
+  await show({ role: "manager", position: "FOHM" }); expect(p.button(name("Sample prep lead")).disabled).toBe(true); expect(p.text()).toContain("A BOH shift leader or a kitchen manager moves people"); expect(p.field("Station that makes Sample ranch").disabled).toBe(true);
+  await show({ role: "manager", position: "SL-BOH" }); expect(p.button(name("Sample prep lead")).disabled).toBe(false); expect(p.field("Station that makes Sample ranch").disabled).toBe(true);
   await show(gm); expect(p.text()).toContain("Which station makes each item: 1 not set"); await p.type("Station that makes Sample bar cucumbers", "SLD"); expect(server.state.defaults[cid(13)]).toBe("SLD"); expect(p.text()).not.toContain("not set1");
 });
 test("a refusal is shown with the board as it is", async () => { await show(); api.moveStation.mockRejectedValueOnce(Object.assign(new Error("x"), { response: { status: 403, data: { detail: "Accepting staff work needs a BOH Shift Leader or above" } } })); await p.press(name("Sample prep lead")); await p.press("Prep"); expect(p.text()).toContain("needs a BOH Shift Leader or above"); expect(at("PRP")).toContain("Nobody"); });
 test("a board for another store is never shown", async () => { api.stationBoard.mockResolvedValue({ ...(await server.stationBoard()), store_id: "rudds" }); await show(); expect(p.text()).toContain("another store or day"); expect(p.text()).not.toContain("Sample cook"); });
+test("someone still on from another day is put on the same station for today in one tap", async () => {
+  await show(); await p.press(name("Sample pizza cook")); await p.press("Pizza, today too"); expect(server.state.sent.slice(-2).map(([, b]) => [b.station_code, b.reason])).toEqual([[null, "shift_end"], ["PZA", "moved"]]); expect(at("PZA")).not.toContain("Still on from"); expect(p.text()).toContain("Sample pizza cook is on Pizza today.");
+});

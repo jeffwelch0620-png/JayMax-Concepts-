@@ -17,7 +17,7 @@ export function useSave(scope, kept) {
   // dropped: had it landed, the new one is refused and the page shows what was saved. Without it (recording a batch,
   // which has no revision) the kept request is always the one sent.
   async function run(id, make, send, good, what = null) {
-    setBusy(id); setError(null); last.current = null;
+    setBusy(id); setError(null); last.current = null; let sent = false;
     try {
       let a = store.get(key(id));
       if (a && what !== null && a.what !== what) { store.delete(key(id)); a = null; }
@@ -26,13 +26,14 @@ export function useSave(scope, kept) {
         if (!live.current) return null;   // the page was left before anything was sent
         a = { key: crypto.randomUUID(), ...made, what }; store.set(key(id), a);
       }
+      sent = true;
       const r = await send(a);
       if (!good(r, a)) throw new Error(UNCONFIRMED);
       store.delete(key(id));
       return r;
     } catch (e) {
       last.current = e?.response?.status || 0; if (refused(e)) store.delete(key(id));
-      if (live.current) setError({ id, text: errorText(e), refused: refused(e), status: e?.response?.status });
+      if (live.current) setError({ id, text: sent && !e?.response && (e?.request || /network error|timeout/i.test(e?.message)) ? UNCONFIRMED : errorText(e), refused: refused(e), status: e?.response?.status });
       return null;
     } finally { if (live.current) setBusy(""); }
   }

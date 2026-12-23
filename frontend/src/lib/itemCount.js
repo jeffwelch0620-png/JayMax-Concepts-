@@ -32,16 +32,41 @@ export function unitsFor(item, profiles) {
 }
 
 export function startCount({ scope, walk, profiles, recount = null, today }) {
-  const old = Object.fromEntries((recount?.lines || []).map(l => [l.item_code, l])), qty = {}, units = {}, values = {};
+  const old = Object.fromEntries((recount?.lines || []).map(l => [l.item_code, l])), qty = {}, units = {}, values = {}, notes = {};
   for (const i of scope.items) {
-    const l = old[i.item_code]; units[i.item_code] = l?.counted_quantity != null && l.base_units_per_counted_unit != null ? { unit: l.counted_unit, per: String(l.base_units_per_counted_unit) } : unitsFor(i, profiles)[0];
-    if (l?.inventory_value != null) values[i.item_code] = String(l.inventory_value);
+    // The unit it was counted in stays, also when the item wasn't finished. A saved unit with no size is matched to a known
+    // one, or left for the manager to say; it never turns into another unit.
+    const l = old[i.item_code], known = unitsFor(i, profiles), same = l && known.find(u => u.unit === l.counted_unit);
+    units[i.item_code] = !l ? known[0] : l.base_units_per_counted_unit != null ? { unit: l.counted_unit, per: String(Number(l.base_units_per_counted_unit)) } : same || { unit: l.counted_unit, per: "" };
+    // A value belongs to the amount it was given for. None on hand has none to carry.
+    if (l?.inventory_value != null && Number(l.counted_quantity) > 0) { values[i.item_code] = String(l.inventory_value); if (l.note) notes[i.item_code] = l.note; }
   }
   for (const a of walk.areas) for (const code of a.items) {
     const v = !old[code] ? null : a.code ? old[code].locations?.find(q => q.location_code === a.code)?.counted_quantity : old[code].counted_quantity;
     if (v != null) qty[boxOf(code, a.code)] = String(Number(v));
   }
-  return { date: recount?.header.count_date || today, timing: recount?.header.timing || "before_receipts", note: "", source: "", qty, units, values };
+  return { date: recount?.header.count_date || today, timing: recount?.header.timing || "before_receipts", note: "", source: "", qty, units, values, notes };
+}
+
+// A new amount or unit for an item: the value it had was for the old one, so it has to be given again.
+const without = (map, code) => { const { [code]: gone, ...rest } = map || {}; return rest; };
+export const recounted = (count, code, change) => ({ ...change, values: without(count.values, code), notes: without(count.notes, code) });
+
+// What was typed before, put on the count as it is laid out now: an item keeps its numbers where its areas are still
+// there, and an item typed with a number in an area that is gone has to be counted again. base: what the count starts on.
+// whole: the same count picked up again, so a number that was cleared stays cleared.
+export function carry(typed, base, scope, walk, whole = true) {
+  const next = { ...base, note: typed.note || base.note, source: typed.source || base.source, qty: { ...base.qty }, units: { ...base.units }, values: { ...base.values }, notes: { ...base.notes } }, lost = [];
+  for (const { item_code: code } of scope.items) {
+    const mine = Object.entries(typed.qty || {}).filter(([k, v]) => k.startsWith(`${code}|`) && (whole || clean(v) != null)), boxes = boxesOf(walk, code);
+    if (!mine.length) continue;
+    const moved = mine.length === 1 && boxes.length === 1 ? [[boxes[0], mine[0][1]]] : mine;
+    if (moved.some(([k, v]) => clean(v) != null && !boxes.includes(k))) { lost.push(code); continue; }
+    boxes.forEach(b => { delete next.qty[b]; }); moved.filter(([k]) => boxes.includes(k)).forEach(([k, v]) => { next.qty[k] = v; });
+    next.units[code] = typed.units?.[code] || base.units[code]; delete next.values[code]; delete next.notes[code];
+    if (typed.values?.[code] != null) next.values[code] = typed.values[code]; if (typed.notes?.[code]) next.notes[code] = typed.notes[code];
+  }
+  return { count: next, lost };
 }
 
 export const boxesOf = (walk, code) => walk.areas.filter(a => a.items.includes(code)).map(a => boxOf(code, a.code));
@@ -53,7 +78,8 @@ export const unitReady = u => !!u?.unit?.trim() && Number(u.per) > 0;
 export const doneIn = (area, count) => area.items.filter(c => clean(count.qty[boxOf(c, area.code)]) != null).length;
 export function progress(scope, walk, count) {
   const counted = scope.items.filter(i => totalOf(walk, count, i.item_code) != null), valued = counted.filter(i => valueOf(walk, count, i.item_code) != null);
-  return { total: scope.items.length, counted: counted.length, valued: valued.length, open: scope.items.filter(i => !counted.includes(i)), priced: counted.filter(i => !zero(totalOf(walk, count, i.item_code))) };
+  return { total: scope.items.length, counted: counted.length, valued: valued.length, open: scope.items.filter(i => !counted.includes(i)), priced: counted.filter(i => !zero(totalOf(walk, count, i.item_code))),
+    unsourced: counted.some(i => !zero(totalOf(walk, count, i.item_code)) && !count.notes?.[i.item_code]) };
 }
 const cents = v => { const [w, f = ""] = String(v).split("."); return Number(w) * 100 + Number(f.padEnd(2, "0")); };
 export const moneyTotal = (scope, walk, count) => (scope.items.reduce((n, i) => { const v = valueOf(walk, count, i.item_code); return v == null ? n : n + cents(v); }, 0) / 100).toLocaleString("en-US", { style: "currency", currency: "USD" });
@@ -62,8 +88,8 @@ export const moneyTotal = (scope, walk, count) => (scope.items.reduce((n, i) => 
 export function countBody({ scope, walk, count, by, checked, recount = null }) {
   return { scope_id: scope.header.id, count_date: count.date, timing: count.timing, note: [`Counted by ${by}`, count.note.trim()].filter(Boolean).join(". "), corrects_snapshot_id: recount?.header.id || null,
     ...(walk.layoutId ? { layout_id: walk.layoutId } : {}), lines: scope.items.map(i => {
-      const code = i.item_code, total = totalOf(walk, count, code), value = valueOf(walk, count, code), unit = count.units[code], source = count.source.trim() || (zero(total) ? "None on hand" : "");
-      return { item_code: code, counted_quantity: walk.layoutId ? null : total, counted_unit: unit.unit.trim() || i.base_unit, base_units_per_counted_unit: total == null ? null : clean(unit.per), inventory_value: value,
+      const code = i.item_code, total = totalOf(walk, count, code), value = valueOf(walk, count, code), unit = count.units[code], source = count.notes?.[code] || count.source.trim() || (zero(total) ? "None on hand" : "");
+      return { item_code: code, counted_quantity: walk.layoutId ? null : total, counted_unit: unit.unit.trim() || i.base_unit, base_units_per_counted_unit: unitReady(unit) ? clean(unit.per) : null, inventory_value: value,
         confirmed: checked && total != null && value != null && !!source, note: source,
         ...(walk.layoutId ? { locations: walk.areas.filter(a => a.items.includes(code)).map(a => ({ location_code: a.code, counted_quantity: clean(count.qty[boxOf(code, a.code)]) })) } : {}) };
     }) };
@@ -77,11 +103,11 @@ export function lockedIds(closed, handoffs) {
   return ids;
 }
 
-// A count that isn't saved yet, kept on this device as it is typed: for the same login, store, item list and walk
-// order, for a day and a half.
+// A count that isn't saved yet, kept on this device as it is typed: one new count for each login and store, and one for
+// each count being finished or counted again, for a day and a half.
 const PREFIX = "jm.itemCount.v1|", MAX_AGE = 36 * 60 * 60 * 1000;
-export function keptCount({ rid, owner, scopeId, layoutId, recountId = "new" }) {
-  const key = owner ? `${PREFIX}${rid}|${owner}|${scopeId}|${layoutId || "none"}|${recountId}` : null, parse = raw => { try { const d = JSON.parse(raw); return d?.count && Date.now() - Number(d.savedAt) < MAX_AGE ? d : null; } catch { return null; } };
+export function keptCount({ rid, owner, recountId = "new" }) {
+  const key = owner ? `${PREFIX}${rid}|${owner}|${recountId}` : null, parse = raw => { try { const d = JSON.parse(raw); return d?.count && Date.now() - Number(d.savedAt) < MAX_AGE ? d : null; } catch { return null; } };
   const store = fn => { try { return key ? fn(window.localStorage) : null; } catch { return null; } };   // private mode: kept on the page only
   store(s => { for (let i = s.length - 1; i >= 0; i -= 1) { const k = s.key(i); if (k?.startsWith(PREFIX) && !parse(s.getItem(k))) s.removeItem(k); } });
   return { read: () => store(s => parse(s.getItem(key)))?.count || null, write: count => store(s => s.setItem(key, JSON.stringify({ savedAt: Date.now(), count }))), clear: () => store(s => s.removeItem(key)) };

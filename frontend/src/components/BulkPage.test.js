@@ -28,7 +28,7 @@ test("an amount reads in its own container, or its base unit without one", () =>
 
 test("the count shows what it asks for and goes once, with the amounts shown", async () => {
   await render(); expect(text()).toContain("Par 4 bucket, have 1 bucket"); expect(text()).toContain("3 bucket"); expect(text()).toContain("1 more item has enough on hand.");
-  api.sendBulkRequest.mockRejectedValueOnce(new Error("Network Error")); await press("Send to Rudd's"); expect(text()).toContain("Network Error"); await press("Send the same again");
+  api.sendBulkRequest.mockRejectedValueOnce(new Error("Network Error")); await press("Send to Rudd's"); expect(text()).toContain("This wasn't confirmed"); await press("Send the same again");
   const [a, b] = api.sendBulkRequest.mock.calls; expect(a[1]).toEqual({ request: expect.objectContaining({ run_date: run, kind: "scheduled", count_event_id: "count-1" }), expected_review_hash: "hash", reviewed: true }); expect(b).toEqual(a);
 });
 

@@ -5,7 +5,7 @@ import { canonicalStoreId } from "../lib/purchaseContract";
 import { BULK_MADE_AT } from "../lib/prepTracks";
 import { partName } from "../lib/needsAction";
 import { asDate, clock, isAmount, short } from "../lib/prepList";
-import { batchText, fixedBatch, heldBecause, madeDays, stockRows, weighed } from "../lib/stock";
+import { batchText, fixWith, fixedBatch, heldBecause, madeDays, onAList, stockRows, weighed } from "../lib/stock";
 import { errorText, useSave } from "../lib/useSave";
 import { Stepper, alt, box, card, go } from "./BulkPrepSheetNew";
 
@@ -19,47 +19,50 @@ const back = (iso, days) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDa
 export const WRONG_AMOUNT = ["Typed the wrong amount", "Counted it again"], TAKE_BACK = ["Recorded twice", "Wrong item", "It was never made"];
 
 export function StockPage({ rid, onOpen, drafts }) {
-  const store = canonicalStoreId(rid), [data, setData] = useState(null), [error, setError] = useState(""), [epoch, setEpoch] = useState(0), [flow, setFlow] = useState("all"), [find, setFind] = useState(""), [older, setOlder] = useState(false), [open, setOpen] = useState(null), [said, setSaid] = useState(null);
+  const store = canonicalStoreId(rid), [data, setData] = useState(null), [error, setError] = useState(""), [epoch, setEpoch] = useState(0), [flow, setFlow] = useState("all"), [find, setFind] = useState(""), [older, setOlder] = useState(false), [open, setOpen] = useState(null), [said, setSaid] = useState(null), [locked, setLocked] = useState(false);
   const refresh = () => setEpoch(n => n + 1);
   useEffect(() => {
     let live = true; setError("");
     // Deliveries only add a line to what is shown, so a failed read of them is said and never hides the rest.
-    const bulk = BULK_MADE_AT[rid] ? api.bulkSupply(rid, back(todayISO(), 14)).then(d => { if (d?.store_id !== store) throw new Error("other store"); return d.requests; }).catch(() => null) : Promise.resolve([]);
-    Promise.all([api.nativePrepObservationSetup(rid), api.nativePrepBatchSetup(rid), bulk]).then(([setup, batches, requests]) => { if (live) setData({ setup, batches, requests }); }).catch(e => live && setError(errorText(e)));
+    const bulk = BULK_MADE_AT[rid] ? api.bulkSupply(rid, back(todayISO(), 35)).then(d => { if (d?.store_id !== store) throw new Error("other store"); return d.requests; }).catch(() => null) : Promise.resolve([]);
+    Promise.all([api.nativePrepObservationSetup(rid), api.nativePrepBatchSetup(rid), bulk]).then(([setup, batches, requests]) => {
+      // A fix whose answer was lost but that did land is on the record now, so its kept request is done with.
+      for (const k of drafts ? [...drafts.keys()] : []) if (String(k).startsWith(`save:batch-fix:${rid}:`) && batches.events.some(e => e.request_key === drafts.get(k)?.key)) drafts.delete(k);
+      if (live) setData({ setup, batches, requests }); }).catch(e => live && setError(errorText(e)));
     return () => { live = false; };
-  }, [rid, store, epoch]);
+  }, [rid, store, epoch, drafts]);
   const rows = data ? stockRows(data.setup, data.batches.events, data.requests || [], store) : [], flows = [...new Set(rows.map(r => r.track).filter(Boolean))];
   const match = r => (flow === "all" || r.track === flow) && r.name.toLowerCase().includes(find.trim().toLowerCase()), shown = rows.filter(match);
   const made = data ? madeDays(data.batches.events, data.setup.products, todayISO(), older) : { days: [], older: 0 }, listed = new Set(shown.map(r => r.id));
   const days = made.days.map(d => ({ ...d, made: flow === "all" && !find.trim() ? d.made : d.made.filter(m => listed.has(m.event.product_id)) })).filter(d => d.made.length);
   return <div className="space-y-4" data-testid="stock-page">
     <div className="flex flex-wrap justify-between items-end gap-3"><div><h1 className="font-display text-3xl font-bold text-jm-ink-strong">Stock and batches</h1><p className="text-base text-jm-ink-2">What was counted, what was made, and how to correct it.</p></div>
-      <button type="button" className={alt} onClick={() => { setSaid(null); refresh(); }}>Refresh</button></div>
-    {error && <div role="alert" className={`${bad} flex flex-wrap justify-between items-center gap-3`}><span>Couldn't read the stock: {error}</span><button type="button" className={alt} onClick={refresh}>Try again</button></div>}
+      <button type="button" className={alt} disabled={locked} onClick={() => { setSaid(null); refresh(); }}>Refresh</button></div>
+    {error && <div role="alert" className={`${bad} flex flex-wrap justify-between items-center gap-3`}><span>Couldn't read the stock: {error}.{data ? " What's below may be out of date." : ""}</span><button type="button" className={alt} onClick={refresh}>Try again</button></div>}
     {said && <div role="status" className="rounded-xl bg-jm-ok-soft text-jm-ok font-semibold p-3 text-base flex flex-wrap justify-between items-center gap-3"><span>{said.text}</span>{said.day && onOpen && <button type="button" className={alt} onClick={() => onOpen({ day: said.day, track: said.track, ...(said.track === "bulk" ? { sub: "list" } : {}) })}>Open that prep list</button>}</div>}
     {!data ? !error && <p role="status">Loading the stock…</p> : <>
-      <div className="flex flex-wrap gap-2 items-center"><input aria-label="Find an item" placeholder="Find an item" className={`${box} min-h-[52px] flex-1 min-w-[200px]`} value={find} onChange={e => setFind(e.target.value)} />
-        {flows.length > 1 && <span className="flex flex-wrap gap-2" role="group" aria-label="Which prep">{["all", ...flows].map(f => <button type="button" key={f} aria-pressed={flow === f} className={`${alt} ${flow === f ? "!border-jm-accent !bg-jm-accent-soft" : ""}`} onClick={() => setFlow(f)}>{f === "all" ? "All" : partName(f)}</button>)}</span>}</div>
+      <div className="flex flex-wrap gap-2 items-center"><input aria-label="Find an item" placeholder="Find an item" className={`${box} min-h-[52px] flex-1 min-w-[200px]`} value={find} disabled={locked} onChange={e => setFind(e.target.value)} />
+        {flows.length > 1 && <span className="flex flex-wrap gap-2" role="group" aria-label="Which prep">{["all", ...flows].map(f => <button type="button" key={f} disabled={locked} aria-pressed={flow === f} className={`${alt} ${flow === f ? "!border-jm-accent !bg-jm-accent-soft" : ""}`} onClick={() => setFlow(f)}>{f === "all" ? "All" : partName(f)}</button>)}</span>}</div>
       <section className={card + " p-5"} aria-label="On hand"><h2 className={h2}>On hand</h2>
         <p className="text-base text-jm-ink-2">The last count, and what was recorded after it. What's been used since isn't taken off.</p>
         {data.requests === null && <p role="alert" className={`${note} mt-2`}>Couldn't read the Bulk deliveries, so anything that came in since the count isn't shown.</p>}
         {!shown.length && <p className="text-base mt-2">No item matches.</p>}
         {shown.map(r => <div key={r.id} className="border-t border-jm-line mt-3 pt-3 flex flex-wrap justify-between items-center gap-3" data-testid="stock-row"><span className="text-base"><b className="block text-lg text-jm-ink-strong">{r.name}</b>
           {r.counted ? `Counted ${when(r.at)}` : "Not counted yet"}{r.made ? `. ${r.made} made since` : ""}{r.came ? `. ${r.came} came in since` : ""}</span>
-          <span className="text-right"><b className={`block text-2xl ${r.counted ? "text-jm-ink-strong" : "text-jm-warn"}`}>{r.counted || "No count"}</b>{r.par && <span className="text-base text-jm-ink-2">Par {r.par}</span>}</span></div>)}</section>
+          <span className="text-right"><b className={`block text-2xl ${r.counted ? "text-jm-ink-strong" : "text-jm-warn"}`}>{r.counted || "No count"}</b>{r.par && <span className="text-base text-jm-ink-2">Highest par {r.par}</span>}</span></div>)}</section>
       <section className={card + " p-5"} aria-label="What was made"><h2 className={h2}>What was made</h2>
         {!days.length && <p className="text-base mt-2">{older ? "Nothing is recorded." : "Nothing recorded in the last two weeks."}</p>}
         {days.map(d => <div key={d.day} className="mt-4"><h3 className="text-lg font-bold text-jm-ink-strong">{dayText(d.day)}</h3>
           {d.made.map(({ event: e, name }) => { const gone = e.kind === "void"; return <div key={e.id} className="border-t border-jm-line mt-2 pt-2" data-testid="made-row"><div className="flex flex-wrap justify-between items-center gap-3">
             <span className="text-base"><b className="block text-lg text-jm-ink-strong">{name}</b>{gone ? <b className="text-jm-ink-2">Taken back: {e.reason}</b> : <>{batchText(e)}, {clock(e.performed_at)}{e.kind === "replacement" ? <b className="text-jm-warn"> Corrected: {e.reason}</b> : ""}</>}</span>
-            {!gone && <button type="button" className={alt} aria-label={`Fix ${name}, ${batchText(e)}, ${dayText(d.day)}`} aria-expanded={open === e.id} onClick={() => { setSaid(null); setOpen(open === e.id ? null : e.id); }}>Fix it</button>}</div>
-            {open === e.id && !gone && <Fix key={e.id} rid={rid} event={e} name={name} recipes={data.batches.recipes} drafts={drafts} onClose={() => setOpen(null)} onStale={refresh}
-              onSaved={(text, onList) => { setOpen(null); setSaid({ text: onList ? `${text} It was on the prep list for ${dayText(e.business_date)}, which now asks you to confirm the change.` : text, ...(onList ? { day: e.business_date, track: data.setup.tracks?.[e.product_id] || "daily" } : {}) }); refresh(); }} />}</div>; })}</div>)}
-        {!older && made.older > 0 && <button type="button" className={`${alt} mt-4`} onClick={() => setOlder(true)}>Show {made.older} older</button>}</section></>}
+            {!gone && <button type="button" className={alt} aria-label={`Fix ${name}, ${batchText(e)}, ${dayText(d.day)}`} aria-expanded={open === e.id} disabled={locked} onClick={() => { setSaid(null); setOpen(open === e.id ? null : e.id); }}>Fix it</button>}{gone && <Earlier rid={rid} event={e} />}</div>
+            {open === e.id && !gone && <Fix key={e.id} rid={rid} event={e} name={name} recipes={data.batches.recipes} products={data.setup.products} onBusy={setLocked} drafts={drafts} onClose={() => setOpen(null)} onStale={refresh}
+              onSaved={(text, onList) => { setOpen(null); setSaid({ text: onList ? `${text} It was on the prep list for ${dayText(e.business_date)}, which now asks you to confirm the change.` : text, ...(onList ? { day: e.business_date, track: data.setup.tracks?.[e.product_id] || (data.setup.tracks ? "bulk" : "daily") } : {}) }); refresh(); }} />}</div>; })}</div>)}
+        {!older && made.older > 0 && <button type="button" className={`${alt} mt-4`} disabled={locked} onClick={() => setOlder(true)}>Show {made.older} older</button>}</section></>}
   </div>;
 }
 
-function Fix({ rid, event, name, recipes, drafts, onClose, onStale, onSaved }) {
+function Fix({ rid, event, name, recipes, products, drafts, onBusy, onClose, onStale, onSaved }) {
   const store = canonicalStoreId(rid), [review, setReview] = useState(null), [error, setError] = useState(""), [again, setAgain] = useState(0), [way, setWay] = useState(null), save = useSave(`batch-fix:${rid}`, drafts);
   const was = event.review_snapshot?.batch?.output_quantity, unit = event.review_snapshot?.outputUnit || event.base_unit, [amount, setAmount] = useState(() => was == null ? "" : short(was)), [reason, setReason] = useState("");
   useEffect(() => {
@@ -67,13 +70,15 @@ function Fix({ rid, event, name, recipes, drafts, onClose, onStale, onSaved }) {
     Promise.resolve().then(() => api.nativePrepCorrectionReview(rid, event.id)).then(r => { if (r?.store_id !== store || r.selectedEventId !== event.id) throw new Error("That answer was for another batch."); if (live) setReview(r); }).catch(e => live && setError(errorText(e)));
     return () => { live = false; };
   }, [rid, store, event.id, again]);
-  const recipe = recipes.find(r => r.id === event.recipe_version_id), canFix = !!recipe && !recipe.reviewNeeded && was != null, ok = way === "void" ? !!reason.trim() : isAmount(amount) && Number(amount) > 0 && Number(amount) !== Number(was) && !!reason.trim();
-  const id = `fix:${event.id}`, onList = !!review?.taskLinks?.length, closed = (review?.savedPeriods || []).some(p => !p.reopened);
+  const fix = fixWith(event, recipes), canFix = !!fix, ok = way === "void" ? !!reason.trim() : isAmount(amount) && Number(amount) > 0 && amount !== short(was) && Number(amount) !== Number(was) && !!reason.trim();
+  const id = `fix:${event.id}`, onList = onAList(review, event), closed = (review?.savedPeriods || []).some(p => !p.reopened);
   async function send() {
+    onBusy(true);   // nothing else on the page moves while this is on its way, so its answer is always shown
     const change = way === "void" ? { kind: "void", reason: reason.trim(), replacement: null } : { kind: "replacement", reason: reason.trim(), replacement: fixedBatch(event, recipes, String(amount).trim()) };
     const r = await save.run(id, async () => { const p = await api.previewNativePrepBatchChange(rid, event.id, change); return { body: { change, expected_review_hash: p.reviewHash, reviewed: true } }; },
       a => api.saveNativePrepBatchChange(rid, event.id, a.body, a.key), (x, a) => x?.event?.store_id === store && x.event.predecessor_id === event.id && x.event.kind === a.body.change.kind, JSON.stringify([change.kind, change.reason, change.replacement?.output_quantity ?? null]));
     if (!save.isLive()) return;
+    onBusy(false);
     if (r) onSaved(way === "void" ? `${name}: ${batchText(event)} taken back.` : `${name} is now ${short(amount)} ${unit} instead of ${short(was)}.`, onList);
     else if (save.status() === 409) setAgain(n => n + 1);
   }
@@ -81,15 +86,16 @@ function Fix({ rid, event, name, recipes, drafts, onClose, onStale, onSaved }) {
   return <div className="mt-3 rounded-xl bg-jm-surface-2 p-4 space-y-3" aria-label={`Fix ${name}`}>
     {error ? <div role="alert" className={`${bad} flex flex-wrap justify-between items-center gap-3`}><span>Couldn't check what this is tied to: {error}</span><button type="button" className={alt} onClick={() => setAgain(n => n + 1)}>Try again</button></div>
       : !review ? <p role="status">Checking what this is tied to…</p>
-        : review.gate.status !== "eligible_for_preview" ? <p role="alert" className={note}>{heldBecause(review)}</p> : <>
+        : review.gate.status !== "eligible_for_preview" ? <p role="alert" className={note}>{heldBecause(review, event, products)}</p> : <>
           <div className="flex flex-wrap gap-2" role="group" aria-label="What was wrong"><button type="button" aria-pressed={way === "replacement"} disabled={!canFix || !!save.busy} className={`${alt} ${way === "replacement" ? "!border-jm-accent !bg-jm-accent-soft" : ""}`} onClick={() => pick("replacement")}>The amount is wrong</button>
             <button type="button" aria-pressed={way === "void"} disabled={!!save.busy} className={`${alt} ${way === "void" ? "!border-jm-accent !bg-jm-accent-soft" : ""}`} onClick={() => pick("void")}>It shouldn't be here</button></div>
-          {!canFix && <p className={note}>This item's recipe changed after this was recorded, so its amount can't be corrected. Take it back, then record it again.</p>}
+          {!canFix && <p className={note}>This item's recipe is waiting for a review, so the amount can't be corrected yet. An owner reviews it under Setup, Items and pars.</p>}
           {way === "replacement" && <><div className="flex flex-wrap items-center gap-3"><b className="text-base">How much was really made?</b><Stepper value={amount} by={1} name={`${name} really made`} disabled={!!save.busy} onChange={v => { save.clear(); setAmount(v); }} /><span className="text-base">{unit}</span></div>
-            <p className="text-base text-jm-ink-2">Recorded as {short(was)} {unit}. {weighed(event) ? "Ingredients that were weighed stay as they were; the rest follow the recipe." : "Its ingredients follow the recipe."}</p></>}
+            <p className="text-base text-jm-ink-2">Recorded as {short(was)} {unit}. {!fix.same ? "The recipe changed after this was recorded, so its ingredients follow the recipe as it is now." : weighed(event) ? "Ingredients that were weighed stay as they were; the rest follow the recipe." : "Its ingredients follow the recipe."}</p></>}
           {way && <fieldset disabled={!!save.busy} className="space-y-2"><legend className="text-base font-semibold text-jm-ink">Why?</legend>
             <div className="flex flex-wrap gap-2">{(way === "void" ? TAKE_BACK : WRONG_AMOUNT).map(t => <button type="button" key={t} aria-pressed={reason === t} className={`${alt} ${reason === t ? "!border-jm-accent !bg-jm-accent-soft" : ""}`} onClick={() => setReason(t)}>{t}</button>)}</div>
             <input aria-label="Another reason" placeholder="Or type why" className={`${box} w-full min-h-[52px]`} maxLength={500} value={[...TAKE_BACK, ...WRONG_AMOUNT].includes(reason) ? "" : reason} onChange={e => setReason(e.target.value)} /></fieldset>}
+          {way === "void" && onList && !canFix && <p className={note}>It's on a prep list, and it can't be recorded there again until the recipe is reviewed.</p>}
           {way && closed && <p className={note}>A saved prep report covers this day. It keeps its old numbers.</p>}
           {way && <button type="button" className={go} disabled={!!save.busy || !ok} onClick={send}>{save.busy ? "Saving…" : way === "void" ? `Take back ${batchText(event)}` : `Save ${isAmount(amount) ? short(amount) : ""} ${unit}`}</button>}</>}
     {save.error?.id === id && <p role="alert" className={bad}>{save.error.text}</p>}

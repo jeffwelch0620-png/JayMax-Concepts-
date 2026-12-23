@@ -26,7 +26,7 @@ const small = "min-h-[48px] rounded-xl px-4 text-base font-semibold bg-jm-surfac
 const box = "w-full rounded-xl border border-jm-line-strong bg-jm-field text-jm-ink-strong text-base p-3";
 const flat = map => Object.fromEntries(Object.entries(map).filter(([, v]) => v === true));
 
-export function NightCountPart({ rid, setup, flow, by, scope, active, wasSaved, onPreview, onSave, onProgress, onNext, nextLabel, now, later = false }) {
+export function NightCountPart({ rid, setup, flow, by, scope, active, wasSaved, onPreview, onSave, onProgress, onNext, nextLabel, now, later = false, manager = false, held = null }) {
   const timezone = setup.policy?.timezone_name || DEFAULT_TIMEZONE;
   const clock = () => now?.() || new Date();
   const count = useMemo(() => buildCount({ code: STORE_CODES[rid], flow, setup }), [rid, flow, setup]);
@@ -73,6 +73,10 @@ export function NightCountPart({ rid, setup, flow, by, scope, active, wasSaved, 
 
   const here = boxes.find(b => b.key === current) || null, line = here ? lineOf(here.id) : null, unit = here ? unitOf(line, entries, here) : null, mode = unitKeys(unit?.source_unit);
   const area = noPlace ? NO_PLACE : here?.area || areas[0];
+  // held: the App's store for saves not confirmed yet, so one whose answer was lost is still there after another page was
+  // opened. Saving the same numbers again repeats it and never makes a second count.
+  const own = useRef(new Map()), sent = held || own.current, heldAs = `save:night-count:${rid}:${flow || "store"}`;
+  const hold = a => { attempt.current = a; if (a) sent.set(heldAs, { ...a, snapshot }); else sent.delete(heldAs); };
   const changed = () => { attempt.current = null; setError(""); setAsk(null); };
   const edit = fn => { changed(); setEntries(fn); };
   function pick(key) { changed(); setNoPlace(null); setCurrent(key); setFresh(true); setView("count"); }
@@ -121,21 +125,22 @@ export function NightCountPart({ rid, setup, flow, by, scope, active, wasSaved, 
     setError("");
     if (left.length) { setMissed(true); const l = left[0], open = l.boxes.find(b => !answered(l, entries, b)); if (open) pick(open.key); else { setNoPlace(l.id); setView("count"); } return; }
     if (toCheck.length) { check(toCheck[0]); return; }
-    if (!counted) { setError(`At least one item needs a number before this can be saved.${later ? "" : " Tell a manager if nothing can be counted tonight."}`); return; }
+    if (!counted) { setError(`At least one item needs a number before this can be saved.${later || manager ? "" : " Tell a manager if nothing can be counted tonight."}`); return; }
     setBusy(true);
     try {
       // The same tap checks the totals with the server and saves them. A lost reply is retried with
       // exactly the same count and key, so a second tap never makes a second count.
+      if (!attempt.current && sent.get(heldAs)?.snapshot === snapshot) attempt.current = sent.get(heldAs);
       if (!attempt.current) {
         const body = toBody({ count, entries, timezone, now: clock(), by, extras: { oldest, low, thrown, notes, ...(later ? { what: "Counted the next morning" } : {}) } });
         if (body.note.length > (later ? 1500 : 2000)) throw new Error(`Shorten the thrown out and notes boxes; together they can hold about ${later ? "1,400" : "1,900"} characters.`);
         const checked = await onPreview(body);
-        attempt.current = { key: crypto.randomUUID(), body: { body, expected_review_hash: checked.reviewHash, reviewed: true } };
+        hold({ key: crypto.randomUUID(), body: { body, expected_review_hash: checked.reviewHash, reviewed: true } });
       }
       const r = await onSave(attempt.current.body, attempt.current.key);
       if (!r?.event?.id) throw new Error("The save wasn't confirmed. Tap Save again; it can't be counted twice.");
-      draft?.clear(); setSavedAs(snapshot); setSaved({ at: clock(), counted, cant: cant.map(l => l.name) }); attempt.current = null;
-    } catch (e) { if ([409, 422].includes(e?.response?.status)) attempt.current = null; setError(detail(e)); }
+      draft?.clear(); setSavedAs(snapshot); setSaved({ at: clock(), counted, cant: cant.map(l => l.name) }); hold(null);
+    } catch (e) { if ([409, 422].includes(e?.response?.status)) hold(null); setError(detail(e)); }
     finally { setBusy(false); }
   }
 
@@ -182,13 +187,13 @@ export function NightCountPart({ rid, setup, flow, by, scope, active, wasSaved, 
   const about = noPlace ? lineOf(noPlace) : line;
   const base = n => `${round(n)}${about?.baseUnit ? ` ${about.baseUnit}` : ""}`;
   const padView = !about ? null : noPlace || ask === "cant" ? <div className="space-y-2">
-      <div className="rounded-xl bg-jm-warn-soft p-4"><b className="block text-xl text-jm-ink-strong">Why can't you count {about.name}?</b><p className="text-base">{noPlace ? "It isn't set up on the count yet. Tell a manager so it can be fixed." : "The prep sheet will say to check it first."}</p></div>
+      <div className="rounded-xl bg-jm-warn-soft p-4"><b className="block text-xl text-jm-ink-strong">Why can't you count {about.name}?</b><p className="text-base">{noPlace ? manager ? "It has no count area yet. Add it to one under Count areas and paper copy." : "It isn't set up on the count yet. Tell a manager so it can be fixed." : "The prep sheet will say to check it first."}</p></div>
       {Object.entries(REASONS).map(([k, t]) => <button type="button" key={k} className={plain} onClick={() => cantCount(k)}>{t}</button>)}
       {!noPlace && <button type="button" className={plain} onClick={() => setAsk(null)}>Go back</button>}
     </div>
     : ask ? <div className="space-y-2">
       <div className="rounded-xl bg-jm-warn-soft p-4" role="alert">{ask.kind === "unit"
-        ? <><b className="block text-xl text-jm-ink-strong">{amountText(entries, ask.box.key)} full {ask.unit} on the line?</b><p className="text-base">{hasUnit(about.profiles, about.sheet?.panUnits || []) ? "Pans are counted as pans. Pick pans below the number if that's what you counted." : "This item's pan isn't set up yet. If you counted pans, tap Change it, then Can't count, and tell a manager."}</p></>
+        ? <><b className="block text-xl text-jm-ink-strong">{amountText(entries, ask.box.key)} full {ask.unit} on the line?</b><p className="text-base">{hasUnit(about.profiles, about.sheet?.panUnits || []) ? "Pans are counted as pans. Pick pans below the number if that's what you counted." : "This item's pan isn't set up yet. If you counted pans, tap Change it, then Can't count" + (manager ? "." : ", and tell a manager.")}</p></>
         : ask.kind === "last" ? <><b className="block text-xl text-jm-ink-strong">{about.name} comes to {base(ask.total)}. The last count was {base(ask.compare)}.</b><p className="text-base">That's {ask.total < ask.compare / 2 ? "less than half" : "more than double"}. Take a second look.</p></>
         : <><b className="block text-xl text-jm-ink-strong">{about.name} comes to {base(ask.total)}. Par is {base(ask.compare)}.</b><p className="text-base">That's more than double par. Take a second look.</p></>}
         <p className="text-base mt-1">{amounts(about)}</p></div>
@@ -199,7 +204,7 @@ export function NightCountPart({ rid, setup, flow, by, scope, active, wasSaved, 
       <div className="mb-1"><b className="block text-lg leading-tight text-jm-ink-strong">{line.name}</b><span className="text-base text-jm-ink-2">{here.label}</span></div>
       <b className="block text-xl text-jm-ink-strong">What is it in?</b>
       {line.profiles.map(u => { const size = Number(u.base_units_per_source_unit); return <button type="button" key={u.id} className={plain} aria-label={`Count in ${u.source_unit}`} onClick={() => changeUnit(u.id)}>{u.source_unit}{size > 0 && size !== 1 && line.baseUnit ? ` (${round(size)} ${line.baseUnit})` : ""}</button>; })}
-      <p className="text-base text-jm-ink-2">Not listed? Don't pick a different size. Tap Can't count and tell a manager.</p>
+      <p className="text-base text-jm-ink-2">Not listed? Don't pick a different size. Tap Can't count{manager ? ". An owner adds the size under Setup, Items and pars." : " and tell a manager."}</p>
       <button type="button" className={plain} onClick={() => setAsk("cant")}>Can't count</button>
       <button type="button" className={plain} onClick={() => advance()}>Skip for now</button>
     </div>
@@ -266,7 +271,7 @@ export function NightCountPart({ rid, setup, flow, by, scope, active, wasSaved, 
 }
 
 // manager: a manager's own login counts, through the manager's routes; a closer's name and PIN has its own.
-export function NightCount({ rid, now, manager = false }) {
+export function NightCount({ rid, now, manager = false, held = null }) {
   const [owner] = useState(() => draftOwner(!manager)), [by] = useState(() => manager ? api.currentSession?.()?.user?.name || "the signed-in manager" : api.currentStaffSession?.()?.name || "the signed-in closer");
   const read = () => manager ? api.nativePrepObservationSetup(rid) : api.staffNightCountSetup(rid);
   const onPreview = b => manager ? api.previewNativePrepObservation(rid, "count", b) : api.staffNightCountPreview(rid, b), onSave = (b, k) => manager ? api.saveNativePrepObservation(rid, "count", b, k) : api.staffNightCountSave(rid, b, k);
@@ -299,7 +304,7 @@ export function NightCount({ rid, now, manager = false }) {
       {late && <p role="alert" className="rounded-xl bg-jm-warn-soft text-jm-warn font-semibold p-3 mt-3">It's past midnight, so a count saved now is dated {today}. This morning's prep sheet reads the day before.{manager ? "" : " Tell a manager you saved it late."}</p>}
     </div>
     {parts.map((p, i) => <NightCountPart key={`${setup.zoneLayout.header.id}:${p.flow || "store"}`} rid={rid} setup={setup} flow={p.flow} by={by} scope={owner ? { rid, owner } : null} active={open === i} wasSaved={p.before} now={now}
-      onPreview={onPreview} onSave={onSave}
+      onPreview={onPreview} onSave={onSave} manager={manager} held={held}
       onProgress={x => setProgress(all => ({ ...all, [i]: x }))}
       onNext={next(i) === undefined ? null : () => setOpen(next(i))} nextLabel={next(i) === undefined ? "" : `Next: ${parts[next(i)].name} count`} />)}
   </div>;

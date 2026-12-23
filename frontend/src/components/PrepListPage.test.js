@@ -72,13 +72,13 @@ test("a list that changed behind the page is refused, shown again, and keeps the
 });
 
 test("a save the server never answered is repeated with the same key", async () => {
-  await render(); api.savePrepDayDraft.mockRejectedValueOnce(new Error("Network Error")); await press("Release to the kitchen"); expect(text()).toContain("Network Error");
+  await render(); api.savePrepDayDraft.mockRejectedValueOnce(new Error("Network Error")); await press("Release to the kitchen"); expect(text()).toContain("This wasn't confirmed");
   await press("Release to the kitchen"); const [a, b] = api.savePrepDayDraft.mock.calls; expect(b[4]).toBe(a[4]); expect(b[2]).toEqual(a[2]); expect(server.state.phase).toBe("released");
 });
 
 test("a change made after an unanswered save is what the kitchen gets", async () => {
   for (const landed of [false, true]) {
-    serve(); drafts = new Map(); await render(`c${landed}`); if (landed) server.state.lose.push("savePrepDayDraft"); else api.savePrepDayDraft.mockRejectedValueOnce(new Error("Network Error")); await press("Release to the kitchen"); expect(text()).toContain("Network Error"); expect(server.state.phase).toBe("draft");
+    serve(); drafts = new Map(); await render(`c${landed}`); if (landed) server.state.lose.push("savePrepDayDraft"); else api.savePrepDayDraft.mockRejectedValueOnce(new Error("Network Error")); await press("Release to the kitchen"); expect(text()).toContain("This wasn't confirmed"); expect(server.state.phase).toBe("draft");
     await press("Change Coleslaw"); await type("Coleslaw to make", "10"); await press("Busier than usual"); await press("Use this amount"); await press("Release to the kitchen");
     expect(server.state.phase).toBe("released"); expect(server.tasks()[0].planned_quantity).toBe("10");
   }
