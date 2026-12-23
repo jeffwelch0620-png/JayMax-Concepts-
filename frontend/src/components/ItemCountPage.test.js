@@ -93,3 +93,8 @@ test("one of an item's two areas never becomes its whole total when the areas ch
   const scope = { items: [{ item_code: "cheese", base_unit: "lb" }] }, two = { areas: [{ code: "a", items: ["cheese"] }, { code: "b", items: ["cheese"] }] }, one = { areas: [{ code: "c", items: ["cheese"] }] }, start = walk => startCount({ scope, walk, profiles: [], today: day });
   expect(carry({ ...start(two), qty: { "cheese|a": "2" } }, start(one), scope, one)).toMatchObject({ lost: ["cheese"], count: { qty: {} } }); expect(carry({ ...start(one), qty: { "cheese|c": "2" } }, start({ areas: [{ code: "d", items: ["cheese"] }] }), scope, { areas: [{ code: "d", items: ["cheese"] }] })).toMatchObject({ lost: [], count: { qty: { "cheese|d": "2" } } });
 });
+test("a number cleared by another unit doesn't come back in that unit after leaving, and its notice stays", async () => {
+  await show(); await p.press("Start the count"); await p.press("Freezer0 of 2"); await fill("Freezer", { "Sample shredded cheese": "2", "Sample fries": "1" }); await p.press("Values and save0 of 5"); await p.press("Save it, not finished"); await open(0);
+  await p.type("What Sample shredded cheese is counted in", "1"); await p.type("What Sample shredded cheese is counted in", "0"); expect(p.text()).toContain("its number in Freezer was cleared"); await p.type("What Sample shredded cheese is counted in", "1"); await p.press("Stop for now"); await open(0);
+  expect(p.field("What Sample shredded cheese is counted in").value).toBe("1"); await p.press("Freezer1 of 2"); expect(p.field("Sample shredded cheese in Freezer").value).toBe(""); expect(p.field("Sample fries in Freezer").value).toBe("1");
+});

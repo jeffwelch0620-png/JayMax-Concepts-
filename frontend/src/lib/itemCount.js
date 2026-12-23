@@ -67,7 +67,8 @@ export function carry(typed, base, scope, walk, whole = true) {
   for (const { item_code: code } of scope.items) {
     const mine = Object.entries(typed.qty || {}).filter(([k, v]) => k.startsWith(`${code}|`) && (whole || clean(v) != null)), boxes = boxesOf(walk, code);
     if (whole && typed.units?.[code]) next.units[code] = typed.units[code];
-    if (!mine.length) continue;
+    // Picked up again, an item with every number cleared stays cleared: its saved numbers were in the unit it had then.
+    if (!mine.length && !(whole && typed.places?.[code])) continue;
     // An item kept in one place then and one place now keeps its number, whatever that place is called.
     const moved = mine.length === 1 && boxes.length === 1 && typed.places?.[code]?.length === 1 ? [[boxes[0], mine[0][1]]] : mine;
     if (moved.some(([k, v]) => clean(v) != null && !boxes.includes(k))) { lost.push(code); continue; }

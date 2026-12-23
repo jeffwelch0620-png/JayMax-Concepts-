@@ -45,7 +45,7 @@ export function NightCountPage({ rid, initialDay, drafts, now }) {
   }, [rid, store, night, today, epoch]);
   if (view === "count") return <div className="space-y-4" data-testid="night-count-page"><button type="button" className={alt} onClick={() => { setView(null); refresh(); }}>Back to who counted</button><NightCount rid={rid} manager now={now} held={drafts} /></div>;
   if (view?.missed) return <CountMissed rid={rid} eventId={view.missed} maker={maker ? storeName(maker) : null} now={now} onClose={() => { setView(null); refresh(); }} />;
-  const flows = data ? nightFlows({ night, tonight, ...data }) : [], left = flows.filter(f => !f.count), here = night === tonight, morning = !here && night === shift(today, -1);
+  const flows = data ? nightFlows({ night, tonight, ...data }) : [], left = flows.filter(f => !f.count || f.early), here = night === tonight, morning = !here && night === shift(today, -1);
   return <div className="space-y-4" data-testid="night-count-page">
     <div className="flex flex-wrap justify-between items-end gap-3"><div><h1 className="font-display text-3xl font-bold text-jm-ink-strong">Nightly count</h1><p className="text-base text-jm-ink-2">Prepped food, counted at close. Tomorrow's prep comes from it.</p></div>
       <button type="button" className={alt} onClick={refresh}>Refresh</button></div>
@@ -60,7 +60,7 @@ export function NightCountPage({ rid, initialDay, drafts, now }) {
           {missed.map(m => <span key={m.product_id || m.name} className="block text-jm-warn font-semibold">{m.name} {REASON_TEXT[m.reason] || "wasn't counted"}.</span>)}</span>
           {!!missed.length && (morning || f.late) && f.count.event_id && <button type="button" className={alt} onClick={() => setView({ missed: f.count.event_id })}>Count what was missed</button>}</div>; })}
         {here && !!flows.length && <button type="button" className={`${left.length ? go : alt} mt-4`} onClick={() => setView("count")}>{left.length ? "Count now" : "Count again"}</button>}
-        {morning && !!left.length && <p className="text-base mt-3">A count made now is dated today, so this morning's prep won't read it. Set those amounts on the prep list, then count tonight as usual.</p>}</>}</section>
+        {morning && flows.some(f => !f.count) && <p className="text-base mt-3">A count made now is dated today, so this morning's prep won't read it. Set those amounts on the prep list, then count tonight as usual.</p>}</>}</section>
     <Tools rid={rid} />
     {api.staffPrepCountsEnabled && <Fold title="Count sheets you send to staff"><StaffPrepCountReview key={rid} rid={rid} drafts={drafts} /></Fold>}
   </div>;

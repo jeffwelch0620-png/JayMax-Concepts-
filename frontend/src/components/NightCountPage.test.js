@@ -41,7 +41,7 @@ test("a count that landed without an answer has nothing left to send", async () 
   await p.press("Back to who counted"); expect(part("bulk")).toContain("Sample manager"); await p.press("Count now"); expect(p.text()).toContain("BulkNot saved, 0 of 1"); expect(drafts.size).toBe(0); expect(api.saveNativePrepObservation).toHaveBeenCalledTimes(1);   // it had landed, so nothing is left to send
 });
 test("a night that has passed says when its only count was early, and a landed save isn't asked for again", async () => {
-  server.state.night[shift(day, -1)] = { bulk: saved(`${shift(day, -1)} 14:00:00+00:00`), daily: saved(`${day} 02:00:00+00:00`) }; await show({ initialDay: day }); expect(part("bulk")).toContain("That was before 3 PM, so nobody counted that night"); expect(part("daily")).not.toContain("before 3 PM"); expect(part("salad")).toContain("Nothing is saved for this night");
+  server.state.night[shift(day, -1)] = { bulk: saved(`${shift(day, -1)} 14:00:00+00:00`), daily: saved(`${day} 02:00:00+00:00`) }; await show({ initialDay: day }); expect(part("bulk")).toContain("That was before 3 PM, so nobody counted that night"); expect(p.text()).toContain("Not counted: Bulk, Salad Bar"); expect(part("daily")).not.toContain("before 3 PM"); expect(part("salad")).toContain("Nothing is saved for this night");
 });
 test("numbers typed in any order are still the same count, and a count from another night is never sent again", async () => {
   const drafts = new Map(), daily = async () => { await p.press("Count now"); await p.press("2. DailyNot saved, 0 of 2"); }; await show({ drafts }); await daily();
