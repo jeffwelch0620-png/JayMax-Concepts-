@@ -5,7 +5,7 @@ import * as api from "./lib/api";
 import { useStoreState } from "./lib/useStoreState";
 import { overviewTestOwner as owner } from "./testFixtures/managerOverview";
 // The prep list, Bulk and Approvals in the new menu, and where each link on the store dashboard lands.
-jest.mock("./lib/api", () => ({ __esModule: true, currentSession: jest.fn(), authLogout: jest.fn(), actualInventoryEnabled: true, prepExecutionEnabled: true, prepDayTasksEnabled: true, nativePurchasesEnabled: true, prepObservationsEnabled: true, SESSION_EXPIRED_EVENT: "test-expired" }));
+jest.mock("./lib/api", () => ({ __esModule: true, currentSession: jest.fn(), authLogout: jest.fn(), actualInventoryEnabled: true, prepExecutionEnabled: true, prepDayTasksEnabled: true, nativePurchasesEnabled: true, orderWorkflowEnabled: true, prepObservationsEnabled: true, SESSION_EXPIRED_EVENT: "test-expired" }));
 jest.mock("./lib/newScreens", () => ({ newScreensBuilt: true, newScreensOn: () => true, chooseOldScreens: jest.fn(), oldScreensChosen: () => false, SCREENS_CHANGED_EVENT: "test-screens-changed" }));
 jest.mock("./lib/useStoreState", () => ({ useStoreState: jest.fn() }));
 jest.mock("./components/AiAssistant", () => ({ AiAssistant: () => null }));
@@ -23,7 +23,13 @@ jest.mock("./components/ItemsPage", () => ({ ItemsPage: p => <p>TEST ONLY items 
 jest.mock("./components/PrepItemsPage", () => ({ PrepItemsPage: p => <p>TEST ONLY prep items {p.rid}</p> }));
 jest.mock("./components/StaffPage", () => ({ StaffPage: p => <p>TEST ONLY staff {p.rid} {p.user.position}</p> }));
 jest.mock("./components/StoreSetupPage", () => ({ StoreSetupPage: p => <button data-testid="to-stations" onClick={() => p.onOpen("stations")}>TEST ONLY store setup {p.rid}</button> }));
-jest.mock("./components/SetupTab", () => ({ SetupTab: p => <p>TEST ONLY old setup {String(p.tools)}</p> }));
+jest.mock("./components/OrderPlanPage", () => ({ OrderPlanPage: p => <button data-testid="made" onClick={() => p.onMade("po-9")}>TEST ONLY plan {p.rid}</button> }));
+jest.mock("./components/OrdersPage", () => ({ OrdersPage: p => <button data-testid="to-invoices" onClick={() => p.onOpen("invoices")}>TEST ONLY orders {p.rid} {p.user.position} {p.focusOrder?.id || "none"}</button> }));
+jest.mock("./components/InvoicesPage", () => ({ InvoicesPage: p => <p>TEST ONLY invoices {p.rid} {p.actorId} {p.focus ? "one pack" : "all"}</p> }));
+jest.mock("./components/PurchaseHistoryPage", () => ({ PurchaseHistoryPage: p => <p>TEST ONLY bought {p.rid}</p> }));
+jest.mock("./components/OrderTab", () => ({ OrderTab: () => <p>TEST ONLY old order</p> }));
+jest.mock("./components/InvoicesTab", () => ({ InvoicesTab: () => <p>TEST ONLY old invoices</p> }));
+jest.mock("./components/SetupTab", () => ({ SetupTab: p => <button data-testid="check-pack" onClick={() => p.onVerifySupplier({ itemCode: "a", skuId: "b" })}>TEST ONLY old setup {String(p.tools)}</button> }));
 let root, container;
 const text = () => container.textContent, find = id => container.querySelector(`[data-testid="${id}"]`), click = id => act(async () => find(id).click());
 beforeEach(() => { global.IS_REACT_ACT_ENVIRONMENT = true; useStoreState.mockImplementation((loc, session, initial) => ({ state: initial, isCurrent: () => true, refresh: jest.fn() })); root = createRoot(container = document.createElement("div")); document.body.appendChild(container); });
@@ -55,3 +61,11 @@ test("Setup has a page each for items, prep items, staff and the store, and the 
 test("a General Manager opens items and staff, and none of the pages that change a store", async () => {
   await open(gm); await click("nav-page-setup"); expect(text()).toContain("TEST ONLY items berts manager"); await click("nav-page-team"); expect(text()).toContain("TEST ONLY staff berts GM"); for (const id of ["prepItems", "storeSetup", "setupMore"]) expect(find(`nav-page-${id}`)).toBeNull();
 });
+test("Buying has a page each for planning, orders, invoices and history, and a new draft opens under Orders once", async () => {
+  await open(gm); await click("nav-tab-buying"); expect(text()).toContain("TEST ONLY plan berts"); await click("made"); expect(text()).toContain("TEST ONLY orders berts GM po-9"); await click("to-invoices"); expect(text()).toContain(`TEST ONLY invoices berts ${owner.id} all`); await click("nav-page-history"); expect(text()).toContain("TEST ONLY bought berts"); await click("nav-page-purchaseOrders"); expect(text()).toContain("TEST ONLY orders berts GM none");
+});
+test("a supplier's pack opened from Setup lands on Invoices at that pack, and the menu opens it plain after", async () => { await open({ role: "owner" }); await click("location-tab-berts"); await click("nav-page-setupMore"); await click("check-pack"); expect(text()).toContain("one pack"); await click("nav-tab-prep"); await click("nav-tab-buying"); await click("nav-page-invoices"); expect(text()).toContain(`${owner.id} all`); });
+test("a build without the order or invoice records gives a manager no Buying, and an owner the old pages", async () => {
+  api.orderWorkflowEnabled = api.nativePurchasesEnabled = false; try { await open(gm); expect(find("nav-tab-buying")).toBeNull(); await act(async () => root.unmount()); root = createRoot(container); await open({ role: "owner" }); await click("location-tab-berts"); await click("nav-tab-buying"); expect(text()).toContain("TEST ONLY old order"); await click("nav-page-invoices"); expect(text()).toContain("TEST ONLY old invoices"); } finally { api.orderWorkflowEnabled = api.nativePurchasesEnabled = true; }
+});
+test("a shift leader has no Buying", async () => { await open({ ...gm, position: "SL-BOH" }); expect(find("nav-tab-buying")).toBeNull(); });

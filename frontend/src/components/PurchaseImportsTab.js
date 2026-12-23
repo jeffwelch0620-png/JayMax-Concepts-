@@ -24,7 +24,18 @@ function RetainedCorrectionEvidence({ record: r }) {
   </>;
 }
 
-export function PurchaseDocumentReview({ document, items, history, onPost, onCheckSaved, onInspectSaved, busy, correctionMode = false }) {
+// What is on the record for a posted invoice, and each correction made to it.
+export function SavedPurchase({ details }) {
+  return <div aria-label="Saved purchase comparison" className="space-y-3">
+      <p>Current saved purchase: {details.document.header.document_number}. These values are read-only.</p>
+      <div className="overflow-auto"><table className="text-sm w-full"><thead><tr>{["Item / classification", "Received quantity", "Received unit", "Inventory unit", "Conversion", "Inventory date", "Review note"].map(h => <th key={h}>{h}</th>)}</tr></thead><tbody>{details.document.currentMappings.map(m => <tr key={m.id || m.line_id}><td>{m.item_code || m.classification}</td><td>{m.received_quantity ?? "—"}</td><td>{m.received_unit || "—"}</td><td>{m.base_unit || "—"}</td><td>{m.base_units_per_received_unit ?? "—"}</td><td>{m.inventory_record_date || "—"}</td><td>{m.decision_note || "—"}</td></tr>)}</tbody></table></div>
+      {!details.document.currentMappings.length && <p>Posted line review details are unavailable. Check the purchase history below.</p>}
+      {!details.corrections.length ? <p>No corrections recorded.</p> : details.corrections.map(c => <p key={c.id}>{c.corrected_at} · {c.reason} · Previous correction: {c.previous_correction_id || "Initial invoice"}</p>)}
+  </div>;
+}
+
+// One invoice's review: what is typed, what is sent and what came back. The page around it decides how it looks.
+export function usePurchaseReview({ document, onPost, onCheckSaved, onInspectSaved, busy, correctionMode = false }) {
   const mappings = correctionMode ? document.currentMappings || [] : [];
   const retained = !correctionMode ? document.pendingRequest : null;
   const [receivedDate, setReceivedDate] = useState(retained?.body.received_date ?? mappings.find(m => m.movement_kind === "receipt")?.inventory_record_date ?? "");
@@ -85,6 +96,19 @@ export function PurchaseDocumentReview({ document, items, history, onPost, onChe
   const posted = document.status === "posted" || corrected;
   const blockedRetry = ["held", "other_request"].includes(recovery?.kind);
   const frozen = posted || busy || !!request.current;
+  async function inspect() {
+    setDetailsError(""); setSavedDetails(null);
+    try { setSavedDetails(await onInspectSaved(document.id)); } catch (e) { setDetailsError(errorText(e)); }
+  }
+  const submit = () => post().catch(e => setError(errorText(e)));
+  const canPost = !(busy || checkingSaved || blockedRetry || retained?.needsCheck || !currencyConfirmed || document.status === "held" || document.lines.some(l => !reviews[l.id].verified || !reviews[l.id].note.trim()));
+  return { retained, receivedDate, setReceivedDate, currencyConfirmed, setCurrencyConfirmed, reviews, change, error, savedStatus, checkingSaved, checkSaved, savedDetails, detailsError, inspect, submitted: !!request.current,
+    recovery, corrected, posted, frozen, submit, canPost };
+}
+
+export function PurchaseDocumentReview({ document, items, history, onPost, onCheckSaved, onInspectSaved, busy, correctionMode = false }) {
+  const { retained, receivedDate, setReceivedDate, currencyConfirmed, setCurrencyConfirmed, reviews, change, error, savedStatus, checkingSaved, checkSaved, savedDetails, detailsError, inspect, submitted, recovery, corrected, posted, frozen, submit, canPost } =
+    usePurchaseReview({ document, onPost, onCheckSaved, onInspectSaved, busy, correctionMode });
   const header = document.header;
   return <section className={`${cardCls} p-4 space-y-4`} aria-label={`Invoice ${header.document_number}`}>
     <h3 className="text-lg font-semibold">{header.vendor_id} · {header.document_number} · {corrected ? "original purchase saved; since corrected" : document.status.replaceAll("_", " ")}</h3>
@@ -126,21 +150,13 @@ export function PurchaseDocumentReview({ document, items, history, onPost, onChe
     {error && <p role="alert" className="text-red-300">{error}</p>}
     {savedStatus && <p role="status">{savedStatus}</p>}
     {retained?.needsCheck && <p role="status">Restored submitted review. Check saved status before retrying; no purchase is sent automatically.</p>}
-    {(recovery?.document?.header?.posted_batch_id || header.posted_batch_id) && onInspectSaved && <button className={btnGhost} disabled={busy || checkingSaved} onClick={async () => {
-      setDetailsError(""); setSavedDetails(null);
-      try { setSavedDetails(await onInspectSaved(document.id)); } catch (e) { setDetailsError(errorText(e)); }
-    }}>Show saved purchase and correction history</button>}
+    {(recovery?.document?.header?.posted_batch_id || header.posted_batch_id) && onInspectSaved && <button className={btnGhost} disabled={busy || checkingSaved} onClick={inspect}>Show saved purchase and correction history</button>}
     {detailsError && <p role="alert">{detailsError}</p>}
-    {savedDetails && <div aria-label="Saved purchase comparison" className="space-y-3">
-      <p>Current saved purchase: {savedDetails.document.header.document_number}. These values are read-only.</p>
-      <div className="overflow-auto"><table className="text-sm w-full"><thead><tr>{["Item / classification", "Received quantity", "Received unit", "Inventory unit", "Conversion", "Inventory date", "Review note"].map(h => <th key={h}>{h}</th>)}</tr></thead><tbody>{savedDetails.document.currentMappings.map(m => <tr key={m.id || m.line_id}><td>{m.item_code || m.classification}</td><td>{m.received_quantity ?? "—"}</td><td>{m.received_unit || "—"}</td><td>{m.base_unit || "—"}</td><td>{m.base_units_per_received_unit ?? "—"}</td><td>{m.inventory_record_date || "—"}</td><td>{m.decision_note || "—"}</td></tr>)}</tbody></table></div>
-      {!savedDetails.document.currentMappings.length && <p>Posted line review details are unavailable. Check the purchase history below.</p>}
-      {!savedDetails.corrections.length ? <p>No corrections recorded.</p> : savedDetails.corrections.map(c => <p key={c.id}>{c.corrected_at} · {c.reason} · Previous correction: {c.previous_correction_id || "Initial invoice"}</p>)}
-    </div>}
+    {savedDetails && <SavedPurchase details={savedDetails} />}
     {!posted && <div className="flex gap-3 flex-wrap">
-      <button className={btnAcc} disabled={busy || checkingSaved || blockedRetry || retained?.needsCheck || !currencyConfirmed || document.status === "held" || document.lines.some(l => !reviews[l.id].verified || !reviews[l.id].note.trim())} onClick={() => post().catch(e => setError(errorText(e)))}>{correctionMode ? "Preview invoice correction" : request.current ? "Retry same purchase posting" : "Confirm and post purchase"}</button>
-      {request.current && !correctionMode && onCheckSaved && <button className={btnGhost} disabled={busy || checkingSaved} onClick={checkSaved}>{checkingSaved ? "Checking saved status…" : "Check saved status"}</button>}
-      {request.current && !busy && <p className="text-xs text-slate-400">This review is frozen until the saved outcome is confirmed. Retry safely or reopen the captured file to check its status.</p>}
+      <button className={btnAcc} disabled={!canPost} onClick={submit}>{correctionMode ? "Preview invoice correction" : submitted ? "Retry same purchase posting" : "Confirm and post purchase"}</button>
+      {submitted && !correctionMode && onCheckSaved && <button className={btnGhost} disabled={busy || checkingSaved} onClick={checkSaved}>{checkingSaved ? "Checking saved status…" : "Check saved status"}</button>}
+      {submitted && !busy && <p className="text-xs text-slate-400">This review is frozen until the saved outcome is confirmed. Retry safely or reopen the captured file to check its status.</p>}
     </div>}
   </section>;
 }
@@ -194,7 +210,9 @@ export function PurchaseCorrectionReview({ document, items, history, onPreview, 
   </section>;
 }
 
-export function PurchaseImportsTab({ restaurantId, restaurantName, actorId, unitReviewFocus, onUnitReviewSaved }) {
+// A store's invoice files and everything done with them: opening, posting, checking a save that wasn't confirmed, and
+// correcting. The old tab and the new page share it, so a posting is made the same way from both.
+export function usePurchaseInvoices({ restaurantId, actorId }) {
   const [files, setFiles] = useState([]), [items, setItems] = useState([]), [history, setHistory] = useState([]);
   const [selected, setSelected] = useState(null), [sourceRows, setSourceRows] = useState(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [message, setMessage] = useState("");
@@ -561,13 +579,22 @@ export function PurchaseImportsTab({ restaurantId, restaurantName, actorId, unit
       setMessage(result.isCurrent ? "Invoice correction saved and confirmed. Original entries and source files are retained." : "This correction was already saved and has a later replacement. Review the current invoice history.");
       api.purchaseHistory(restaurantId).then(h => scope.active && setHistory(h)).catch(e => scope.active && setError(`Correction saved; history refresh failed: ${errorText(e)}`));
   }
-  return <div className="space-y-5">
-    <PageTitle>Invoice Master · {restaurantName}</PageTitle>
-    <p className="text-sm text-amber-200">{reportingReady
-      ? "Confirmed received-date purchases feed Actual Inventory reports. Food Cost requires complete physical counts and confirmed count values. Taxes and fees remain separate."
-      : "Purchase review is in build testing. These received-date purchase records are not yet included in Food Cost reports; count scope and historical valuation still need to be connected."}</p>
-    {error && <p role="alert" className="text-red-300">{error}</p>}{message && <p role="status" className="text-emerald-300">{message}</p>}
-    {!ready ? <p className="text-slate-400">Purchase review setup is awaiting enablement.</p> : <>
+  const openFile = id => action(async () => { const result = await api.purchaseFile(restaurantId, id); if (!scope.active) return; setSelected(retainFile(result)); setPreviewEpoch(n => n + 1); setSourceRows(null); });
+  const closeFile = () => { setSelected(null); setSourceRows(null); setMessage(""); setError(""); };
+  const olderFiles = () => action(async () => { const f = await api.purchaseFiles(restaurantId, files.length); if (scope.active) { setFiles([...files, ...f]); setMore(f.length === 200); } });
+  const download = f => action(async () => {
+    const blob = await api.purchaseSource(restaurantId, f.id); if (!scope.active) return; const url = URL.createObjectURL(blob);
+    const link = document.createElement("a"); link.href = url; link.download = f.original_filename; link.click(); URL.revokeObjectURL(url);
+  });
+  const corrections = id => api.purchaseCorrections(restaurantId, id);
+  const showSourceRows = offset => action(() => loadSourceRows(offset));
+  return { files, more, items, history, selected, sourceRows, busy, setBusy, error, message, ready, reportingReady, previewEpoch, manualReady, vendors, unitsReady, pendingCorrections, correctionChecks, correctionRecoveryUnavailable, correctionDiscard, setCorrectionDiscard, pendingPurchases, recoveryUnavailable, discardReview, setDiscardReview, checkCorrection, retryCorrection, prepareCorrectionDiscard, confirmCorrectionDiscard, restorePending, prepareDiscard, confirmDiscard, sourceCaptured, post, checkSaved, inspectSaved, previewCorrection, correct, openFile, closeFile, olderFiles, download, showSourceRows, corrections };
+}
+
+// Submitted postings and corrections whose answer never came: check, send again, or let go. Nothing shows when there are none.
+export function InvoiceRecovery({ work }) {
+  const { busy, pendingCorrections, correctionChecks, correctionRecoveryUnavailable, correctionDiscard, setCorrectionDiscard, pendingPurchases, discardReview, setDiscardReview, checkCorrection, retryCorrection, prepareCorrectionDiscard, confirmCorrectionDiscard, restorePending, prepareDiscard, confirmDiscard } = work;
+  return <>
       {!!pendingCorrections.length && <section aria-label="Retained submitted corrections" className={`${cardCls} p-4 space-y-4`}>
         <h3>Submitted invoice corrections retained in this tab</h3>
         <p>These frozen requests survive reload and sign-in by the same user in this tab. Check saved status before explicitly retrying. Nothing is sent automatically. New-tab or browser-restart recovery is not guaranteed.</p>
@@ -603,14 +630,13 @@ export function PurchaseImportsTab({ restaurantId, restaurantName, actorId, unit
         <button className={btnGhost} disabled={busy} onClick={() => setDiscardReview(null)}>Keep retained review</button>
         <button className={btnAcc} disabled={busy} onClick={confirmDiscard}>Confirm discard retained review</button>
       </section>}
-      <PurchaseSourceCapture key={`${restaurantId}:${actorId}`} restaurantId={restaurantId} actorId={actorId} manualReady={manualReady} vendors={vendors} files={files} busy={busy} onBusy={setBusy} onCaptured={sourceCaptured} />
-      {unitsReady && <InventoryUnitSetup key={restaurantId} restaurantId={restaurantId} focus={unitReviewFocus} onSaved={onUnitReviewSaved} />}
-      <div className={`${cardCls} p-4 space-y-2`}>
-        <h3 className="font-semibold">Captured files</h3>
-        {files.map(f => <button key={f.id} className={`${btnGhost} mr-2`} disabled={busy} onClick={() => action(async () => { const result = await api.purchaseFile(restaurantId, f.id); if (!scope.active) return; setSelected(retainFile(result)); setPreviewEpoch(n => n + 1); setSourceRows(null); })}>{f.original_filename} · {f.captured_at.slice(0, 10)}</button>)}
-        {more && <button className={btnGhost} disabled={busy} onClick={() => action(async () => { const f = await api.purchaseFiles(restaurantId, files.length); if (scope.active) { setFiles([...files, ...f]); setMore(f.length === 200); } })}>Older files</button>}
-      </div>
-      {selected && <>
+  </>;
+}
+
+// The file an invoice came from, as it arrived.
+export function InvoiceSource({ work }) {
+  const { selected, sourceRows, busy, vendors, download, showSourceRows } = work;
+  return <>
         <div className={`${cardCls} p-4 space-y-2`}>
           <p>{selected.original_filename} · {selected.byte_count} bytes retained · {selected.source_record_count} source records</p>
           <p className="text-xs text-slate-500 break-all">File fingerprint: {selected.source_sha256}</p>
@@ -620,19 +646,37 @@ export function PurchaseImportsTab({ restaurantId, restaurantName, actorId, unit
             {selected.manualRecord.extra_fields.map((f, i) => <p key={i} className="whitespace-pre-wrap">{f.label}: {f.value === "" ? "Blank in source record" : f.value}</p>)}
             {Object.entries(selected.manualRecord.parties).map(([role, fields]) => <div key={role}><p>{role.replace(/_/g, " ")}</p>{Object.entries(fields).map(([k, v]) => <p key={k}>{k.replace(/_/g, " ")}: {v}</p>)}</div>)}
             {selected.manualRecord.lines.map((line, i) => <details key={i}><summary>Entered source line {i + 1}</summary>{Object.entries(line.fields).map(([k, v]) => <p key={k} className="whitespace-pre-wrap">{k.replace(/_(source|snapshot|raw|text)$/g, "").replace(/_/g, " ")}: {v === "" ? "Blank in source record" : v}</p>)}{line.extra_fields.map((f, n) => <p key={n} className="whitespace-pre-wrap">{f.label}: {f.value === "" ? "Blank in source record" : f.value}</p>)}</details>)}
-            {selected.attachments?.map(f => <button className={btnGhost} key={f.id} disabled={busy} onClick={() => action(async () => {
-              const blob = await api.purchaseSource(restaurantId, f.id); if (!scope.active) return; const url = URL.createObjectURL(blob); const link = document.createElement("a"); link.href = url; link.download = f.original_filename; link.click(); URL.revokeObjectURL(url);
-            })}>Download attached source: {f.original_filename}</button>)}
+            {selected.attachments?.map(f => <button className={btnGhost} key={f.id} disabled={busy} onClick={() => download(f)}>Download attached source: {f.original_filename}</button>)}
           </div>}
-          <button className={`${btnGhost} mr-2`} disabled={busy} onClick={() => action(async () => {
-            const blob = await api.purchaseSource(restaurantId, selected.id); if (!scope.active) return; const url = URL.createObjectURL(blob);
-            const link = document.createElement("a"); link.href = url; link.download = selected.original_filename; link.click(); URL.revokeObjectURL(url);
-          })}>Download original file</button>
-          {selected.parse_run_id && !selected.manualRecord && <button className={btnGhost} disabled={busy} onClick={() => action(() => loadSourceRows())}>Show all source fields</button>}
-          {sourceRows && <div className="overflow-auto max-h-96"><table className="text-xs"><thead><tr><th>Record</th>{sourceRows.headers.map((h, i) => <th className="px-2" key={i}>{h} [{i + 1}]</th>)}</tr></thead><tbody>{sourceRows.rows.map(row => <tr key={row.row_ordinal}><td>{row.row_ordinal}</td>{row.raw_values.map((v, i) => <td className="border border-slate-700 p-2 whitespace-nowrap" key={i}>{v}</td>)}</tr>)}</tbody></table>{sourceRows.nextOffset != null && <button className={btnGhost} disabled={busy} onClick={() => action(() => loadSourceRows(sourceRows.nextOffset))}>Next source records</button>}</div>}
+          <button className={`${btnGhost} mr-2`} disabled={busy} onClick={() => download(selected)}>Download original file</button>
+          {selected.parse_run_id && !selected.manualRecord && <button className={btnGhost} disabled={busy} onClick={() => showSourceRows()}>Show all source fields</button>}
+          {sourceRows && <div className="overflow-auto max-h-96"><table className="text-xs"><thead><tr><th>Record</th>{sourceRows.headers.map((h, i) => <th className="px-2" key={i}>{h} [{i + 1}]</th>)}</tr></thead><tbody>{sourceRows.rows.map(row => <tr key={row.row_ordinal}><td>{row.row_ordinal}</td>{row.raw_values.map((v, i) => <td className="border border-slate-700 p-2 whitespace-nowrap" key={i}>{v}</td>)}</tr>)}</tbody></table>{sourceRows.nextOffset != null && <button className={btnGhost} disabled={busy} onClick={() => showSourceRows(sourceRows.nextOffset)}>Next source records</button>}</div>}
         </div>
+  </>;
+}
+
+export function PurchaseImportsTab({ restaurantId, restaurantName, actorId, unitReviewFocus, onUnitReviewSaved }) {
+  const work = usePurchaseInvoices({ restaurantId, actorId });
+  const { files, more, items, history, selected, busy, setBusy, error, message, ready, reportingReady, previewEpoch, manualReady, vendors, unitsReady, pendingCorrections, correctionRecoveryUnavailable, correctionDiscard, recoveryUnavailable, discardReview, sourceCaptured, post, checkSaved, inspectSaved, previewCorrection, correct, openFile, olderFiles } = work;
+  return <div className="space-y-5">
+    <PageTitle>Invoice Master · {restaurantName}</PageTitle>
+    <p className="text-sm text-amber-200">{reportingReady
+      ? "Confirmed received-date purchases feed Actual Inventory reports. Food Cost requires complete physical counts and confirmed count values. Taxes and fees remain separate."
+      : "Purchase review is in build testing. These received-date purchase records are not yet included in Food Cost reports; count scope and historical valuation still need to be connected."}</p>
+    {error && <p role="alert" className="text-red-300">{error}</p>}{message && <p role="status" className="text-emerald-300">{message}</p>}
+    {!ready ? <p className="text-slate-400">Purchase review setup is awaiting enablement.</p> : <>
+      <InvoiceRecovery work={work} />
+      <PurchaseSourceCapture key={`${restaurantId}:${actorId}`} restaurantId={restaurantId} actorId={actorId} manualReady={manualReady} vendors={vendors} files={files} busy={busy} onBusy={setBusy} onCaptured={sourceCaptured} />
+      {unitsReady && <InventoryUnitSetup key={restaurantId} restaurantId={restaurantId} focus={unitReviewFocus} onSaved={onUnitReviewSaved} />}
+      <div className={`${cardCls} p-4 space-y-2`}>
+        <h3 className="font-semibold">Captured files</h3>
+        {files.map(f => <button key={f.id} className={`${btnGhost} mr-2`} disabled={busy} onClick={() => openFile(f.id)}>{f.original_filename} · {f.captured_at.slice(0, 10)}</button>)}
+        {more && <button className={btnGhost} disabled={busy} onClick={olderFiles}>Older files</button>}
+      </div>
+      {selected && <>
+        <InvoiceSource work={work} />
         {selected.documents.map(d => <PurchaseDocumentReview key={`${previewEpoch}:${selected.id}:${d.id}:${d.status}`} document={d} items={items} history={history} onPost={post} onCheckSaved={checkSaved} onInspectSaved={inspectSaved} busy={busy || recoveryUnavailable || !!discardReview} />)}
-        {selected.documents.filter(d => d.correctionAvailable && !pendingCorrections.some(r => r.documentId === d.header.document_id)).map(d => <PurchaseCorrectionReview key={`correction:${previewEpoch}:${scope.actorId}:${d.id}`} document={d} items={items} history={history} onPreview={previewCorrection} onCorrect={correct} onHistory={id => api.purchaseCorrections(restaurantId, id)} busy={busy || correctionRecoveryUnavailable || !!correctionDiscard} />)}
+        {selected.documents.filter(d => d.correctionAvailable && !pendingCorrections.some(r => r.documentId === d.header.document_id)).map(d => <PurchaseCorrectionReview key={`correction:${previewEpoch}:${actorId}:${d.id}`} document={d} items={items} history={history} onPreview={previewCorrection} onCorrect={correct} onHistory={work.corrections} busy={busy || correctionRecoveryUnavailable || !!correctionDiscard} />)}
       </>}
       <div className={`${cardCls} p-4 overflow-auto`}><h3 className="font-semibold mb-2">Food purchase history</h3><table className="text-sm w-full"><thead><tr>{["Received / movement date", "Invoice", "Entry", "Item", "Quantity", "Inventory unit", "Food amount"].map(h => <th className="text-left p-2" key={h}>{h}</th>)}</tr></thead><tbody>{history.map(h => <tr key={h.fact_id || h.line_id}><td className="p-2">{h.inventory_record_date}</td><td>{h.document_number}</td><td>{h.fact_kind || "initial"}</td><td>{h.description_snapshot}</td><td>{h.base_quantity}</td><td>{h.base_unit}</td><td>{h.inventory_cost_amount}</td></tr>)}</tbody></table></div>
     </>}
