@@ -71,6 +71,7 @@ function SendCount({ rid, maker, initialDay, requests, onDone, onOpen }) {
     })().then(p => { if (n === seq.current) setPlan(p); }).catch(e => n === seq.current && setError(errorText(e)));
     return () => { seq.current += 1; };
   }, [rid, day, group, ident, again]);
+  useEffect(() => { if (ident) save.forget(day); }, [ident, day]); // eslint-disable-line react-hooks/exhaustive-deps
   async function send() {
     const r = await save.run(day, async () => ({ body: { request: plan.body, expected_review_hash: plan.reviewHash, reviewed: true } }), a => api.sendBulkRequest(rid, a.body, a.key), x => !!x?.request?.id, `${plan.reviewHash}:${plan.body.count_event_id}`);
     if (!save.isLive()) return;

@@ -237,7 +237,7 @@ export default function App() {
               setPrepFocus(selection); setActiveTab("prep");
             }}/>
         ) : newPrep && tab === "approvals" ? (
-          <ApprovalsPage key={`${session.user.id}:${loc}`} rid={loc} user={session.user} drafts={drafts.current} onOpen={openPrepPage} onOpenOrder={openOrder} />
+          <ApprovalsPage key={`${session.user.id}:${loc}:${prepFocus?.day || ""}`} rid={loc} user={session.user} initialDay={prepFocus?.day} drafts={drafts.current} onOpen={openPrepPage} onOpenOrder={openOrder} />
         ) : newPrep && tab === "bulk" ? (
           <BulkPage key={`${session.user.id}:${loc}:${prepFocus?.day || ""}`} rid={loc} user={session.user} initialDay={prepFocus?.day} onOpen={openPrepPage} />
         ) : newPrep && tab === "prep" ? (

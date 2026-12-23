@@ -55,6 +55,10 @@ test("a delivery, count sheets and an owner's order are on the same list", async
   await press("Review order"); expect(onOpenOrder).toHaveBeenCalledWith("berts", "po-1"); await press("Open counts"); expect(onOpen).toHaveBeenCalledWith({ page: "counts" }); expect(button("It all came")).toBeTruthy();
 });
 
+test("opened from an older list, that day is checked too", async () => {
+  api.acceptanceQueue.mockImplementation((r, d) => Promise.resolve(queue(d))); await render({ initialDay: "2026-09-20" }); expect(api.acceptanceQueue).toHaveBeenCalledTimes(8); expect(api.acceptanceQueue).toHaveBeenCalledWith("berts", "2026-09-20"); expect(text()).toContain("for the last 7 days and Sunday, Sep 20.");
+});
+
 test("a part that couldn't be read is named, and never reads as nothing waiting", async () => {
   api.acceptanceQueue.mockRejectedValue(new Error("down")); await render(); expect(summary()).toBe("Not everything could be checked"); expect(text()).toContain("Couldn't read what cooks reported: down"); expect(text()).not.toContain("Nothing is waiting");
 });

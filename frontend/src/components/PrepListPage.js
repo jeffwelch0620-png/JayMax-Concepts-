@@ -6,7 +6,7 @@ import { useRetainedDraft } from "../lib/saveIntegrity";
 import { staffPrepTracks } from "../lib/prepTracks";
 import { partName } from "../lib/needsAction";
 import { canChangePar } from "../lib/positions";
-import { CHANGE_REASONS, activePlans, asDate, batchAmount, clock, groupTasks, heldPlans, isAmount, madeBatch, needsGroup, preparedLines, releasedRows, requestOf, sameInputs, short, startInputs, taskAmount, taskMath, taskProblem, waitingReport, withChange } from "../lib/prepList";
+import { CHANGE_REASONS, activePlans, asDate, batchAmount, clock, groupTasks, heldPlans, isAmount, madeBatch, needsGroup, preparedLines, releasedRows, requestOf, sameInputs, short, startInputs, taskAmount, taskMath, taskProblem, waitingReport, withWork } from "../lib/prepList";
 import { errorText, useSave } from "../lib/useSave";
 import { Stepper, alt, box, card, go } from "./BulkPrepSheetNew";
 import { validProductionState } from "./StaffPrepProduction";
@@ -19,6 +19,7 @@ const note = "rounded-xl bg-jm-warn-soft text-jm-warn font-semibold p-3 text-bas
 const row = "border-t border-jm-line py-3 flex flex-wrap justify-between items-center gap-3";
 const pick = on => `${alt} ${on ? "!bg-jm-accent !text-jm-on-accent" : ""}`;
 const me = () => { const u = api.currentSession?.()?.user; return u?.name || "the signed-in manager"; };
+const workKey = (rid, day, track) => `prep-list:${rid}:${day}:${track}`;
 export const listTracks = rid => staffPrepTracks(rid).filter(t => t.id !== "bulk");   // Bulk has its own page
 
 export function PrepListPage({ rid, initialContext, drafts, onOpen }) {
@@ -44,6 +45,7 @@ function DayList({ rid, day, track, drafts, onBusy, onOpen }) {
       if (!alive.current || n !== reads.current) return null;
       if (draft?.store_id !== store || draft.prep_date !== day || draft.track !== track || !Array.isArray(draft.counts) || !Array.isArray(draft.planning?.plans)
         || given?.execution?.store_id !== store || given.execution.prep_date !== day || given.execution.track !== track || !Array.isArray(given.execution.tasks)) throw new Error("That answer was for another store or day.");
+      if (given.execution.status === "released") drafts?.delete(workKey(rid, day, track));   // these changes went out, or someone released without them
       const next = { draft, given, production, reports }; setData(next); setError(""); return next;
     } catch (e) { if (alive.current && n === reads.current) setError(errorText(e)); return null; }
   }
@@ -70,12 +72,14 @@ function Change({ task, change, disabled, onSave, onClose }) {
 
 function MakeList({ rid, day, track, data, drafts, load, onBusy, onOpen }) {
   const { draft } = data, plans = activePlans(draft.planning, track), saved = draft.current;
-  const [work, setWork, clearWork] = useRetainedDraft(`prep-list:${rid}:${day}:${track}`, null, drafts);
-  // Changes typed for an older version of the list are kept, on this version's count and items.
-  const inputs = work ? { ...startInputs(draft, track, me()), day_group: work.day_group, overrides: work.overrides.filter(o => plans.some(p => p.id === o.planning_version_id)) } : startInputs(draft, track, me());
+  const [work, setWork, clearWork] = useRetainedDraft(workKey(rid, day, track), null, drafts);
+  const inputs = withWork(startInputs(draft, track, me()), work, plans);
   const [preview, setPreview] = useState(null), [error, setError] = useState(""), [open, setOpen] = useState(null), [notice, setNotice] = useState(""), seq = useRef(0), save = useSave(`list:${rid}:${day}:${track}`);
-  const kept = !!saved && !saved.source_changed && sameInputs(saved.review_snapshot.inputs, inputs), may = canChangePar(api.currentSession?.()?.user);
-  const edit = next => { setNotice(""); setWork(next); }, wanted = JSON.stringify(requestOf(inputs)), version = saved?.revision || 0;
+  const [stale, setStale] = useState(null), [round, setRound] = useState(0);   // stale: a saved list the server wouldn't release as it is, so it is worked out and saved again
+  const kept = !!saved && !saved.source_changed && stale !== saved.id && sameInputs(saved.review_snapshot.inputs, inputs), may = canChangePar(api.currentSession?.()?.user);
+  // The list was saved by someone else after these changes were started: the manager says which one counts.
+  const same = !!saved && sameInputs(saved.review_snapshot.inputs, inputs), moved = !!work && !same && work.base !== (saved?.id || null);
+  const edit = next => { setNotice(""); setWork({ base: !work || same ? saved?.id || null : work.base, day_group: next.day_group || work?.day_group || null, changes: { ...(same ? {} : work?.changes), ...next.changes } }); }, wanted = JSON.stringify(requestOf(inputs)), version = saved?.revision || 0;
   useEffect(() => { onBusy(!!save.busy); return () => onBusy(false); }, [save.busy, onBusy]);
   async function ask() {
     const n = ++seq.current; setPreview(null); setError("");
@@ -87,7 +91,8 @@ function MakeList({ rid, day, track, data, drafts, load, onBusy, onOpen }) {
       setPreview({ ...p, asked: wanted });
     } catch (e) { if (n === seq.current) setError(errorText(e)); }
   }
-  useEffect(() => { ask(); return () => { seq.current += 1; }; }, [wanted, version, kept]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { ask(); return () => { seq.current += 1; }; }, [wanted, version, kept, round]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (work && same && !save.busy) clearWork(work); }, [work, same, save.busy]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const ready = kept ? { review: saved.review_snapshot } : preview?.asked === wanted ? preview : null, tasks = ready?.review.tasks || [], groups = groupTasks(tasks), planOf = t => inputs.overrides.find(o => o.planning_version_id === t.planning_version_id);
   const held = error ? heldPlans(plans, inputs, day) : [], names = Object.fromEntries((draft.planning.products || []).map(p => [p.product_id, p.name])), opened = tasks.find(t => t.planning_version_id === open);
@@ -95,10 +100,10 @@ function MakeList({ rid, day, track, data, drafts, load, onBusy, onOpen }) {
   async function saveList() {
     const r = await save.run("save", async () => ({ body: { draft: JSON.parse(wanted), expected_review_hash: ready.reviewHash, reviewed: true }, version }),
       a => api.savePrepDayDraft(rid, day, a.body, a.version, a.key), (x, a) => x?.request_key === a.key && x.draft?.review_hash === a.body.expected_review_hash && !!x.current_draft?.id, JSON.stringify([wanted, version]));
-    if (r && r.current_draft.id !== r.draft.id) { if (save.isLive()) setNotice("Someone saved a newer list after yours. Check it before you release it."); return null; }
+    if (r && r.current_draft.id !== r.draft.id) { if (save.isLive()) setNotice(work ? "" : "Someone saved a newer list. Check it before you release it."); return null; }
     return r?.draft || null;
   }
-  const again = async () => { if (save.isLive() && await load() && save.isLive()) await ask(); };   // refused: something behind the list changed, so show it fresh
+  const again = async () => { if (save.isLive() && await load() && save.isLive()) setRound(n => n + 1); };   // refused: something behind the list changed, so show it fresh
   async function press(release) {
     setNotice("");
     let current = kept ? saved : await saveList();
@@ -110,7 +115,7 @@ function MakeList({ rid, day, track, data, drafts, load, onBusy, onOpen }) {
         if (p?.review?.command?.draft_version_id !== current.id || p.review.draft_review_hash !== current.review_hash) throw new Error("The list changed since it was saved. Look at it again.");
         return { body: { command, expected_review_hash: p.reviewHash, reviewed: true }, version: now.revision };
       }, a => api.savePrepExecution(rid, day, track, a.body, a.version, a.key), (x, a) => x?.request_key === a.key && x.event?.action === "release", current.id);
-      if (!ok) { if (save.isLive()) setNotice("The list is saved, but the kitchen can't see it yet."); await again(); return; }
+      if (!ok) { if (save.status() === 409 && save.isLive()) setStale(current.id); if (save.isLive()) setNotice("The list is saved, but the kitchen can't see it yet."); await again(); return; }
     }
     clearWork(work);
     if (save.isLive()) { if (!release) setNotice("Saved. The kitchen can't see it until you release it."); await load(); }
@@ -118,26 +123,28 @@ function MakeList({ rid, day, track, data, drafts, load, onBusy, onOpen }) {
   const line = (t, action = "Change") => <div key={t.planning_version_id} className={row} data-testid="list-line"><span className="text-base max-w-[620px]"><b className="block text-lg text-jm-ink-strong">{t.name}</b>{taskProblem(t) || taskMath(t)}</span>
     <span className="flex items-center gap-3">{t.included && Number(t.planned_quantity) > 0 && <b className="text-2xl text-jm-ink-strong whitespace-nowrap">{taskAmount(t)}</b>}
       {may && <button type="button" className={alt} aria-label={`${action} ${t.name}`} aria-expanded={open === t.planning_version_id} disabled={!!save.busy} onClick={() => setOpen(open === t.planning_version_id ? null : t.planning_version_id)}>{action}</button>}</span>
-    {open === t.planning_version_id && <Change task={t} change={planOf(t)} disabled={!!save.busy} onClose={() => setOpen(null)} onSave={c => { setOpen(null); edit(withChange(inputs, t.planning_version_id, c)); }} />}</div>;
+    {open === t.planning_version_id && <Change task={t} change={planOf(t)} disabled={!!save.busy} onClose={() => setOpen(null)} onSave={c => { setOpen(null); edit({ changes: { [t.planning_version_id]: c } }); }} />}</div>;
   if (!plans.length) return <section className={card + " p-5"}><p className="text-base">Nothing is set up for this list yet. Prep items and their pars are added in Items and pars.</p></section>;
   return <>
     {notice && <p role="status" className={note}>{notice}</p>}
+    {moved && <div role="alert" className={`${note} flex flex-wrap justify-between items-center gap-3`}><span>Someone saved this list after you started your changes. Below is their list with your changes on top.</span>
+      <span className="flex flex-wrap gap-2"><button type="button" className={alt} disabled={!!save.busy} onClick={() => clearWork(work)}>Use the saved list</button><button type="button" className={alt} disabled={!!save.busy} onClick={() => setWork({ ...work, base: saved?.id || null })}>Keep my changes</button></span></div>}
     {count ? <p className="text-base text-jm-ink-2">Worked out from last night's count{clock(count.performed_at) ? `, saved at ${clock(count.performed_at)}` : ""}.</p>
       : <div role="alert" className={`${note} flex flex-wrap justify-between items-center gap-3`}><span>Nobody counted the night before, so to-par amounts can't be worked out.</span>{onOpen && <button type="button" className={alt} onClick={() => onOpen({ track, day, sub: "count" })}>Open the count</button>}</div>}
     {needsGroup(plans) && <div role="group" aria-label="Which pars" className="flex flex-wrap items-center gap-2"><b className="text-base mr-1">Use the pars for a</b>
-      {[["weekday", "Weekday"], ["weekend", "Weekend"]].map(([id, label]) => <button key={id} type="button" className={pick(inputs.day_group === id)} aria-pressed={inputs.day_group === id} disabled={!!save.busy} onClick={() => edit({ ...inputs, day_group: id })}>{label}</button>)}</div>}
+      {[["weekday", "Weekday"], ["weekend", "Weekend"]].map(([id, label]) => <button key={id} type="button" className={pick(inputs.day_group === id)} aria-pressed={inputs.day_group === id} disabled={!!save.busy} onClick={() => edit({ day_group: id })}>{label}</button>)}</div>}
     {error && <div role="alert" className={`${bad} flex flex-wrap justify-between items-center gap-3`}><span>{error}</span><span className="flex flex-wrap gap-2"><button type="button" className={alt} onClick={ask}>Try again</button>
-      {work ? <button type="button" className={alt} onClick={() => { setNotice(""); clearWork(work); }}>Undo my changes</button> : !!inputs.overrides.length && <button type="button" className={alt} onClick={() => edit({ ...inputs, overrides: [] })}>Use the suggested amounts</button>}</span></div>}
+      {work ? <button type="button" className={alt} onClick={() => { setNotice(""); clearWork(work); }}>Undo my changes</button> : !!inputs.overrides.length && <button type="button" className={alt} onClick={() => edit({ changes: Object.fromEntries(inputs.overrides.map(o => [o.planning_version_id, null])) })}>Use the suggested amounts</button>}</span></div>}
     {!!held.length && <section className={card + " p-5"} aria-label="Setup needs a look"><h2 className={h2}>Setup needs a look</h2><p className="text-base">The list can't be worked out while one of these is on it. An owner fixes them in Items and pars.</p>
-      {held.map(p => <div key={p.id} className={row}><b className="text-lg text-jm-ink-strong">{names[p.product_id] || "An item"}</b>{may && <button type="button" className={alt} aria-label={`Leave ${names[p.product_id] || "this item"} off today`} onClick={() => edit(withChange(inputs, p.id, { kind: "omit", quantity: null, reason: "Its setup needs a review" }))}>Leave it off today</button>}</div>)}</section>}
+      {held.map(p => <div key={p.id} className={row}><b className="text-lg text-jm-ink-strong">{names[p.product_id] || "An item"}</b>{may && <button type="button" className={alt} aria-label={`Leave ${names[p.product_id] || "this item"} off today`} onClick={() => edit({ changes: { [p.id]: { kind: "omit", quantity: null, reason: "Its setup needs a review" } } })}>Leave it off today</button>}</div>)}</section>}
     {save.error && <p role="alert" className={bad}>{save.error.text}</p>}
     {!inputs.day_group ? <p className="text-base">Pick weekday or weekend to see the amounts.</p> : !ready ? !error && <p role="status">Working out the amounts…</p> : <>
       {!!groups.problems.length && <section className={card + " p-5"} aria-label="Needs an amount"><h2 className={h2}>Needs an amount</h2>{groups.problems.map(t => line(t, "Set it"))}</section>}
       <section className={card + " p-5"} aria-label="To make"><h2 className={h2}>To make: {done} {done === 1 ? "item" : "items"}</h2>{groups.make.map(t => line(t))}{!done && <p className="text-base mt-2">Nothing to make.</p>}</section>
       {!!groups.enough.length && <details className={card + " p-5"}><summary className="text-lg font-bold text-jm-ink-strong cursor-pointer min-h-[44px]">Enough on hand: {groups.enough.length}</summary>{groups.enough.map(t => line(t, "Make some"))}</details>}
       {!!groups.off.length && <details className={card + " p-5"}><summary className="text-lg font-bold text-jm-ink-strong cursor-pointer min-h-[44px]">Not on this list: {groups.off.length}</summary>{groups.off.map(t => line(t, planOf(t) ? "Change" : "Add"))}</details>}
-      <div className="flex flex-wrap gap-3"><button type="button" className={go} disabled={!!save.busy || !!opened || !!groups.problems.length} onClick={() => press(true)}>{save.busy ? "Saving…" : save.waiting("release") ? "Release it again" : "Release to the kitchen"}</button>
-        <button type="button" className={alt} disabled={!!save.busy || !!opened || kept} onClick={() => press(false)}>{kept ? "Saved, not released" : "Save for later"}</button></div>
+      <div className="flex flex-wrap gap-3"><button type="button" className={go} disabled={!!save.busy || moved || !!opened || !!groups.problems.length} onClick={() => press(true)}>{save.busy ? "Saving…" : save.waiting("release") ? "Release it again" : "Release to the kitchen"}</button>
+        <button type="button" className={alt} disabled={!!save.busy || moved || !!opened || kept} onClick={() => press(false)}>{kept ? "Saved, not released" : "Save for later"}</button></div>
       {opened && <p className="text-base text-jm-ink-2">{opened.name} is open above. Use the amount or close it first.</p>}
       {!!groups.problems.length && <p className="text-base text-jm-ink-2">{may ? `Set the ${groups.problems.length === 1 ? "amount" : "amounts"} above before you release the list.` : "The General Manager, the Prep Manager or an owner sets the missing amounts before the list is released."}</p>}
     </>}
@@ -185,11 +192,24 @@ function Released({ rid, day, track, data, drafts, load, onBusy, onOpen }) {
       const setup = await api.nativePrepBatchSetup(rid), now = releasedRows(execution, [], setup.events).find(x => x.id === r.id);
       if (now.loose.length) throw new Error("Something was just recorded for this item. Look at it before you record more.");
       const batch = madeBatch({ setup, row: r, day, made: entry.made, who: me(), note: entry.note, lots: entry.lots }), p = await api.previewNativePrepBatch(rid, batch);
-      return { body: { batch, expected_review_hash: p.reviewHash, reviewed: true }, made: entry.made };
-    }, a => api.saveNativePrepBatch(rid, a.body, a.key), x => !!x?.event?.id);
+      return { body: { batch, expected_review_hash: p.reviewHash, reviewed: true }, made: entry.made, links: r.links };
+    }, async a => {
+      // The server can't tell a late repeat from a new batch, so before one goes again the item must still be as it was.
+      if (a.tried) {
+        const [setup, now] = await Promise.all([api.nativePrepBatchSetup(rid), api.prepExecution(rid, day, track)]), fresh = releasedRows(now, [], setup.events).find(x => x.id === r.id);
+        if (!setup.events.some(e => e.request_key === a.key) && (!fresh || fresh.links !== a.links || fresh.loose.length)) throw new Error("More was recorded for this item since. If that covers it, don't send this one.");
+      }
+      a.tried = true; return api.saveNativePrepBatch(rid, a.body, a.key);
+    }, x => !!x?.event?.id);
     if (!saved) { await after(null); return; }
     if (save.isLive()) setOpen(null);   // the batch is recorded, so the form can't send a second one
     await after(await link(r, saved.event.id, finish), finish ? `${r.name} is done.` : `${r.name}: ${short(entry.made)} ${r.unit} recorded.`);
+  }
+  // Lets go of a record that never reached the server, so another amount can be entered.
+  async function drop(r) {
+    setSaid("");
+    const gone = await save.run(`drop:${r.id}`, async () => { const setup = await api.nativePrepBatchSetup(rid), a = save.waiting(`make:${r.id}`); if (a && !setup.events.some(e => e.request_key === a.key)) save.forget(`make:${r.id}`); return {}; }, async () => true, () => true, "drop");
+    await after(gone, "");
   }
   const reconcile = (r, c, complete) => step(`fix:${r.id}`, { action: "reconcile", task_id: r.id, batch_event_id: c.effective_batch.id, link_event_id: c.execution_id, task_complete: complete });
   const failed = id => save.error?.id?.endsWith(`:${id}`) && <p role="alert" className={`${bad} w-full`}>{save.error.text}</p>, locked = !!save.busy;
@@ -219,12 +239,12 @@ function Released({ rid, day, track, data, drafts, load, onBusy, onOpen }) {
         {r.changed.map(c => { const gone = c.effective_batch.kind === "void"; return <div key={c.execution_id} className={`${note} w-full flex flex-wrap justify-between items-center gap-3`}><span>{gone ? "What was recorded was taken back." : `What was recorded was corrected to ${batchAmount(c.effective_batch, r) || "another amount"}.`}</span>
           <span className="flex flex-wrap gap-2">{!gone && r.changed.length === 1 && <button type="button" className={alt} disabled={locked} onClick={async () => after(await reconcile(r, c, true), `${r.name} is done.`)}>That's right, finished</button>}
             <button type="button" className={alt} disabled={locked} onClick={async () => after(await reconcile(r, c, false), `${r.name} is open again.`)}>{gone ? "Open it again" : "That's right, more to make"}</button></span></div>; })}
-        {open === r.id && ["open", "started"].includes(r.state) && !r.loose.length && !told && <Made key={r.id} r={r} setup={production} stuck={stuck} busy={locked} onSave={(entry, finish) => record(r, entry, finish)} onClose={() => setOpen(null)} />}
+        {open === r.id && ["open", "started"].includes(r.state) && !r.loose.length && !told && <Made key={`${r.id}:${stuck?.key || ""}`} r={r} setup={production} stuck={stuck} busy={locked} onSave={(entry, finish) => record(r, entry, finish)} onDrop={() => drop(r)} onClose={() => setOpen(null)} />}
         {failed(r.id)}</div>; })}</section>
   </>;
 }
 
-function Made({ r, setup, stuck, busy, onSave, onClose }) {
+function Made({ r, setup, stuck, busy, onSave, onDrop, onClose }) {
   const start = stuck?.made || r.left, [made, setMade] = useState(short(start)), [text, setText] = useState(""), [lots, setLots] = useState({});
   const lotsOf = l => (setup.lots || []).filter(v => v.product_id === l.source_snapshot?.recipe?.product_id && !(Number(v.remainingRecordedQuantity) <= 0));
   const recipe = (setup.recipes || []).find(x => x.id === r.task.recipe_version_id), uses = preparedLines(recipe), step = Number(r.task.task_snapshot.batch_yield) > 0 ? Number(short(r.task.task_snapshot.batch_yield)) : 1;
@@ -235,8 +255,8 @@ function Made({ r, setup, stuck, busy, onSave, onClose }) {
       <select className={`${box} block w-full min-h-[52px] mt-1 font-normal`} value={lots[l.id] || ""} onChange={e => setLots(x => ({ ...x, [l.id]: e.target.value }))}><option value="">Choose a batch</option>{lotsOf(l).map(v => <option key={v.id} value={v.id}>Made {asDate(v.performed_at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}{v.remainingRecordedQuantity != null ? `, ${short(v.remainingRecordedQuantity)} ${v.base_unit} left` : ""}</option>)}</select>
       {!lotsOf(l).length && <span className="block font-normal mt-1">None is recorded with any left. Record that item first.</span>}</label>)}
     {!stuck && <label className="block text-base font-semibold text-jm-ink">Note (optional)<input aria-label={`Note for ${r.name}`} className={`${box} w-full min-h-[52px] mt-1 font-normal`} maxLength={500} value={text} onChange={e => setText(e.target.value)} /></label>}
-    <p className="text-base text-jm-ink-2">Ingredients are counted from the recipe.</p>
+    <p className="text-base text-jm-ink-2">{stuck ? "This amount was sent, but no answer came back. Send it again, or let it go and enter another." : "Ingredients are counted from the recipe."}</p>
     <div className="flex flex-wrap gap-2"><button type="button" className={go} disabled={busy || (!stuck && !ok)} onClick={() => save(true)}>{busy ? "Saving…" : "Save, it's finished"}</button>
-      <button type="button" className={alt} disabled={busy || (!stuck && !ok)} onClick={() => save(false)}>Save, more to come</button><button type="button" className={alt} disabled={busy} onClick={onClose}>Close</button></div>
+      <button type="button" className={alt} disabled={busy || (!stuck && !ok)} onClick={() => save(false)}>Save, more to come</button>{stuck && <button type="button" className={alt} disabled={busy} onClick={onDrop}>Don't send it</button>}<button type="button" className={alt} disabled={busy} onClick={onClose}>Close</button></div>
   </div>;
 }

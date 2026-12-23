@@ -26,6 +26,12 @@ export function startInputs(draft, track, who) {
 export const requestOf = inputs => ({ track: inputs.track, day_group: inputs.day_group, count_event_id: inputs.count_event_id, note: inputs.note,
   overrides: [...inputs.overrides].sort((a, b) => a.planning_version_id.localeCompare(b.planning_version_id)) });
 export const withChange = (inputs, planId, change) => ({ ...inputs, overrides: [...inputs.overrides.filter(o => o.planning_version_id !== planId), ...(change ? [{ planning_version_id: planId, ...change }] : [])] });
+// A manager's own changes, kept apart from the saved list so another manager's changes to other items stay: the list
+// they were made on (base), the pars they picked, and one entry for each item (null: back to the suggested amount).
+export function withWork(start, work, plans) {
+  const inputs = Object.entries(work?.changes || {}).reduce((i, [id, c]) => withChange(i, id, c), start);
+  return { ...inputs, day_group: work?.day_group || start.day_group, overrides: inputs.overrides.filter(o => plans.some(p => p.id === o.planning_version_id)) };
+}
 // The saved list still says what is on screen, so it can be released without saving again.
 export const sameInputs = (saved, inputs) => { const key = i => JSON.stringify([i.day_group, i.count_event_id, i.note, [...i.overrides].map(o => [o.planning_version_id, o.kind, o.quantity == null ? null : Number(o.quantity), o.reason]).sort()]); return !!saved && key(saved) === key(inputs); };
 

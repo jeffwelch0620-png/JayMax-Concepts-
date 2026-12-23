@@ -24,12 +24,13 @@ const dayName = iso => iso === todayISO() ? "today" : iso === daysBack(1) ? "yes
 const pick = on => `${alt} ${on ? "!bg-jm-accent !text-jm-on-accent" : ""}`;
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-export function ApprovalsPage({ rid, user, drafts, onOpen, onOpenOrder }) {
+export function ApprovalsPage({ rid, user, initialDay, drafts, onOpen, onOpenOrder }) {
   const store = canonicalStoreId(rid), maker = BULK_MADE_AT[rid], owner = user?.role === "owner";
   const [view, setView] = useState(null), [epoch, setEpoch] = useState(0), [said, setSaid] = useState(""), refresh = () => setEpoch(n => n + 1);
+  const other = initialDay && (initialDay < daysBack(DAYS - 1) || initialDay > todayISO()) ? initialDay : null;   // opened from another day's list
   useEffect(() => {
     let live = true;
-    const days = Array.from({ length: DAYS }, (_, n) => daysBack(n)), failed = [];
+    const days = Array.from({ length: DAYS }, (_, n) => daysBack(n)), failed = []; if (other) days.push(other);
     const part = (name, go) => Promise.resolve().then(go).catch(e => { failed.push([name, errorText(e)]); return null; });
     (async () => {
       const [queues, supply, sheet, orders] = await Promise.all([
@@ -53,7 +54,7 @@ export function ApprovalsPage({ rid, user, drafts, onOpen, onOpenOrder }) {
   const failed = [...new Map(view.failed).entries()], done = text => { setSaid(text); refresh(); };
   return <div className="space-y-4" data-testid="approvals-page">
     <div className="flex flex-wrap justify-between items-end gap-3"><div><h1 className="font-display text-3xl font-bold text-jm-ink-strong">Approvals</h1>
-      <p role="status" className={`text-lg font-semibold ${total || failed.length ? "text-jm-warn" : "text-jm-ok"}`} data-testid="approvals-summary">{total ? `${plural(total, "thing")} waiting` : failed.length ? "Not everything could be checked" : "Nothing is waiting"}</p><p className="text-base text-jm-ink-2">Cook reports are checked for the last {DAYS} days.</p></div>
+      <p role="status" className={`text-lg font-semibold ${total || failed.length ? "text-jm-warn" : "text-jm-ok"}`} data-testid="approvals-summary">{total ? `${plural(total, "thing")} waiting` : failed.length ? "Not everything could be checked" : "Nothing is waiting"}</p><p className="text-base text-jm-ink-2">Cook reports are checked for the last {DAYS} days{other ? ` and ${dayName(other)}` : ""}.</p></div>
       <button type="button" className={alt} onClick={refresh}>Refresh</button></div>
     {failed.map(([name, text]) => <p key={name} role="alert" className={note}>Couldn't read {name}: {text}</p>)}
     {said && <p role="status" className="text-base font-semibold text-jm-ok">{said}</p>}

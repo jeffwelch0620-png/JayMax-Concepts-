@@ -9,7 +9,7 @@ export const refused = e => [400, 403, 404, 409, 422, 428].includes(e?.response?
 export const UNCONFIRMED = "This wasn't confirmed. Try again; it can't be saved twice.";
 
 export function useSave(scope, kept) {
-  const own = useRef(new Map()), store = kept || own.current, live = useRef(true);
+  const own = useRef(new Map()), store = kept || own.current, live = useRef(true), last = useRef(null);
   const [busy, setBusy] = useState(""), [error, setError] = useState(null), key = id => `save:${scope}:${id}`;
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   // make: builds { body, ...what send needs }; send(attempt); good(answer, attempt): the server's answer is this save's.
@@ -17,7 +17,7 @@ export function useSave(scope, kept) {
   // dropped: had it landed, the new one is refused and the page shows what was saved. Without it (recording a batch,
   // which has no revision) the kept request is always the one sent.
   async function run(id, make, send, good, what = null) {
-    setBusy(id); setError(null);
+    setBusy(id); setError(null); last.current = null;
     try {
       let a = store.get(key(id));
       if (a && what !== null && a.what !== what) { store.delete(key(id)); a = null; }
@@ -31,10 +31,10 @@ export function useSave(scope, kept) {
       store.delete(key(id));
       return r;
     } catch (e) {
-      if (refused(e)) store.delete(key(id));
+      last.current = e?.response?.status || 0; if (refused(e)) store.delete(key(id));
       if (live.current) setError({ id, text: errorText(e), refused: refused(e), status: e?.response?.status });
       return null;
     } finally { if (live.current) setBusy(""); }
   }
-  return { run, busy, error, clear: () => setError(null), waiting: id => store.get(key(id)) || null, forget: id => store.delete(key(id)), isLive: () => live.current };
+  return { run, busy, error, clear: () => setError(null), waiting: id => store.get(key(id)) || null, forget: id => store.delete(key(id)), isLive: () => live.current, status: () => last.current };
 }

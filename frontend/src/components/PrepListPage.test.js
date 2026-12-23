@@ -50,7 +50,7 @@ test("a changed amount needs a reason, shows it, and is what gets saved", async 
 test("a release that fails after the save says the list is saved and not out yet", async () => {
   await render(); api.savePrepExecution.mockRejectedValueOnce({ response: { status: 409, data: { detail: "Prep execution changed." } } }); await press("Release to the kitchen");
   expect(server.state.saved).toBe(1); expect(server.state.phase).toBe("draft"); expect(text()).toContain("The list is saved, but the kitchen can't see it yet."); expect(text()).toContain("Prep execution changed.");
-  await press("Release to the kitchen"); expect(server.state.saved).toBe(1); expect(server.state.phase).toBe("released");
+  await press("Release to the kitchen"); expect(server.state.phase).toBe("released");   // worked out and saved again, since the server may have refused the saved one for good
 });
 
 test("an item nobody counted holds the list until it has an amount", async () => {
@@ -81,6 +81,19 @@ test("a change made after an unanswered save is what the kitchen gets", async ()
     await press("Change Coleslaw"); await type("Coleslaw to make", "10"); await press("Busier than usual"); await press("Use this amount"); await press("Release to the kitchen");
     expect(server.state.phase).toBe("released"); expect(server.tasks()[0].planned_quantity).toBe("10");
   }
+});
+
+test("another manager's saved list is shown with these changes on top, and nothing goes out until one is picked", async () => {
+  const other = async (overrides, key) => { const version = server.state.versions, draft = { track: "daily", day_group: "weekday", count_event_id: uid(90), note: "Made by another", overrides }, p = await server.previewPrepDayDraft("berts", day, draft, version); await server.savePrepDayDraft("berts", day, { draft, expected_review_hash: p.reviewHash }, version, key); };
+  const theirs = { planning_version_id: uid(101), kind: "fixed_quantity", quantity: "12", reason: "Catering order" }, change = async n => { await press("Change Coleslaw"); await type("Coleslaw to make", n); await press("Busier than usual"); await press("Use this amount"); };
+  await render(); await change("8"); await other([theirs], "o1"); await press("Release to the kitchen"); expect(server.state.phase).toBe("draft"); expect(text()).toContain("Someone saved this list after you started your changes."); expect(text()).toContain("12 pan"); expect(text()).toContain("8 pan"); expect(button("Release to the kitchen").disabled).toBe(true);
+  await press("Keep my changes"); await press("Release to the kitchen"); expect(server.state.phase).toBe("released"); expect(server.tasks().map(t => t.planned_quantity)).toEqual(["8", "12", "0"]); expect(drafts.size).toBe(0);
+  serve(); await render("b"); await change("8"); await other([theirs], "o2"); await press("Refresh"); await press("Use the saved list"); expect(text()).not.toContain("8 pan"); await press("Release to the kitchen"); expect(server.tasks().map(t => t.planned_quantity)).toEqual(["6", "12", "0"]);
+});
+
+test("a saved list the server won't release as it is gets saved again", async () => {
+  await render(); await press("Save for later"); expect(button("Saved, not released").disabled).toBe(true); api.previewPrepExecution.mockRejectedValueOnce({ response: { status: 409, data: { detail: "Draft sources changed. Save and review a fresh dated draft before release" } } });
+  await press("Release to the kitchen"); expect(text()).toContain("Draft sources changed"); await press("Release to the kitchen"); expect(server.state.saved).toBe(2); expect(server.state.phase).toBe("released");
 });
 
 test("a change that is still open holds the release until it is used or closed", async () => {
@@ -123,6 +136,13 @@ test("a record whose answer was lost after it landed is shown as recorded, not s
   expect(server.state.batches).toHaveLength(1); expect(text()).toContain("6 pan is recorded for today but isn't on this list yet"); expect(button("Save, it's finished")).toBeUndefined(); expect(drafts.size).toBe(0);
   server.state.lose.push("savePrepExecution"); await press("Add it, more to come"); expect(lines()).toEqual([["Coleslaw", "started"]]);   // landed, though its answer was lost
   await press("Record Coleslaw"); await type("Coleslaw made", "1"); await press("Save, it's finished"); expect(server.state.batches).toHaveLength(2); expect(server.state.links).toHaveLength(2); expect(lines()).toEqual([["Coleslaw", "done"]]);
+});
+
+test("a record that never landed isn't sent on top of one made elsewhere, and can be let go", async () => {
+  await render(); await press("Release to the kitchen"); await press("Record Coleslaw"); api.saveNativePrepBatch.mockRejectedValueOnce(new Error("Network Error")); await press("Save, more to come");
+  const { event } = await server.saveNativePrepBatch("berts", { batch: { recipe_version_id: uid(300), business_date: day, output_quantity: "4" } }, "other-manager"), command = { action: "link", task_id: server.tasks()[0].id, batch_event_id: event.id }; await server.savePrepExecution("berts", day, "daily", { command }, 1, "other-link");
+  await render("b"); await press("Record Coleslaw"); await press("Save, it's finished"); expect(server.state.batches).toHaveLength(1); expect(text()).toContain("More was recorded for this item since."); expect(drafts.size).toBe(1);
+  await press("Don't send it"); expect(drafts.size).toBe(0); await press("Record Coleslaw"); expect(container.querySelector('[aria-label="Coleslaw made"]').value).toBe("2"); await press("Save, it's finished"); expect(server.state.batches).toHaveLength(2); expect(lines()).toEqual([["Coleslaw", "done"]]);
 });
 
 test("leaving while a record is being prepared sends nothing, and one recorded elsewhere is seen first", async () => {
