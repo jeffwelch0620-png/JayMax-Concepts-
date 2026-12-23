@@ -5,7 +5,9 @@ on hand from that store's latest Bulk count the night before, need = max(0, par 
 and whole batches of the maker's recipe. Read only: what was made is saved through the existing flows,
 production batches for the maker's own Bulk and the Bulk supply sign-off for another store's request
 (bulk_supply.py), so Bert's stock made at Rudd's stays Bert's. The sign-off preview here only turns the
-amounts entered in each item's par unit into that sign-off's exact base amounts. No stock writes."""
+amounts entered in each item's par unit into that sign-off's exact base amounts. No stock writes.
+A prep tablet's name and PIN reads the same sheet and enters what was made for a manager to save
+(bulk_sheet_entries.py, Jeff 2026-12-22)."""
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, localcontext
 from typing import Literal
@@ -13,6 +15,7 @@ from uuid import UUID
 
 from fastapi import HTTPException, Request
 from pydantic import Field, field_validator, model_validator
+import bulk_sheet_entries as entries
 import bulk_supply as bulk
 import prep_day_tasks as day_tasks
 import prep_mapping as mapping
@@ -293,8 +296,12 @@ async def sign_off_preview(conn, store, day, body):
 def install_routes(router, context):
     @router.get('/{store_id}/bulk-prep-sheet/{day}')
     async def read_sheet(store_id: str, day: date, request: Request):
-        _, pool = await context(request, store_id)
-        async with pool.acquire() as conn, conn.transaction(isolation='repeatable_read', readonly=True): return await read(conn, store_id, day)
+        actor, pool = await context(request, store_id)
+        async with pool.acquire() as conn, conn.transaction(isolation='repeatable_read', readonly=True):
+            found = await entries.attach(conn, store_id, day, await read(conn, store_id, day))
+            # A prep tablet's session can't read the production records, so the sheet says what is already saved.
+            if str(actor).startswith('member:'): found['saved_products'] = await entries.saved_products(conn, store_id, day)
+            return found
 
     # Signing off what was made for another store is the maker's step (backend/positions.py bulk_fulfill).
     @router.post('/{store_id}/bulk-prep-sheet/{day}/sign-off-preview')

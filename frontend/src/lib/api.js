@@ -305,6 +305,9 @@ const staffAuth = () => {
 };
 export const NIGHT_MANAGER = "night_manager";
 export const PREP_TABLET = "prep_tablet";
+// The prep tablet's Bulk prep sheet (Jeff 2026-12-22): read it, and enter what was made for the manager to save.
+export const staffBulkPrepSheet = async (rid, day) => (await axios.get(`${purchaseUrl(rid)}/bulk-prep-sheet/${encodeURIComponent(day)}`, { headers: staffAuth() })).data;
+export const enterBulkPrepSheet = async (rid, day, body, key) => (await axios.post(`${purchaseUrl(rid)}/bulk-prep-sheet/${encodeURIComponent(day)}/entries`, body, { headers: { ...staffAuth(), "Idempotency-Key": key } })).data;
 export const staffNightCountSetup = async (rid) => (await axios.get(`${purchaseUrl(rid)}/prep-observations/setup`, { headers: staffAuth() })).data;
 export const staffNightCountPreview = async (rid, body) => (await axios.post(`${purchaseUrl(rid)}/prep-observations/count/preview`, body, { headers: staffAuth() })).data;
 export const staffNightCountSave = async (rid, body, key) => (await axios.post(`${purchaseUrl(rid)}/prep-observations/count`, body, { headers: { ...staffAuth(), "Idempotency-Key": key } })).data;

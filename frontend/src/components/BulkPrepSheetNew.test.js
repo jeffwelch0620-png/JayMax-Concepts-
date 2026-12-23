@@ -182,3 +182,34 @@ test("after counting a missed item, a failed read keeps the sheet and a resent r
   api.bulkPrepSheet.mockResolvedValue(data("req-2")); await press("Try again");
   expect(has("Couldn't read the amounts again")).toBe(false); expect(typed("Pizza sauce for Bert's")).toBe("2");
 });
+
+const entered = (l, made, more = {}) => ({ ...l, entry: { made, made_in: "batches", batch_base_yield: "640", planned: l.batches, reason: null, entered_by: "Invented prep lead", ...more } });
+
+test("what the prep tablet entered is saved together for this kitchen's own items, with who made it and why it was short", async () => {
+  await open([entered(mac, "3"), entered({ ...mac, product_id: "ranch-r", name: "Ranch" }, "2.000000", { reason: "Ran out of product" }), { ...mac, product_id: "third-r", name: "Third" }], []);
+  expect(line("rudds:mac-r").textContent).toContain("Invented prep lead entered 3 batches");
+  await press("Save those 2 items");
+  const [one, two] = api.previewNativePrepBatch.mock.calls.slice(-2).map(c => c[1]);
+  expect(one.planned_batches).toBe("3"); expect(one.note).toBe("Bulk prep sheet 2026-12-22: Invented prep lead made 3 batches");
+  expect(two.planned_batches).toBe("2"); expect(two.note).toContain("Invented prep lead made 2 batches"); expect(two.note).toContain("Comment: 2 of 3 made: Ran out of product");
+  expect(has("Saved: 3 batches made")).toBe(true); expect(line("rudds:third-r")).not.toBeNull(); expect(has("Save those")).toBe(false);
+});
+
+test("what the prep tablet entered for Bert's is ready to send, and a changed amount is the manager's own", async () => {
+  await open([], [entered(sauce, "1", { reason: "Ran out of time" })]);
+  expect(line("berts:1")).toBeNull(); expect(has("Made 1 batch of 2. Ran out of time. Entered by Invented prep lead. Not sent yet.")).toBe(true);
+  await press("Send Bert's their Bulk"); await press("Send to Bert's");
+  const body = api.previewBulkSheetSignOff.mock.calls.slice(-1)[0][2];
+  expect(body.lines[0].made).toBe("1"); expect(body.note).toContain("made by Invented prep lead"); expect(body.note).toContain("1 of 2 made: Ran out of time");
+});
+
+test("an item that needed nothing but was made anyway still shows to be saved", async () => {
+  await open([entered(full, "1")], []);
+  await press("Save that item"); expect(has("Saved: 1 batch made")).toBe(true);
+});
+
+test("an entry at another batch size isn't used", async () => {
+  await open([], [entered(sauce, "2", { batch_base_yield: "320" })]);
+  expect(line("berts:1").textContent).toContain("the batch size has changed since"); expect(line("berts:1").querySelector("input").value).toBe("2");
+  expect(has("Entered by")).toBe(false);
+});
