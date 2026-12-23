@@ -2,8 +2,8 @@
 // several tabs, with other screens nested below or dropped down in Side Menus." Five tabs, each with its own
 // pages, and a Setup list at the side. Ids are App.js page ids; a page still has its old screen until it is rebuilt.
 export const MENU = [
-  { id: "today", label: "Today", pages: [{ id: "managerOverview", label: "Store dashboard" }, { id: "managerHandoff", label: "Handoff note" }] },
-  { id: "prep", label: "Prep", pages: [{ id: "prep", label: "Prep" }] },
+  { id: "today", label: "Today", pages: [{ id: "managerOverview", label: "Store dashboard" }, { id: "approvals", label: "Approvals" }, { id: "managerHandoff", label: "Handoff note" }] },
+  { id: "prep", label: "Prep", pages: [{ id: "prep", label: "Prep list" }, { id: "bulk", label: "Bulk" }, { id: "prepMore", label: "More prep" }] },
   { id: "counts", label: "Counts", pages: [{ id: "counts", label: "Enter counts" }] },
   { id: "buying", label: "Buying", pages: [{ id: "order", label: "Plan an order" }, { id: "purchaseOrders", label: "Orders" }, { id: "invoices", label: "Invoices" }, { id: "history", label: "Purchase history" }] },
   { id: "reports", label: "Reports", pages: [{ id: "analytics", label: "Sales and prep" }, { id: "dashboard", label: "Food cost" }] },
@@ -14,11 +14,16 @@ export const SETUP = [{ id: "setup", label: "Items and pars" }, { id: "costing",
 // "Use the old screens" still reaches them.
 export const RETIRED = ["sales", "adjustments", "scheduling"];
 
-const STORE_PAGES = ["managerOverview", "prep", "counts"];
+// Pages the new menu adds; the old tabs reach the same work inside Prep.
+const NEW_PAGES = { managerOverview: ["approvals"], prep: ["bulk", "prepMore"] };
+export const managesStore = user => ["owner", "manager"].includes(user?.role);
+const STORE_PAGES = ["managerOverview", "approvals", "prep", "bulk", "prepMore", "counts"];
 // The pages a login sees in the new menu. Every store manager has the General Manager's three until Buying and
 // Reports are rebuilt (Jeff 2026-12-21: other tabs after rework). The server checks every permission again.
-export function menuPages(user, visible) {
-  const ids = visible.map(t => t.id).filter(id => !RETIRED.includes(id));
+// prepPages: false where this build has no dated prep lists; Prep then stays the one old page.
+export function menuPages(user, visible, { prepPages = true } = {}) {
+  const manages = prepPages && managesStore(user);
+  const ids = visible.map(t => t.id).filter(id => !RETIRED.includes(id)).flatMap(id => [id, ...(manages ? NEW_PAGES[id] || [] : [])]);
   if (user?.role === "owner") return [...ids, "logins"];
   if (user?.role === "manager") return ids.filter(id => STORE_PAGES.includes(id));
   if (user?.role === "staff") return ids.filter(id => ["prep", "counts"].includes(id));   // the food cost page refuses staff

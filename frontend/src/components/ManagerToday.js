@@ -18,7 +18,7 @@ const h2 = "font-display text-2xl font-bold text-jm-ink-strong";
 const time = at => { const d = new Date(String(at || "").replace(" ", "T").replace(/(\.\d{3})\d+/, "$1")); return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); };
 const tidy = n => String(Math.round(n * 100) / 100);
 
-function Receive({ rid, request, by, onDone }) {
+export function Receive({ rid, request, by, onDone }) {
   const lines = request.lines.filter(l => Number(l.sent_base_quantity) > 0);
   const [typed, setTyped] = useState(() => Object.fromEntries(lines.map(l => [l.ordinal, receiveUnit(l).sent]))), [note, setNote] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const attempt = useRef(null);

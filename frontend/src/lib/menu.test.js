@@ -12,13 +12,20 @@ test("an owner gets five tabs and Setup, and every page is on the menu once or n
   expect(shape({ role: "owner" })).toEqual({ tabs: ["Today", "Prep", "Counts", "Buying", "Reports"], setup: ["Items and pars", "Recipes and costs", "Menu items", "Recipe cards", "Staff and PINs", "Logins"] });
   const listed = [...MENU.flatMap(t => t.pages), ...SETUP].map(p => p.id);
   expect(new Set(listed).size).toBe(listed.length);
-  expect([...listed.filter(id => id !== "logins"), ...RETIRED].sort()).toEqual(TABS.map(t => t.id).sort());
+  const added = ["logins", "approvals", "bulk", "prepMore"];   // pages the new menu has that were part of an old tab
+  expect([...listed.filter(id => !added.includes(id)), ...RETIRED].sort()).toEqual(TABS.map(t => t.id).sort()); expect(pages({ role: "owner" })).toEqual(expect.arrayContaining(added));
 });
 
 test("every store manager gets Today, Prep and Counts, and nothing under Setup", () => {
   for (const position of ["GM", "KM", "FOHM", "BPM", "SL-BOH", "SL-FOH", undefined])
     expect(shape({ role: "manager", position })).toEqual({ tabs: ["Today", "Prep", "Counts"], setup: [] });
   expect(landingPage(pages({ role: "manager", position: "GM" }))).toBe("managerOverview");
+});
+
+test("a manager has Approvals, the prep list and Bulk; staff and read-only logins don't, nor does a build without dated prep lists", () => {
+  for (const id of ["approvals", "prep", "bulk", "prepMore"]) expect(pages({ role: "manager", position: "GM" })).toContain(id);
+  for (const user of [{ role: "staff" }, { role: "readonly", position: "AUD" }]) for (const id of ["approvals", "bulk", "prepMore"]) expect(pages(user)).not.toContain(id);
+  const user = { role: "manager", position: "GM" }; expect(menuPages(user, visibleTabs(TABS, user, on), { prepPages: false })).toEqual(["managerOverview", "prep", "counts"]);
 });
 
 test("only an owner gets the Logins page", () => {

@@ -16,7 +16,7 @@ export const SHORT_REASONS = ["Ran out of product", "Ran out of time", "Batch ca
 export const MISSING = { not_found: "couldn't find it", not_reached: "couldn't get to it", not_carried: "marked it as not carried there", no_container: "couldn't count it because its container isn't set up in the app" };
 
 export const card = "bg-jm-surface border border-jm-line rounded-2xl";
-const go = "min-h-[60px] rounded-xl px-5 text-lg font-bold bg-jm-accent text-jm-on-accent disabled:opacity-40";
+export const go = "min-h-[60px] rounded-xl px-5 text-lg font-bold bg-jm-accent text-jm-on-accent disabled:opacity-40";
 export const alt = "min-h-[52px] rounded-xl px-4 text-base font-semibold bg-jm-surface text-jm-ink-strong border-2 border-jm-line-strong disabled:opacity-40";
 export const box = "rounded-xl border border-jm-line-strong bg-jm-field text-jm-ink-strong text-base p-3";
 const step = l => pieces(l) ? 1 : 0.5;
@@ -53,7 +53,7 @@ export function recordedMade(progress, lines) {
 }
 
 const tidy = n => String(Math.round(n * 100) / 100);
-function Stepper({ value, onChange, by, name, max, disabled }) {
+export function Stepper({ value, onChange, by, name, max, disabled }) {
   const n = Number(value) || 0, key = "w-[56px] h-[56px] rounded-xl border-2 border-jm-line-strong bg-jm-surface text-jm-ink-strong text-3xl leading-none disabled:opacity-30";
   return <span className="inline-flex items-center gap-2">
     <button type="button" className={key} aria-label={`Less ${name}`} disabled={disabled || n <= 0} onClick={() => onChange(tidy(Math.max(0, n - by)))}>−</button>
@@ -277,7 +277,7 @@ function Sheet({ rid, day, data, progress, onSent, onMoved, onSaved, onBusy, onC
     {progress?.failed && <p role="alert" className="rounded-xl bg-jm-warn-soft text-jm-warn font-semibold p-3">Couldn't check what was already saved for this run. Look in Production before saving a line someone may have saved earlier.</p>}
     {own?.issue && <p role="alert" className="rounded-xl bg-jm-warn-soft text-jm-warn font-semibold p-3">{here}: {own.issue}</p>}
     {share?.issue && <p role="alert" className="rounded-xl bg-jm-warn-soft text-jm-warn font-semibold p-3">{owner}: {share.issue}</p>}
-    {share && !request && !share.issue && <p role="alert" className="rounded-xl bg-jm-warn-soft text-jm-warn font-semibold p-3">{owner} hasn't sent its Bulk request for this run yet, so {owner}'s numbers come from last night's count. {owner} has to send it (Bulk tab, Send Bulk count) before these lines can be saved.</p>}
+    {share && !request && !share.issue && <p role="alert" className="rounded-xl bg-jm-warn-soft text-jm-warn font-semibold p-3">{owner} hasn't sent its Bulk request for this run yet, so {owner}'s numbers come from last night's count. {owner} has to send it (Bulk page, Send the count) before these lines can be saved.</p>}
     {(share?.not_counted || []).map(x => <p key={x.product_id} role="status" className="rounded-xl bg-jm-warn-soft text-jm-warn font-semibold p-3">Check before prep: {x.name} for {owner}. Last night's closer {MISSING[x.reason] || "couldn't count it"}, so no amount was asked for.</p>)}
     <nav className="grid gap-2 grid-cols-3" aria-label="Whose Bulk">{tabs.map(([k, t, all]) => <button type="button" key={k} aria-current={tab === k} onClick={() => setTab(k)} className={`min-h-[60px] rounded-xl px-3 py-2 text-left border-2 ${tab === k ? "border-jm-accent bg-jm-accent-soft" : "border-jm-line bg-jm-surface"}`}>
       <b className="block text-base text-jm-ink-strong">{t}</b><small className="text-sm text-jm-ink-2">{all.filter(done).length} of {all.length} done</small></button>)}</nav>

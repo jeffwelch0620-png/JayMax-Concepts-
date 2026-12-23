@@ -1,0 +1,32 @@
+import { useEffect, useRef, useState } from "react";
+
+// Every save on the new prep pages (prep list, Bulk, approvals). The exact request is kept with its key until the
+// server confirms it, so pressing again after a lost answer repeats that save and can never make a second one. A
+// refusal means nothing was saved, so the request is dropped. kept: the App's draft store, so an unconfirmed save
+// is still there after another page was opened.
+export const errorText = e => { const d = e?.response?.data?.detail; return typeof d === "string" ? d : Array.isArray(d) ? d.map(x => x.msg).join("; ") : e?.message || "Request failed"; };
+export const refused = e => [400, 403, 404, 409, 422, 428].includes(e?.response?.status);
+export const UNCONFIRMED = "This wasn't confirmed. Try again; it can't be saved twice.";
+
+export function useSave(scope, kept) {
+  const own = useRef(new Map()), store = kept || own.current, live = useRef(true);
+  const [busy, setBusy] = useState(""), [error, setError] = useState(null), key = id => `save:${scope}:${id}`;
+  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  // make: builds { body, ...what send needs }; send(attempt); good(answer, attempt): the server's answer is this save's.
+  async function run(id, make, send, good) {
+    setBusy(id); setError(null);
+    try {
+      let a = store.get(key(id));
+      if (!a) { a = { key: crypto.randomUUID(), ...await make() }; store.set(key(id), a); }
+      const r = await send(a);
+      if (!good(r, a)) throw new Error(UNCONFIRMED);
+      store.delete(key(id));
+      return r;
+    } catch (e) {
+      if (refused(e)) store.delete(key(id));
+      if (live.current) setError({ id, text: errorText(e), refused: refused(e), status: e?.response?.status });
+      return null;
+    } finally { if (live.current) setBusy(""); }
+  }
+  return { run, busy, error, clear: () => setError(null), waiting: id => store.get(key(id)) || null, isLive: () => live.current };
+}
