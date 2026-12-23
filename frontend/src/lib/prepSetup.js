@@ -41,6 +41,8 @@ export function measured(base, baseUnit) {
   const quantity = dividedBy(base, all[unit] || "1");
   return quantity ? { quantity, unit } : { quantity: plain(base), unit: baseUnit };
 }
+// "3 half pans", "1 bucket", "12 lb": a container is counted, a measure isn't.
+export const many = (n, unit) => Number(n) === 1 || STANDARD.includes(unit) || !unit ? unitName(unit || "") : /(s|x|ch|sh)$/.test(unit) ? `${unit}es` : `${unit}s`;
 export const amountText = (base, baseUnit) => { const m = measured(base, baseUnit); return `${Number(Number(m.quantity).toFixed(3))} ${unitName(m.unit)}`; };
 
 // Everything the page needs in one read. A par saved in a container that was resized since names the old size, which the
@@ -49,7 +51,7 @@ export async function readPrepSetup(rid) {
   const [plan, setup] = await Promise.all([api.prepPlanning(rid), api.nativePrepSetup(rid)]);
   const store = { papa_leonis: "papa" }[rid] || rid;
   if (plan?.store_id !== store || !["products", "recipes", "unitProfiles", "plans"].every(k => Array.isArray(plan[k])) || !Array.isArray(setup?.rawItems)) throw new Error("That answer was for another store, or it wasn't complete. Refresh.");
-  const known = new Map(plan.unitProfiles.map(u => [u.id, u])), lost = plan.plans.filter(p => p.active && !known.has(p.unit_profile_id));
+  const known = new Map(plan.unitProfiles.map(u => [u.id, u])), lost = plan.plans.filter(p => !known.has(p.unit_profile_id));
   for (const h of await Promise.all(lost.map(p => api.nativePrepHistory(rid, p.product_id)))) for (const u of h.unitProfiles || []) if (!known.has(u.id)) known.set(u.id, u);
   return { ...plan, rawItems: setup.rawItems, sources: setup.legacySources || [], baseUnits: setup.baseUnits, known };
 }
@@ -69,21 +71,30 @@ export function itemOf(data, id) {
   const pars = plan && { track: plan.track, schedule: plan.schedule, unit: planUnit?.source_unit || null, weekday: plain(plan.weekday_par), weekend: plain(plan.weekend_par), days: plan.recur_days || [], fixed: plan.fixed_quantity == null ? null : plain(plan.fixed_quantity), daily: plan.daily_pars ? plan.daily_pars.map(plain) : null };
   const batch = recipe && { base: plain(recipe.usable_base_yield), quantity: plain(recipe.entered_yield), unit: recipe.review_snapshot.outputProfile.source_unit };
   const stale = !!recipe && (recipe.reviewNeeded || recipe.product_version_id !== version.id), planStale = !!plan?.active && (plan.reviewNeeded || plan.recipe_version_id !== recipe?.id || units[pars.unit]?.id !== plan.unit_profile_id);
-  return { id, version, name: version.name, base: version.base_unit, units, recipe, batch, lines: recipe ? recipe.review_snapshot.lines.map(lineOf) : [], plan, pars, on: !!plan?.active, issues: recipe?.reviewIssues || [], look: stale || planStale,
+  return { id, version, name: version.name, base: version.base_unit, units, recipe, batch, lines: recipe ? recipe.review_snapshot.lines.map(lineOf) : [], plan, pars, on: !!plan?.active, why: whyLook(data, version, units, recipe), look: stale || planStale,
     usedBy: data.recipes.filter(r => r.product_id !== id && r.review_snapshot.lines.some(l => l.source_kind === "prepared" && l.source_snapshot.recipe.product_id === id)).map(r => data.products.find(p => p.product_id === r.product_id)?.name).filter(Boolean) };
 }
 export const prepItems = data => data.products.map(p => itemOf(data, p.product_id)).sort((a, b) => a.name.localeCompare(b.name));
 
-// Why an item needs a look, in plain words.
-export function lookText(item) {
-  const said = item.issues.join(" ");
-  if (/Purchased ingredient/.test(said)) return "Something it's made from was renamed or repacked.";
-  if (/Prepared ingredient|ancestry|producing/.test(said)) return "A prep item it's made from changed.";
-  return "Its name, container or batch size changed after its pars were set.";
+// Why an item needs a look, in plain words. The server's own reasons don't say which ingredient, so each line's saved
+// versions are compared with the ones in use now.
+function whyLook(data, version, units, recipe) {
+  if (!recipe) return []; const said = (recipe.reviewIssues || []).join(" "), out = [];
+  for (const l of recipe.review_snapshot.lines) {
+    if (l.source_kind === "raw") { const now = data.rawItems.find(r => r.code === l.raw_item_code), old = l.source_snapshot.raw.name; if (!now) out.push(`${old} isn't on the list of items any more.`); else if (now.name !== old) out.push(`${old} is called ${now.name} now.`); continue; }
+    const id = l.source_snapshot.recipe.product_id, v = data.products.find(p => p.product_id === id), name = v?.name || l.source_snapshot.product.name, u = v && data.unitProfiles.find(p => p.product_version_id === v.id && p.source_unit === l.source_unit);
+    if (u && !same(u.base_units_per_source_unit, l.factor)) out.push(`A ${l.source_unit} of ${name} holds ${amountText(plain(u.base_units_per_source_unit), v.base_unit)} now, not ${amountText(plain(l.factor), v.base_unit)}.`);
+    else if (!u || u.id !== l.prepared_profile_id || data.recipes.find(r => r.product_id === id)?.id !== l.prepared_recipe_id) out.push(`${name} goes into it and was changed.`);
+  }
+  if (!out.length && /Purchased ingredient/.test(said)) out.push("Something bought that goes into it was repacked.");
+  if (/Legacy source/.test(said)) out.push("The old recipe it was copied from was changed or removed.");
+  if (!out.length && /ancestry/.test(said)) out.push("Something in one of its ingredients was changed.");
+  return out;
 }
+export const lookText = item => item.why.join(" ") || "Its name, container or batch size was changed, and its pars weren't saved after.";
 export function parText(p, mode = "window") {
   if (!p) return "No pars yet";
-  const n = v => Number(Number(v).toFixed(3)), unit = unitName(p.unit || "");
+  const n = v => Number(Number(v).toFixed(3)), unit = many(p.schedule === "recurring" ? n(p.fixed) : 2, p.unit);
   if (p.schedule === "on_demand") return "Only when it's asked for";
   if (p.schedule === "recurring") return `${n(p.fixed)} ${unit} every ${p.days.map(d => DAYS[d]).join(", ")}`;
   if (p.track === "bulk" && mode === "daily" && p.daily) return `${p.daily.map((v, i) => `${DAYS[i]} ${n(v)}`).join(", ")} ${unit}`;
@@ -91,8 +102,6 @@ export function parText(p, mode = "window") {
   return `${a} ${n(p.weekday)}, ${b} ${n(p.weekend)} ${unit}`;
 }
 
-const known = (item, want, unit) => want.units?.[unit] ?? item.units[unit]?.factor ?? MEASURES[item.base]?.[unit] ?? null;
-export const factorOf = known;
 const checks = { name: i => i.name, plan: i => i.on ? planText(i.pars) : "off", batch: i => i.batch && Number(i.batch.base), lines: i => linesText(i.lines) };
 // Only what was touched here is saved. If someone else changed that same part meanwhile, theirs isn't written over.
 // tried: what earlier presses of Save sent from here, so a part that landed without an answer isn't taken for theirs.
@@ -109,13 +118,15 @@ const unitSave = (item, unit, factor, note) => ({ part: STANDARD.includes(unit) 
 // batch: {base, quantity, unit}, lines, plan ("off" takes it off its list), note }.
 export function nextSave(data, item, want) {
   const note = want.note?.trim() || NOTE, renamed = want.name && item && want.name.trim() !== item.name;
-  if (!item) return { part: "the name", what: "product", body: { name: want.name.trim(), base_unit: want.base, note, verified: true } };
+  if (!item) return { part: "the name", what: "product", body: { name: want.name.trim(), base_unit: want.base, note: NOTE, verified: true } };   // no typed note: a retry sends the same words
   // Containers still sitting on the version before this one are saved again first, or a second rename would lose them.
   const left = renamed && Object.keys(item.units).find(u => item.units[u].old);
   if (left) return unitSave(item, left, item.units[left].factor, note);
   if (renamed) return { part: "the name", what: "product", body: { product_id: item.id, predecessor_id: item.version.id, name: want.name.trim(), base_unit: item.base, note, verified: true } };
   // A unit called "batch" always means one batch, so it follows the batch size.
   const hasBatch = !!item.units.batch, batchMoved = want.batch && hasBatch, sizes = { ...want.units, ...(batchMoved ? { batch: want.batch.base } : {}) };
+  // One that was left behind by a save nobody finished goes back to what a batch really makes.
+  if (hasBatch && !want.batch && item.batch?.unit === "batch" && !same(times(item.batch.quantity, item.units.batch.factor), item.batch.base)) { const each = dividedBy(item.batch.base, item.batch.quantity); if (each) sizes.batch = each; }
   const size = u => sizes[u] ?? item.units[u]?.factor ?? MEASURES[item.base]?.[u] ?? null;
   // A batch keeps its real size when only the container it was written in is resized, so it is written in a plain measure then.
   let batch = want.batch ? (hasBatch ? { quantity: "1", unit: "batch" } : { quantity: plain(want.batch.quantity), unit: want.batch.unit }) : item.batch && { quantity: item.batch.quantity, unit: item.batch.unit };

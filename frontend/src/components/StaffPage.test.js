@@ -32,8 +32,16 @@ test("adding someone whose answer was lost doesn't add them twice, and a name al
 });
 test("someone who left is turned off and can come back; deleting asks first and history refuses it", async () => {
   await show(); await p.press("Change Sample cook"); await p.press("Doesn't work here now"); expect(one("Sample cook").active).toBe(false); expect(p.text()).toContain("Not working here now: 2");
-  await p.press("Delete Sample cook"); expect(sent("deleteStaffMember")).toBe(0); await p.press("Yes, delete Sample cook"); expect(p.text()).toContain("retained history"); await p.press("Keep Sample cook"); await p.press("Bring back Sample cook"); expect(one("Sample cook").active).toBe(true);
+  await p.press("Delete Sample cook"); expect(sent("deleteStaffMember")).toBe(0); await p.press("Yes, delete Sample cook"); expect(p.text()).toContain("They have history here, so they stay on this list."); await p.press("Keep Sample cook"); await p.press("Bring back Sample cook"); expect(one("Sample cook").active).toBe(true);
 });
 test("a server without sign-in by name still shows the list, with no PIN boxes", async () => {
   api.staffSignInRoster.mockRejectedValue(Object.assign(new Error("x"), { response: { status: 503 } })); await show(); expect(p.text()).toContain("Sample cook"); await p.press("Change Sample cook"); expect(p.text()).not.toContain("Give a"); expect(p.text()).not.toContain("PIN set");
+});
+test("a server error that hides a landed save is checked against the list, and an unreadable list stops a second try", async () => {
+  await show(); await p.press("Add a person"); await p.type("New person's name", "Sample newcomer"); api.createStaffMember.mockImplementationOnce(async (rid, b) => { await server.createStaffMember(rid, b); throw Object.assign(new Error("x"), { response: { status: 502, data: "" } }); }); await p.press("Add them"); expect(p.text()).toContain("Sample newcomer is added.");
+  await p.press("Add a person"); await p.type("New person's name", "Sample second"); api.createStaffMember.mockRejectedValueOnce(new Error("Network Error")); api.listStaffMembers.mockRejectedValueOnce(new Error("Network Error")); await p.press("Add them"); expect(p.text()).toContain("Refresh to see whether it was saved"); expect(p.button("Add them").disabled).toBe(true); await p.press("Refresh"); expect(p.button("Add them").disabled).toBe(false);
+});
+test("a later lock is a new unlock, a lock that ran out isn't shown, and what happened is said in the person's row", async () => {
+  await show(); const id = one("Sample closer").id; server.state.lose.push("unlockStaffSignIn"); await p.press("Unlock Sample closer"); expect(row("Sample closer")[0].textContent).toContain("can't be saved twice"); server.state.pins[id].locked_until = new Date(Date.now() + 9e5).toISOString(); await p.press("Refresh"); await p.press("Unlock Sample closer"); expect(row("Sample closer")[0].textContent).toContain("can sign in again"); expect(server.state.pins[id].locked_until).toBeNull(); expect(new Set(api.unlockStaffSignIn.mock.calls.map(c => c[2])).size).toBe(2);
+  server.state.pins[id].locked_until = "2026-12-01T10:00:00Z"; await p.press("Refresh"); expect(row("Sample closer")[0].textContent).toContain("PIN set"); expect(p.button("Unlock Sample closer")).toBeUndefined();
 });

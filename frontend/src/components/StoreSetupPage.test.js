@@ -20,3 +20,6 @@ test("a new area keeps one someone else just added, and only an empty area comes
 test("order days that can't be read, or aren't set up, say so and leave the rest", async () => {
   api.orderCalendar.mockResolvedValue(calendar({ store_id: "rudds" })); await show(); expect(p.text()).toContain("another store"); expect(p.text()).toContain("Storage areas"); api.orderCalendar.mockResolvedValue({ store_id: "berts", installed: false }); await p.press("Refresh"); expect(p.text()).toContain("aren't set up on this server yet");
 });
+test("an area something was just moved into stays, and a failed refresh keeps the order days on screen", async () => {
+  await show(); server.bought("Sample cheddar").storageArea = "Dry storage"; server.state.revision += 1; await p.press("Take off Dry storage"); expect(p.text()).toContain("Something is kept in Dry storage now, so it stays."); expect(server.state.areas).toHaveLength(2); api.orderCalendar.mockRejectedValue(new Error("Network Error")); await p.press("Refresh"); expect(p.text()).toContain("may be out of date"); expect(p.text()).toContain("Monday: count by noon");
+});

@@ -214,7 +214,7 @@ export function SetupTab({ tools = false, items, revision = 0, persistItems, are
       {api.prepObservationsEnabled && <PrepPeriodComparison key={`prep-periods-${rid}`} restaurantId={rid} />}
       {api.prepObservationsEnabled && <PrepPeriodJournal key={`prep-journal-${rid}`} restaurantId={rid} />}
       {api.prepObservationsEnabled && <PrepOpeningStock key={`prep-openings-${rid}`} restaurantId={rid} />}
-      {api.catalogMappingEnabled && !editingCN && <SupplierPriceHistory key={`supplier-prices-${rid}`} restaurantId={rid} items={items} drafts={drafts} onSaved={onCatalogLinked} showToast={showToast} />}
+      {api.catalogMappingEnabled && (tools || !editingCN) && <SupplierPriceHistory key={`supplier-prices-${rid}`} restaurantId={rid} items={items} drafts={drafts} onSaved={onCatalogLinked} showToast={showToast} />}
       {!tools && <><form onSubmit={submit} className={`${cardCls} p-5 mb-6`}>
         {sharedProduct && <p>This product is shared across locations. Product and pack changes require shared catalog review; location flags, pars and supplier prices remain editable.</p>}
         <div className="flex justify-between items-center mb-4 flex-wrap gap-2">
