@@ -96,6 +96,16 @@ test("a saved list the server won't release as it is gets saved again", async ()
   await press("Release to the kitchen"); expect(text()).toContain("Draft sources changed"); await press("Release to the kitchen"); expect(server.state.saved).toBe(2); expect(server.state.phase).toBe("released");
 });
 
+test("changes that missed someone else's release are said, not dropped in silence", async () => {
+  await render(); await press("Change Coleslaw"); await type("Coleslaw to make", "8"); await press("Busier than usual"); await press("Use this amount");
+  const draft = { track: "daily", day_group: "weekday", count_event_id: uid(90), note: "Made by another", overrides: [] }, p = await server.previewPrepDayDraft("berts", day, draft, 0); await server.savePrepDayDraft("berts", day, { draft, expected_review_hash: p.reviewHash }, 0, "o1"); await server.savePrepExecution("berts", day, "daily", { command: { action: "release" } }, 0, "o2");
+  await press("Release to the kitchen"); expect(lines()).toEqual([["Coleslaw", "open"]]); expect(server.tasks()[0].planned_quantity).toBe("6"); expect(text()).toContain("Someone released this list without your changes."); expect(drafts.size).toBe(0);
+});
+
+test("an item someone else finished meanwhile isn't recorded again", async () => {
+  await render(); await press("Release to the kitchen"); await press("Record Coleslaw"); server.state.closed[server.tasks()[0].id] = true; await press("Save, it's finished"); expect(server.state.batches).toHaveLength(0); expect(text()).toContain("Someone finished or changed this item since."); expect(lines()).toEqual([["Coleslaw", "done"]]);
+});
+
 test("a change that is still open holds the release until it is used or closed", async () => {
   await render(); await press("Change Coleslaw"); expect(button("Release to the kitchen").disabled).toBe(true); expect(text()).toContain("Coleslaw is open above."); await press("Close"); expect(button("Release to the kitchen").disabled).toBe(false);
 });

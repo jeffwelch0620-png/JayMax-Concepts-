@@ -35,7 +35,7 @@ export function PrepListPage({ rid, initialContext, drafts, onOpen }) {
 }
 
 function DayList({ rid, day, track, drafts, onBusy, onOpen }) {
-  const store = canonicalStoreId(rid), [data, setData] = useState(null), [error, setError] = useState(""), reads = useRef(0), alive = useRef(true);
+  const store = canonicalStoreId(rid), [data, setData] = useState(null), [error, setError] = useState(""), [missed, setMissed] = useState(false), reads = useRef(0), alive = useRef(true);
   async function load() {
     const n = ++reads.current;
     try {
@@ -45,7 +45,11 @@ function DayList({ rid, day, track, drafts, onBusy, onOpen }) {
       if (!alive.current || n !== reads.current) return null;
       if (draft?.store_id !== store || draft.prep_date !== day || draft.track !== track || !Array.isArray(draft.counts) || !Array.isArray(draft.planning?.plans)
         || given?.execution?.store_id !== store || given.execution.prep_date !== day || given.execution.track !== track || !Array.isArray(given.execution.tasks)) throw new Error("That answer was for another store or day.");
-      if (given.execution.status === "released") drafts?.delete(workKey(rid, day, track));   // these changes went out, or someone released without them
+      if (given.execution.status === "released" && drafts?.has(workKey(rid, day, track))) {
+        // The kept changes went out with the list, or someone released it without them: then say so, once.
+        const out = draft.current?.review_snapshot?.inputs, plans = activePlans(draft.planning, track), work = drafts.get(workKey(rid, day, track));
+        setMissed(!!out && !sameInputs(out, withWork(out, work, plans))); drafts.delete(workKey(rid, day, track));
+      }
       const next = { draft, given, production, reports }; setData(next); setError(""); return next;
     } catch (e) { if (alive.current && n === reads.current) setError(errorText(e)); return null; }
   }
@@ -53,6 +57,7 @@ function DayList({ rid, day, track, drafts, onBusy, onOpen }) {
   if (!data) return error ? <p role="alert" className={bad}>Couldn't read this list: {error}</p> : <p role="status">Loading the list…</p>;
   const shared = { rid, day, track, data, drafts, load, onBusy, onOpen };
   return <>{error && <p role="alert" className={note}>Couldn't read the list again, so this may be out of date: {error}</p>}
+    {missed && data.given.execution.status === "released" && <p role="alert" className={note}>Someone released this list without your changes. If they still matter, take the list back and change it.</p>}
     {data.given.execution.status === "released" ? <Released {...shared} /> : <MakeList {...shared} />}</>;
 }
 
@@ -151,6 +156,7 @@ function MakeList({ rid, day, track, data, drafts, load, onBusy, onOpen }) {
   </>;
 }
 
+const OVER = "Someone finished or changed this item since. Look at it before you record more.";
 const STATE = { open: ["Not started", "text-jm-ink-2"], started: ["Part made", "text-jm-warn"], done: ["Done", "text-jm-ok"], changed: ["Changed, needs a look", "text-jm-warn"] };
 
 function Released({ rid, day, track, data, drafts, load, onBusy, onOpen }) {
@@ -186,18 +192,21 @@ function Released({ rid, day, track, data, drafts, load, onBusy, onOpen }) {
     return on && finish ? finishItem(r) : on;
   }
   const finishItem = r => step(`finish:${r.id}`, { action: "finish", task_id: r.id, link_event_id: null, task_complete: null });
+  const fresh = async r => { const [setup, execution] = await Promise.all([api.nativePrepBatchSetup(rid), api.prepExecution(rid, day, track)]); return { setup, now: releasedRows(execution, [], setup.events).find(x => x.id === r.id) }; };
   async function record(r, entry, finish) {
     setSaid("");
     const saved = await save.run(`make:${r.id}`, async () => {
-      const setup = await api.nativePrepBatchSetup(rid), now = releasedRows(execution, [], setup.events).find(x => x.id === r.id);
+      const { setup, now } = await fresh(r);
+      if (!now || ["done", "changed"].includes(now.state)) throw new Error(OVER);
       if (now.loose.length) throw new Error("Something was just recorded for this item. Look at it before you record more.");
       const batch = madeBatch({ setup, row: r, day, made: entry.made, who: me(), note: entry.note, lots: entry.lots }), p = await api.previewNativePrepBatch(rid, batch);
       return { body: { batch, expected_review_hash: p.reviewHash, reviewed: true }, made: entry.made, links: r.links };
     }, async a => {
       // The server can't tell a late repeat from a new batch, so before one goes again the item must still be as it was.
       if (a.tried) {
-        const [setup, now] = await Promise.all([api.nativePrepBatchSetup(rid), api.prepExecution(rid, day, track)]), fresh = releasedRows(now, [], setup.events).find(x => x.id === r.id);
-        if (!setup.events.some(e => e.request_key === a.key) && (!fresh || fresh.links !== a.links || fresh.loose.length)) throw new Error("More was recorded for this item since. If that covers it, don't send this one.");
+        const { setup, now } = await fresh(r), landed = setup.events.some(e => e.request_key === a.key);
+        if (!landed && (!now || ["done", "changed"].includes(now.state))) throw new Error(OVER);
+        if (!landed && (now.links !== a.links || now.loose.length)) throw new Error("More was recorded for this item since. If that covers it, don't send this one.");
       }
       a.tried = true; return api.saveNativePrepBatch(rid, a.body, a.key);
     }, x => !!x?.event?.id);
