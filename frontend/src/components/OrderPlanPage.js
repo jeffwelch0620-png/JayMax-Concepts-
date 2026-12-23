@@ -30,7 +30,7 @@ export function OrderPlanPage({ rid, items, drafts, onMade, showToast }) {
     return { item, skus, sku, qty, cost: cost(sku, qty) };
   }).sort((a, b) => a.item.name.localeCompare(b.item.name));
   const vendors = [...new Set(rows.flatMap(r => r.sku ? [r.sku.vendor] : []))].sort(), picked = vendors.includes(vendor) ? vendor : vendors[0], on = v => rows.filter(r => r.sku?.vendor === v && r.qty !== ""), none = rows.filter(r => !r.sku);
-  const held = vendors.find(v => save.waiting(v)) || null, frozen = !!save.busy || !!held;   // sent and not confirmed: exactly that is sent again
+  const held = save.unsettled()[0] || null, frozen = !!save.busy || !!held;   // sent and not confirmed: exactly that is sent again
   const change = patch => { setError(""); save.clear(); setForm({ ...form, ...patch }); };
   const pick = v => { setLook(null); setError(""); setVendor(v); };
   function review(v) {

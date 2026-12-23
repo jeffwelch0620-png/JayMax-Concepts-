@@ -37,5 +37,5 @@ export function useSave(scope, kept) {
       return null;
     } finally { if (live.current) setBusy(""); }
   }
-  return { run, busy, error, clear: () => setError(null), waiting: id => store.get(key(id)) || null, forget: id => store.delete(key(id)), isLive: () => live.current, status: () => last.current };
+  return { run, busy, error, clear: () => setError(null), waiting: id => store.get(key(id)) || null, unsettled: () => [...store.keys()].filter(k => k.startsWith(key(""))).map(k => k.slice(key("").length)), forget: id => store.delete(key(id)), isLive: () => live.current, status: () => last.current };
 }
