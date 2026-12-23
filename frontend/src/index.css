@@ -52,7 +52,7 @@
 .ops-table td { padding: 9px 10px; border-bottom: 1px solid var(--jm-line-soft); font-size: 13.5px; color: var(--jm-ink-2); }
 .ops-table tbody tr:hover td { background: color-mix(in srgb, var(--jm-mid) 5%, transparent); }
 /* In the new menu's phone layout a wide table scrolls on its own instead of widening the page. */
-@media (max-width: 1023px) { [data-jm-page="light"] .ops-table { display: block; overflow-x: auto; } }
+@media screen and (max-width: 1023px) { [data-jm-page="light"] .ops-table { display: block; overflow-x: auto; } }
 .ops-table tbody tr { transition: background 0.12s ease; }
 
 ::-webkit-scrollbar { width: 10px; height: 10px; }

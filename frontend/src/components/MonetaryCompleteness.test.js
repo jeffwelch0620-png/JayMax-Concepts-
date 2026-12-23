@@ -47,7 +47,7 @@ test('dashboard names unavailable variance, retains the known row and sorts unkn
   const variance = container.querySelector('[data-testid="variance-card"]');
   expect(variance.querySelector('tbody').textContent).toContain('A1');
   expect(variance.querySelector('tbody').textContent).not.toContain('B1');
-  expect(['#f59e0b', 'rgb(245, 158, 11)']).toContain(container.querySelector('[data-testid="metric-variance"]').style.borderTopColor.toLowerCase());
+  expect(container.querySelector('[data-testid="metric-variance"]').dataset.tone).toBe('warn');
   const waste = container.querySelector('[data-testid="waste-card"]');
   expect([...waste.querySelectorAll('span')].map(el => el.textContent)).toEqual(['Spoilage', 'Comp / Giveaway', 'Waste']);
   expect(waste.textContent).toContain('$0.00'); expect(waste.textContent).toContain('Unknown');

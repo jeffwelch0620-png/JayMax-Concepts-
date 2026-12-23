@@ -11,3 +11,5 @@ export function tabletStore() {
 export function setTabletStore(id) {
   try { if (id) localStorage.setItem(KEY, id); else localStorage.removeItem(KEY); return tabletStore() === (id || ""); } catch { return false; }
 }
+// The stores a PIN page offers, out of the ones it may: only this device's store once one is set.
+export const offeredStores = stores => { const only = tabletStore(); return stores.some(s => s.id === only) ? stores.filter(s => s.id === only) : stores; };

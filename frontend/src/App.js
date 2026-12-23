@@ -264,7 +264,7 @@ export default function App() {
     : { className: "min-h-screen bg-jm-bg text-slate-100", style: { "--jm-accent": storeMark(current.id), "--acc": "var(--jm-accent)" } };
   return (
     <div {...look}>
-      <Toaster position="bottom-center" theme={newLook ? "light" : "dark"} offset={newLook ? 84 : undefined} toastOptions={{ style: { background: "var(--jm-surface)", border: "1px solid var(--jm-line-strong)", color: "var(--jm-ink-strong)", ...(newLook ? { fontSize: "16px" } : {}) } }} />
+      <Toaster position="bottom-center" theme={newLook ? "light" : "dark"} offset={newLook ? 84 : undefined} mobileOffset={newLook ? { bottom: 84 } : undefined} toastOptions={{ style: { background: "var(--jm-surface)", border: "1px solid var(--jm-line-strong)", color: "var(--jm-ink-strong)", ...(newLook ? { fontSize: "16px" } : {}) } }} />
       {newLook ? <AppShell title={isOwner ? "All stores" : current.short} stores={stores} loc={loc} onStore={id => id === loc ? openPage(null) : setLoc(id)} email={session.user.email}
         menu={isOwner ? { tabs: [], setup: menuFor(["logins"]).setup } : menuFor(pages)} home={isOwner ? { id: "home", label: "Ownership dashboard" } : null}
         page={isOwner && tab !== "logins" ? "home" : tab} onPage={openPage} onRefresh={STATE_PAGES.includes(tab) && !isOwner ? store.refresh : null}

@@ -37,7 +37,7 @@ const TONES = {
 export function MetricCard({ label, value, sub, tone = "normal", testId }) {
   const t = TONES[tone] || TONES.normal;
   return (
-    <div data-testid={testId} className={`${cardCls} p-4 border-t-2`} style={{ borderTopColor: t.border }}>
+    <div data-testid={testId} data-tone={tone} className={`${cardCls} p-4 border-t-2`} style={{ borderTopColor: t.border }}>
       <div className="text-[10.5px] uppercase tracking-[0.06em] font-bold text-slate-500">{label}</div>
       <div className="text-[22px] font-extrabold mt-1 num" style={{ color: t.color }}>{value}</div>
       {sub && <div className="text-[11.5px] text-slate-500 mt-0.5">{sub}</div>}

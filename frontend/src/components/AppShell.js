@@ -47,8 +47,9 @@ export function AppShell({ title, stores, loc, onStore, menu, page, onPage, home
       return undefined;
     };
     const button = opener.current;
-    window.addEventListener("keydown", key);
-    return () => { window.removeEventListener("keydown", key); button?.focus(); };
+    const wide = () => { if (window.innerWidth >= 1024) close(); };   // turned sideways, the menu is at the side instead
+    window.addEventListener("keydown", key); window.addEventListener("resize", wide);
+    return () => { window.removeEventListener("keydown", key); window.removeEventListener("resize", wide); button?.focus(); };
   }, [open]);
   const link = p => <button key={p.id} type="button" className={row(p.id === page)} aria-current={p.id === page ? "page" : undefined} onClick={() => go(p.id)} data-testid={`nav-page-${p.id}`}>{p.label}</button>;
   const act = (label, fn, testId) => fn && <button type="button" className={row(false)} onClick={() => { setOpen(false); fn(); }} data-testid={testId}>{label}</button>;

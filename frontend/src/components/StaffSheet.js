@@ -12,7 +12,7 @@ import { EveningZoneCount } from "./EveningZoneCount";
 import { NightCount } from "./NightCount";
 import { BulkPrepSheetStaff } from "./BulkPrepSheetStaff";
 import { newScreensBuilt, newScreensOn, chooseOldScreens } from "../lib/newScreens";
-import { tabletStore } from "../lib/tabletStore";
+import { offeredStores } from "../lib/tabletStore";
 import { enablePushNotifications, disablePushNotifications, pushSupported } from "../lib/push";
 import { inpCls, btnAcc, btnGhost, cardCls, Pill } from "./common";
 import { useCountSheet, CountSheetControls, CountSheetBanner, CountSheetList, SaveAllCountsButton } from "./CountSheet";
@@ -49,8 +49,8 @@ export function StaffSheet({ onClose, onPersonalLogin, drafts, stores = RESTAURA
   const prepCountDrafts = drafts || privatePrepCountDrafts.current;
   const personal = api.staffPersonalLoginEnabled;
   // A personal session survives a reload in the same tab, never beyond it.
-  const resumed = personal ? api.currentStaffSession() : null;
-  const [rid, setRid] = useState(resumed?.rid || tabletStore() || (stores.length === 1 ? stores[0].id : ""));
+  const kept = personal ? api.currentStaffSession() : null, resumed = kept && stores.some((s) => s.id === kept.rid) ? kept : null;
+  const [rid, setRid] = useState(resumed?.rid || (offeredStores(stores).length === 1 ? offeredStores(stores)[0].id : ""));
   const [duty, setDuty] = useState(resumed?.duty || null);
   // The prep tablet opens on Bulk prep where Bulk is made; at Bert's (Bulk made at Rudd's) it opens on Daily.
   const [chosenTrack, setTrack] = useState(resumed?.duty === api.PREP_TABLET ? "bulk" : "daily");
@@ -295,7 +295,7 @@ export function StaffSheet({ onClose, onPersonalLogin, drafts, stores = RESTAURA
           <div className={`${cardCls} p-6`} data-testid="staff-pin-gate">
             <div className="flex items-center gap-2 mb-4"><Lock size={16} style={{ color: "var(--jm-brand)" }} /><span className="font-display font-bold text-slate-100">Enter your store's staff PIN</span></div>
             <div className="flex gap-2 mb-4 flex-wrap">
-              {(tabletStore() ? RESTAURANTS.filter((r) => r.id === tabletStore()) : stores).map((r) => (
+              {offeredStores(stores).map((r) => (
                 <button key={r.id} onClick={() => setRid(r.id)} data-testid={`staff-store-${r.id}`}
                   className={`rounded-full px-4 py-2 text-sm font-bold border transition ${rid === r.id ? "text-jm-on-accent" : "text-slate-400 bg-jm-surface border-jm-line"}`}
                   style={rid === r.id ? { background: storeMark(r.id), borderColor: storeMark(r.id) } : {}}>

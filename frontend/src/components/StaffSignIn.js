@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { storeMark } from "../theme/storeMark";
 import { Lock } from "lucide-react";
 import { RESTAURANTS } from "../lib/calc";
-import { tabletStore } from "../lib/tabletStore";
+import { offeredStores } from "../lib/tabletStore";
 import * as api from "../lib/api";
 import { inpCls, btnAcc, btnGhost, cardCls } from "./common";
 
@@ -17,7 +17,7 @@ const detail = (e, fallback) => {
 // letters on, so the store's roster is never listed. A first PIN from an owner is replaced here.
 // large: the new screens' big buttons and boxes (Jeff 2026-12-21: "Large and easy to press like all others").
 export function StaffSignIn({ rid, setRid, onSignedIn, large = false, stores = RESTAURANTS }) {
-  const only = tabletStore(), offered = only ? RESTAURANTS.filter((r) => r.id === only) : stores;   // a device set to one store offers no other
+  const offered = offeredStores(stores);
   const remembered = api.rememberedStaff(rid);
   const [member, setMember] = useState(remembered ? { id: remembered.id, name: remembered.name } : null);
   const [query, setQuery] = useState("");
