@@ -44,11 +44,11 @@ test("a short line needs a reason, 0 can be saved, and it can be fixed after", a
   expect([...line("rudds:mac-r").querySelectorAll("button")].find(b => b.textContent === "Save 0").disabled).toBe(true);
   await press("Ran out of time"); await press("Save 0");
   expect(api.enterBulkPrepSheet.mock.calls[0][2]).toEqual({ line_store_id: "rudds", product_id: "mac-r", made: "0", made_in: "batches", batch_base_yield: "640", reason: "Ran out of time" });
-  expect(has("Made 0 batches of 3. Ran out of time")).toBe(true);
+  expect(has("You entered 0 batches of 3. Ran out of time")).toBe(true);
   await press("Fix Mac sauce for Rudd's");
   for (let i = 0; i < 6; i += 1) await press("More Made Mac sauce for Rudd's");
   await press("Made all 3");
-  expect(api.enterBulkPrepSheet.mock.calls[1][2].reason).toBeUndefined(); expect(has("Made 3 batches")).toBe(true);
+  expect(api.enterBulkPrepSheet.mock.calls[1][2].reason).toBeUndefined(); expect(has("You entered 3 batches")).toBe(true);
 });
 
 test("a save whose answer was lost is sent again with the same key", async () => {
@@ -70,10 +70,10 @@ test("a refused save says why and can be entered again", async () => {
 test("what was entered earlier shows as done, and what the manager saved is closed", async () => {
   const entry = { made: "2.000000", made_in: "batches", batch_base_yield: "640", reason: "Ran out of product", entered_by: "Invented prep lead" };
   await open([{ ...mac, entry }], [sauce]);
-  expect(line("rudds:mac-r")).toBeNull(); expect(has("Made 2 batches of 3. Ran out of product")).toBe(true);
+  expect(line("rudds:mac-r")).toBeNull(); expect(has("Invented prep lead entered 2 batches of 3. Ran out of product")).toBe(true);
   await act(async () => root.render(<div />));
   await open([{ ...mac, entry }], [sauce], { saved_products: ["mac-r"] }, { id: "req-1", status: "sent" });
-  expect(has("You entered 2 batches. Your manager has saved this one.")).toBe(true);
+  expect(has("Invented prep lead entered 2 batches. Your manager has saved this one.")).toBe(true);
   expect([...container.querySelectorAll("button")].some(b => /Fix|Made/.test(b.textContent))).toBe(false);
 });
 
@@ -86,4 +86,17 @@ test("nothing can be entered before the day, before Bert's request, or until it 
   expect(has("Bert's hasn't sent its Bulk request")).toBe(true); expect(buttons()).toBe(1);
   await act(async () => root.render(<div />)); await open([mac], [sauce], { entries_ready: false });
   expect(has("isn't set up yet")).toBe(true); expect(buttons()).toBe(0);
+});
+
+test("items nobody can enter are named for the manager and aren't counted as left to make", async () => {
+  const lost = { ...mac, product_id: "ranch-r", name: "Ranch", batch_base_yield: null, batches: null, need_base_quantity: null, issue: "Not in last night's Bulk count; a missing count is not zero" };
+  await open([lost, mac], []);
+  expect(has("Ranch for Rudd's: not counted last night")).toBe(true); expect(has("1 left to make")).toBe(true); expect(line("rudds:ranch-r")).toBeNull();
+});
+
+test("an entry that no longer counts opens the line again and says why", async () => {
+  const entry = { made: "2", made_in: "batches", batch_base_yield: "320", reason: "Ran out of product", entered_by: "Invented prep lead" };
+  await open([{ ...mac, entry }], [{ ...sauce, entry: { ...entry, made: "1", batch_base_yield: "640", reason: null } }]);
+  expect(line("rudds:mac-r").textContent).toContain("the batch size has changed since. Enter it again.");
+  expect(line("berts:1").textContent).toContain("1 short. Why?");     // the need went up after it was entered
 });

@@ -213,3 +213,35 @@ test("an entry at another batch size isn't used", async () => {
   expect(line("berts:1").textContent).toContain("the batch size has changed since"); expect(line("berts:1").querySelector("input").value).toBe("2");
   expect(has("Entered by")).toBe(false);
 });
+
+test("a corrected entry, or an item saved meanwhile, stops the save and reads the sheet again", async () => {
+  await open([entered(mac, "3", { recorded_at: "t1" })], [entered(sauce, "2", { recorded_at: "t1" })]);
+  const saves = api.saveNativePrepBatch.mock.calls.length, previews = api.previewBulkSheetSignOff.mock.calls.length;
+  api.bulkPrepSheet.mockResolvedValue(sheet([entered(mac, "2", { recorded_at: "t2", reason: "Ran out of time" })], [entered(sauce, "2", { recorded_at: "t1" })]));
+  await press("Save that item");
+  expect(api.saveNativePrepBatch.mock.calls.length).toBe(saves); expect(has("Nothing was saved just now.")).toBe(true); expect(line("rudds:mac-r").querySelector("input").value).toBe("2");
+  api.prepProgress.mockResolvedValue({ bulk_run: { own: { lines: [{ product_id: "mac-r", made: { base_quantity: "1280" } }] } } });     // another manager saved it
+  await press("Save that item");
+  expect(api.saveNativePrepBatch.mock.calls.length).toBe(saves); expect(has("Saved: 2 batches made of 3")).toBe(true);
+  api.bulkPrepSheet.mockResolvedValue(sheet([], [entered(sauce, "1", { recorded_at: "t3", reason: "Ran out of time" })]));
+  await press("Send Bert's their Bulk"); await press("Send to Bert's");
+  expect(api.previewBulkSheetSignOff.mock.calls.length).toBe(previews); expect(has("Nothing was saved just now.")).toBe(true);
+});
+
+test("when what is recorded can't be read, the prep tablet's items aren't offered together", async () => {
+  api.prepProgress.mockRejectedValue(new Error("down"));
+  await open([entered(mac, "3")], []);
+  expect(has("Save that item")).toBe(false); expect(line("rudds:mac-r").textContent).toContain("Invented prep lead entered 3 batches");
+});
+
+test("an amount the manager typed is kept apart from the prep tablet's entry", async () => {
+  await open([], [sauce]);
+  await press("Less Made Pizza sauce for Bert's");     // 1.5, typed and left
+  await act(async () => root.render(<div />));
+  await open([], [entered(sauce, "1", { reason: "Ran out of time" })]);
+  const l = line("berts:1"); expect(l.querySelector("input").value).toBe("1.5"); expect(l.textContent).toContain("Invented prep lead entered 1 batch. Ran out of time"); expect(l.textContent).toContain("0.5 short. Why?");
+  await press("Ran out of product"); await press("Save 1.5");
+  await press("Send Bert's their Bulk"); await press("Send to Bert's");
+  const body = api.previewBulkSheetSignOff.mock.calls.slice(-1)[0][2];
+  expect(body.lines[0].made).toBe("1.5"); expect(body.note).toContain("made by Invented manager"); expect(body.note).not.toContain("prep lead");
+});

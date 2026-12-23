@@ -28,6 +28,10 @@ export const canMake = l => pieces(l) ? !!l.source_unit : l.batch_base_yield != 
 // What the prep tablet entered for a line (bulk_sheet_entries.py), when it was entered at the batch size still in use.
 export const entryOf = l => { const e = l.entry; return e && (pieces(l) ? e.made_in === "par_unit" : e.made_in === "batches" && Number(e.batch_base_yield) === Number(l.batch_base_yield)) ? e : null; };
 
+const entryMark = l => l?.entry ? `${l.entry.recorded_at}|${l.entry.made}` : "";
+// A short amount needs its reason; an entry made before the need went up may not have one.
+export const explained = (l, e) => planOf(l) == null || Number(e.made) >= planOf(l) || !!clean(e.reason);
+
 // What was made for the other store waits on this tablet until its share is sent, so a reload keeps it.
 const shareKey = (rid, day, id) => `jm.bulkShare.v1|${rid}|${day}|${id}`;
 function readShare(key) { try { const v = JSON.parse(window.localStorage.getItem(key)); return v && typeof v === "object" ? v : {}; } catch { return {}; } }
@@ -97,7 +101,7 @@ export function Line({ l, zero, off, entered, saved, value, onValue, reason, onR
 }
 
 export function BulkPrepSheetNew({ rid, initialDay }) {
-  const [day, setDay] = useState(() => initialDay || nextRunDate()), [data, setData] = useState(null), [progress, setProgress] = useState(null), [error, setError] = useState(""), [epoch, setEpoch] = useState(0), [counting, setCounting] = useState(null), [stale, setStale] = useState(false);
+  const [day, setDay] = useState(() => initialDay || nextRunDate()), [data, setData] = useState(null), [progress, setProgress] = useState(null), [error, setError] = useState(""), [epoch, setEpoch] = useState(0), [counting, setCounting] = useState(null), [stale, setStale] = useState(false), [moved, setMoved] = useState(false);
   useEffect(() => {
     let live = true; setError(""); setData(null); setProgress(null); setStale(false);
     Promise.all([api.bulkPrepSheet(rid, day), Promise.resolve().then(() => api.prepProgress(rid, day, "bulk")).catch(() => ({ failed: true }))])
@@ -117,20 +121,22 @@ export function BulkPrepSheetNew({ rid, initialDay }) {
    <div className="space-y-4" data-testid="bulk-sheet-new" hidden={!!counting}>
     <div className="flex flex-wrap justify-between items-end gap-3">
       <div><h3 className="font-display text-3xl font-bold text-jm-ink-strong">Bulk prep sheet</h3><p className="text-base text-jm-ink-2" aria-label="Bulk par group">{bulkDayGroupLabel(day)}</p></div>
-      <div className="flex flex-wrap gap-2 items-center"><input aria-label="Bulk run date" type="date" className={`${box} min-h-[52px]`} value={day} onChange={e => e.target.value && setDay(e.target.value)} />
+      <div className="flex flex-wrap gap-2 items-center"><input aria-label="Bulk run date" type="date" className={`${box} min-h-[52px]`} value={day} onChange={e => { if (e.target.value) { setMoved(false); setDay(e.target.value); } }} />
+        <button type="button" className={alt} disabled={!data && !error} onClick={() => { setMoved(false); setEpoch(n => n + 1); }}>Refresh</button>
         <button type="button" className={alt} disabled={!data} onClick={() => window.print()}>Print paper backup</button></div>
     </div>
     {error && <p role="alert" className={`${card} p-4 text-base font-semibold text-jm-bad`}>{error}</p>}
     {!data && !error && <p role="status">Loading the Bulk prep sheet…</p>}
     {stale && data && <div role="alert" className="rounded-xl bg-jm-warn-soft text-jm-warn font-semibold p-3 flex flex-wrap justify-between items-center gap-3"><span>Couldn't read the amounts again, so the item you just counted may still show as not counted. What you typed is still here.</span>
       <button type="button" className={alt} onClick={reread}>Try again</button></div>}
-    {data && <Sheet key={`${day}:${epoch}`} rid={rid} day={day} data={data} progress={progress} onSent={() => setEpoch(n => n + 1)} onCount={day === todayISO() ? setCounting : null} />}
+    {moved && data && <p role="alert" className="rounded-xl bg-jm-warn-soft text-jm-warn font-semibold p-3">Nothing was saved just now. An amount from the prep tablet changed, or someone already saved an item, so the sheet was read again. Check it, then save.</p>}
+    {data && <Sheet key={`${day}:${epoch}`} rid={rid} day={day} data={data} progress={progress} onSent={() => { setMoved(false); setEpoch(n => n + 1); }} onMoved={() => { setMoved(true); setEpoch(n => n + 1); }} onCount={day === todayISO() ? setCounting : null} />}
     {data && <PrintablePrepSheet data={data} />}
    </div>
   </>;
 }
 
-function Sheet({ rid, day, data, progress, onSent, onCount }) {
+function Sheet({ rid, day, data, progress, onSent, onMoved, onCount }) {
   const own = data.sections.find(s => s.kind === "own"), share = data.sections.find(s => s.kind === "made_for") || null, request = share?.request || null, sendable = request?.status === "requested";
   const ownLines = own?.lines || [], theirs = share?.lines || [], lines = [...ownLines, ...theirs], owner = share ? storeName(share.store_id) : "", here = storeName(data.store_id);
   const who = api.currentSession?.()?.user?.name || "the signed-in manager";
@@ -142,7 +148,8 @@ function Sheet({ rid, day, data, progress, onSent, onCount }) {
   const [ready, setReady] = useState(() => kept.ready && typeof kept.ready === "object" ? kept.ready : {}), [again, setAgain] = useState({});
   const [handoff, setHandoff] = useState(kept.handoff === "pickup" ? "pickup" : "delivery"), [note, setNote] = useState(typeof kept.note === "string" ? kept.note : "");
   const [tab, setTab] = useState("all"), [page, setPage] = useState("list"), [allMath, setAllMath] = useState(false), [busy, setBusy] = useState(""), [errors, setErrors] = useState({}), [error, setError] = useState("");
-  const setup = useRef(null), signOff = useRef(null);
+  const setup = useRef(null), signOff = useRef(null), mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);   // leaving the sheet stops a run of saves
   // Saves left unconfirmed before this page loaded: the server may have them, and then they are in "recorded" already.
   const earlier = useRef(new Set(Object.keys(pending)));
   useEffect(() => { if (key && sendable) writeShare(key, { values, reasons, stay, pack, ready, handoff, note }); }, [key, sendable, values, reasons, stay, pack, ready, handoff, note]);
@@ -150,8 +157,10 @@ function Sheet({ rid, day, data, progress, onSent, onCount }) {
   const isOwn = l => l.ordinal == null, id = lineId;
   // A line starts on the number to make (the rest of it, when some is already saved).
   // When the prep tablet entered what was made, the line starts on that amount and its reason instead.
-  const entry = l => isOwn(l) && recorded[l.product_id] > 0 ? null : entryOf(l);
-  const reason = l => reasons[id(l)] ?? entry(l)?.reason ?? "", isReady = l => ready[id(l)] ?? !!entry(l);
+  // What the manager typed on a line is theirs: then the entry only shows beside it, and its reason isn't borrowed.
+  const entry = l => isOwn(l) && recorded[l.product_id] > 0 ? null : entryOf(l), typed = l => values[id(l)] !== undefined || reasons[id(l)] !== undefined;
+  const asEntered = l => !!entry(l) && !typed(l) && explained(l, entry(l));
+  const reason = l => reasons[id(l)] ?? (typed(l) ? "" : entry(l)?.reason) ?? "", isReady = l => ready[id(l)] ?? asEntered(l);
   const value = l => values[id(l)] ?? (entry(l) ? plain(entry(l).made) : null) ?? String(planOf(l) == null ? 0 : Math.max(0, planOf(l) - (isOwn(l) ? recorded[l.product_id] || 0 : 0)));
   const nothing = l => planOf(l) === 0 && !l.issue && !(Number(entry(l)?.made) > 0);
   const done = l => !again[id(l)] && !(isOwn(l) && pending[l.product_id]) && (isOwn(l) ? recorded[l.product_id] > 0 || nothing(l) : !sendable || isReady(l) || nothing(l));
@@ -159,10 +168,19 @@ function Sheet({ rid, day, data, progress, onSent, onCount }) {
   const reset = () => { signOff.current = null; setError(""); };
   const put = (set, l, v) => { reset(); set(x => ({ ...x, [id(l)]: v })); };
 
-  async function saveOwn(l) {
+  // Before an entry is used, the sheet and what is recorded are read again: a corrected entry, or an item someone else
+  // saved meanwhile, puts the sheet back on the current amounts instead of saving an old one or a second time.
+  async function current(of) {
+    const own = of.some(isOwn), [now, done] = await Promise.all([api.bulkPrepSheet(rid, day), own ? api.prepProgress(rid, day, "bulk") : null]);
+    if (own && !done?.bulk_run?.own?.lines) throw new Error("Couldn't check what is already saved for this run. Try again.");
+    const found = Object.fromEntries(now.sections.flatMap(s => s.lines).map(l => [id(l), l])), kept = own ? recordedMade(done, ownLines) : {};
+    return of.every(l => entryMark(found[id(l)]) === entryMark(l) && (!isOwn(l) || (kept[l.product_id] || 0) === (recorded[l.product_id] || 0)));
+  }
+  async function saveOwn(l, checked) {
     setBusy(id(l)); setErrors(x => ({ ...x, [id(l)]: "" }));
     try {
       let a = pending[l.product_id];
+      if (!a && !checked && l.entry && !(await current([l]))) { onMoved(); return; }
       if (!a) {
         setup.current = setup.current || await api.nativePrepBatchSetup(rid);
         const amount = value(l), plan = Math.max(0, (planOf(l) ?? 0) - (recorded[l.product_id] || 0));
@@ -185,9 +203,14 @@ function Sheet({ rid, day, data, progress, onSent, onCount }) {
     } finally { setBusy(""); }
   }
   // This kitchen's own items the prep tablet entered, still as entered: saved together, one record each.
-  const tablet = ownLines.filter(l => !done(l) && !pending[l.product_id] && !again[id(l)] && canMake(l) && Number(entry(l)?.made) > 0 && values[id(l)] === undefined && reasons[id(l)] === undefined);
-  const makers = of => [...new Set(of.map(l => entry(l)?.entered_by).filter(Boolean))].join(" and ");
-  async function saveTablet() { for (const l of tablet) await saveOwn(l); }
+  // Offered only when what is already recorded could be read, so nothing saved earlier is saved again.
+  const tablet = !progress?.bulk_run?.own?.lines ? [] : ownLines.filter(l => !done(l) && !pending[l.product_id] && !again[id(l)] && canMake(l) && Number(entry(l)?.made) > 0 && asEntered(l));
+  const names = of => [...new Set(of.filter(Boolean))].join(" and ");
+  async function saveTablet() {
+    setBusy("tablet"); setError("");
+    try { if (!(await current(tablet))) { onMoved(); return; } } catch (e) { setError(detail(e)); setBusy(""); return; }
+    for (const l of tablet) { if (!mounted.current) return; await saveOwn(l, true); }
+  }
   const enteredText = l => l.entry && !(isOwn(l) && recorded[l.product_id] > 0) ? entry(l) ? `${entry(l).entered_by} entered ${madeText(l, plain(entry(l).made))}${entry(l).reason ? `. ${entry(l).reason}` : ""}` : `${l.entry.entered_by} entered ${plain(l.entry.made)}, but the batch size has changed since. Ask what was made.` : null;
   function finish(l) {
     if (isOwn(l)) { saveOwn(l); return; }
@@ -202,9 +225,10 @@ function Sheet({ rid, day, data, progress, onSent, onCount }) {
     setBusy("send"); setError("");
     try {
       if (!signOff.current) {
+        if (!(await current(theirs))) { onMoved(); return; }
         const by = pick => Object.fromEntries(theirs.map(l => [l.ordinal, pick(l)]));
         const short = l => { const plan = planOf(l), n = Number(made(l)); return clean(reason(l)) && plan != null && n < plan ? `${plain(n)} of ${plain(l.batches)} made: ${clean(reason(l))}` : ""; };
-        const body = signOffBody({ request, lines: theirs, handoff, who: makers(theirs) || who, made: by(made), kept: by(l => stay[id(l)] || "0"), packaging, comments: by(short), runNote: note });
+        const body = signOffBody({ request, lines: theirs, handoff, who: names(sending.map(l => entry(l) && Number(entry(l).made) === Number(made(l)) ? entry(l).entered_by : who)) || who, made: by(made), kept: by(l => stay[id(l)] || "0"), packaging, comments: by(short), runNote: note });
         const p = await api.previewBulkSheetSignOff(rid, day, body);
         signOff.current = { key: crypto.randomUUID(), body: p.step };
       }
@@ -221,7 +245,7 @@ function Sheet({ rid, day, data, progress, onSent, onCount }) {
   const status = l => {
     if (isOwn(l)) return recorded[l.product_id] > 0 ? `Saved: ${madeText(l, recorded[l.product_id])} made${planOf(l) > recorded[l.product_id] ? ` of ${plain(l.batches)}` : ""}` : `Nothing needed. ${mathText(l) || ""}`;
     if (!sendable) return l.sent_base_quantity != null ? `Sent ${plain(l.sent_base_quantity)} ${l.base_unit}${Number(l.held_base_quantity) ? `, ${plain(l.held_base_quantity)} ${l.base_unit} kept here` : ""}` : "Not sent yet";
-    return isReady(l) ? `Made ${madeText(l, made(l))}${planOf(l) != null && Number(made(l)) < planOf(l) ? ` of ${plain(l.batches)}. ${clean(reason(l))}` : ""}. ${entry(l) && ready[id(l)] == null ? `Entered by ${entry(l).entered_by}. ` : ""}Not sent yet.` : `Nothing needed. ${mathText(l) || ""}`;
+    return isReady(l) ? `Made ${madeText(l, made(l))}${planOf(l) != null && Number(made(l)) < planOf(l) ? ` of ${plain(l.batches)}. ${clean(reason(l))}` : ""}. ${ready[id(l)] == null ? `Entered by ${entry(l).entered_by}. ` : entry(l) && Number(entry(l).made) !== Number(made(l)) ? `${enteredText(l)}. ` : ""}Not sent yet.` : `Nothing needed. ${mathText(l) || ""}`;
   };
 
   if (page === "send" && sendable) return <section className={`${card} p-5 space-y-4`} aria-label={`Send ${owner}'s share`}>
@@ -250,7 +274,7 @@ function Sheet({ rid, day, data, progress, onSent, onCount }) {
       <b className="block text-base text-jm-ink-strong">{t}</b><small className="text-sm text-jm-ink-2">{all.filter(done).length} of {all.length} done</small></button>)}</nav>
     <div className="flex flex-wrap justify-between items-center gap-3"><h4 className="font-display text-2xl font-bold text-jm-ink-strong">{todo.length ? `${todo.length} left to make` : lines.length ? "All done" : "Nothing on this run"}</h4>
       <button type="button" className={alt} aria-pressed={allMath} onClick={() => setAllMath(!allMath)}>{allMath ? "Hide the math" : "Show the math"}</button></div>
-    {tablet.length > 0 && <div className={`${card} p-4 flex flex-wrap justify-between items-center gap-3`} aria-label="Entered on the prep tablet"><span className="text-base"><b className="text-jm-ink-strong">{makers(tablet)}</b> entered {tablet.length} of {here}'s {ownLines.length} items. Check the amounts below, then save them.</span>
+    {tablet.length > 0 && <div className={`${card} p-4 flex flex-wrap justify-between items-center gap-3`} aria-label="Entered on the prep tablet"><span className="text-base"><b className="text-jm-ink-strong">{names(tablet.map(l => entry(l).entered_by))}</b> entered {tablet.length} of {here}'s {ownLines.length} items. Check the amounts below, then save them.</span>
       <button type="button" className={go} disabled={!!busy} onClick={saveTablet}>{busy ? "Saving…" : `Save ${tablet.length === 1 ? "that item" : `those ${tablet.length} items`}`}</button></div>}
     {todo.map(l => isOwn(l) || sendable ? <Line key={id(l)} l={l} value={pending[l.product_id] && isOwn(l) ? pending[l.product_id].made : value(l)} onValue={v => put(setValues, l, v)} reason={reason(l)} entered={enteredText(l)} onReason={v => put(setReasons, l, v)} onDone={() => finish(l)}
       onCount={onCount && isOwn(l) && l.not_counted_reason && own?.count?.id && !(recorded[l.product_id] > 0) ? () => onCount(own.count.id) : null}

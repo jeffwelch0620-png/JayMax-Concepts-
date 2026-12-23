@@ -197,7 +197,7 @@ class BulkSheetEntryDatabaseTests(supply.BulkSupplyDatabaseTests):
         async with self.pool.acquire() as c:
             sid = await c.fetchval("INSERT INTO prep_inventory.staff_sessions(store_id,staff_member_id,expires_at) VALUES('berts',$1,clock_timestamp()+interval '1 hour') RETURNING id", self.member)
         import server
-        return {'Authorization': 'Bearer ' + server._sign({'sub': f'member:{self.member}', 'email': f'member:{self.member}', 'role': 'staff', 'kind': 'staff',
+        return {'Authorization': 'Bearer ' + server._staff_token({'sub': f'member:{self.member}', 'email': f'member:{self.member}', 'role': 'staff', 'kind': 'staff',
             'sid': str(sid), 'store': store, 'duty': duty, 'exp': int((datetime.now(timezone.utc) + timedelta(hours=1)).timestamp())})}
 
     async def read(self, auth=None):
