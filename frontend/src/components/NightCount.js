@@ -39,15 +39,20 @@ export function NightCountWalk({ rid, setup, flows, by, scope, before = [], land
   const { lines, rows, areas } = count, parts = count.flows, boxes = rows.flatMap(r => r.boxes);
   const lineOf = id => lines.find(l => l.id === id);
 
+  // held: the App's store for saves not confirmed yet, so one whose answer was lost is still there after another page was
+  // opened; the tablet's draft keeps it through a reload too. Saving the same numbers again repeats it and never makes a
+  // second count.
+  const own = useRef(new Map()), sent = held || own.current, heldAs = f => `save:night-count:${rid}:${f || "store"}:${countNight(timezone, clock())}`;
   const [draft] = useState(() => scope ? countDraft({ ...scope, flow: walkDraft(flows), timezone, now: clock() }) : null);
   // What was typed before on this tablet, and which parts of it are in: what was typed for a part when it was last saved.
   // When all of it is on the record already, this visit starts empty.
   const [start] = useState(() => {
     const was = draft?.read(), saved = was ? { ...(was.saved && typeof was.saved === "object" ? was.saved : {}), ...landed } : {};
+    for (const f of was ? count.flows : []) { const a = was.pending?.[f || "store"]; if (a?.key && a.body && a.mark === partMark(was, count, f) && saved[f || "store"] !== a.mark && !sent.has(heldAs(f))) sent.set(heldAs(f), a); }
     if (!was || count.flows.some(f => saved[f || "store"] !== partMark(was, count, f))) return { kept: was || null, saved };
     draft.clear(); return { kept: null, saved: {} };
   });
-  const { kept } = start, [savedAs, setSavedAs] = useState(start.saved);
+  const { kept } = start, [savedAs, setSavedAs] = useState(start.saved), inSoFar = useRef(start.saved);
   const keys = boxes.map(b => b.key), ids = lines.map(l => l.id), starts = Object.fromEntries(boxes.map(b => [b.key, b.start]));
   const [entries, setEntries] = useState(() => ({ values: keptNumbers(kept?.values, keys), fracs: keptChoice(kept?.fracs, keys, FRACTIONS.map(([v]) => v)),
     units: keptUnits(kept?.units, starts, (k, id) => lineOf(k.split("|")[0])?.profiles.some(u => u.id === id)), cant: keptChoice(kept?.cant, ids, Object.keys(REASONS)) }));
@@ -73,10 +78,11 @@ export function NightCountWalk({ rid, setup, flows, by, scope, before = [], land
   const markOfPart = f => partMark(fields, count, f), snapshot = JSON.stringify({ ...fields, saved: savedAs }), written = useRef(JSON.stringify(kept));
   const empty = !["values", "fracs", "units", "cant", "oldest", "low"].some(k => Object.keys(fields[k]).length) && !thrown && !notes;
   const [restored] = useState(() => !!kept && !empty);
+  const keep = () => draft?.write({ ...fields, saved: inSoFar.current, pending: Object.fromEntries(parts.map(f => [f || "store", sent.get(heldAs(f))]).filter(([, a]) => a)) }, clock());
   useEffect(() => {
     if (!draft || saved || snapshot === written.current) return;
     written.current = snapshot;
-    if (empty) draft.clear(); else draft.write({ ...fields, saved: savedAs }, clock());
+    if (empty) draft.clear(); else keep();
   }, [snapshot, saved]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const touched = f => !!savedAs[f || "store"] || typedIn(f, entries);
@@ -84,14 +90,11 @@ export function NightCountWalk({ rid, setup, flows, by, scope, before = [], land
   const resting = f => before.includes(f) && !touched(f), needed = lines.filter(l => !resting(l.flow)), open = l => !resting(l.flow) && lineState(l, entries) === "open";
   const left = lines.filter(open), toCheck = needed.map(l => [l, question(l, entries, setup, ok)]).filter(([, q]) => q);
   const cant = lines.filter(l => entries.cant[l.id]), counted = needed.length - cant.length - left.length;
-  const isIn = f => resting(f) || savedAs[f || "store"] === markOfPart(f), waiting = parts.filter(f => !isIn(f)), allIn = !waiting.length && !left.length && !toCheck.length, state = parts.map(f => `${f || ""}:${isIn(f)}`).join("|");
+  const untouched = parts.every(resting), isIn = f => resting(f) || savedAs[f || "store"] === markOfPart(f), waiting = parts.filter(f => !isIn(f)), allIn = !waiting.length && !left.length && !toCheck.length, state = parts.map(f => `${f || ""}:${isIn(f)}`).join("|");
   useEffect(() => { onProgress?.({ waiting, done: needed.length - left.length, total: needed.length }); }, [state, left.length, needed.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const here = boxes.find(b => b.key === current) || null, line = here ? lineOf(here.id) : null, unit = here ? unitOf(line, entries, here) : null, mode = unitKeys(unit?.source_unit);
   const area = noPlace ? NO_PLACE : here?.area || areas[0];
-  // held: the App's store for saves not confirmed yet, so one whose answer was lost is still there after another page was
-  // opened. Saving the same numbers again repeats it and never makes a second count.
-  const own = useRef(new Map()), sent = held || own.current, heldAs = f => `save:night-count:${rid}:${f || "store"}:${countNight(timezone, clock())}`;
   const again = waiting.some(f => sent.get(heldAs(f))?.mark === markOfPart(f)), changed = () => { setError(""); setAsk(null); };
   const edit = fn => { changed(); setEntries(fn); };
   function pick(key) { changed(); setNoPlace(null); setCurrent(key); setFresh(true); setView("count"); }
@@ -146,7 +149,7 @@ export function NightCountWalk({ rid, setup, flows, by, scope, before = [], land
     const took = saveTimes(now0.length, timezone, clock());
     setBusy(true); const got = {}; let failed = null;
     for (const [i, f] of now0.entries()) {
-      const mark = markOfPart(f), at = heldAs(f), hold = a => a ? sent.set(at, a) : sent.delete(at);
+      const mark = markOfPart(f), at = heldAs(f), hold = a => { if (a) sent.set(at, a); else sent.delete(at); keep(); };
       try {
         // The same tap checks the totals with the server and saves them. A lost reply is retried with
         // exactly the same count and key, so a second tap never makes a second count.
@@ -159,7 +162,8 @@ export function NightCountWalk({ rid, setup, flows, by, scope, before = [], land
         }
         const r = await onSave(a.body, a.key);
         if (!r?.event?.id) throw new Error("The save wasn't confirmed. Tap Save again; it can't be counted twice.");
-        got[f || "store"] = mark; hold(null); setSavedAs(all => ({ ...all, [f || "store"]: mark }));   // kept as each one lands, in case the page closes before the next
+        got[f || "store"] = mark; hold(null);
+        inSoFar.current = { ...inSoFar.current, [f || "store"]: mark }; setSavedAs(inSoFar.current); keep();   // as each one lands, in case the page closes before the next
       } catch (e) { if ([409, 422].includes(e?.response?.status)) hold(null); failed = [f, detail(e)]; break; }
     }
     const names = Object.keys(got).map(k => partName(k === "store" ? null : k));
@@ -290,8 +294,9 @@ export function NightCountWalk({ rid, setup, flows, by, scope, before = [], land
               {l.boxes.map(b => <div key={b.key} className="flex justify-between items-center gap-3 pt-1"><span className="text-base">{amountIn(l, b)}</span><button type="button" className={small} aria-label={`Change ${l.name}, ${b.label}`} onClick={() => pick(b.key)}>Change</button></div>)}</div>)}
         </div>
         <div className={`${card} p-4 space-y-3`}>
-          <label className="block text-base font-semibold text-jm-ink-strong">Thrown out (item, amount, made date, why)<textarea aria-label="Thrown out" rows={2} className={`${box} mt-1 font-normal`} value={thrown} onChange={e => { changed(); setThrown(e.target.value); }} /></label>
-          <label className="block text-base font-semibold text-jm-ink-strong">Anything prep should know<textarea aria-label="Notes for prep" rows={2} className={`${box} mt-1 font-normal`} value={notes} onChange={e => { changed(); setNotes(e.target.value); }} /></label>
+          <label className="block text-base font-semibold text-jm-ink-strong">Thrown out (item, amount, made date, why)<textarea aria-label="Thrown out" disabled={untouched} rows={2} className={`${box} mt-1 font-normal`} value={thrown} onChange={e => { changed(); setThrown(e.target.value); }} /></label>
+          <label className="block text-base font-semibold text-jm-ink-strong">Anything prep should know<textarea aria-label="Notes for prep" disabled={untouched} rows={2} className={`${box} mt-1 font-normal`} value={notes} onChange={e => { changed(); setNotes(e.target.value); }} /></label>
+          {untouched && <p className="text-base text-jm-ink-2">Everything is already saved tonight. To add a note, count an item again.</p>}
           {error && <p role="alert" className="rounded-xl bg-jm-bad-soft text-jm-bad font-semibold p-3">{error}</p>}
           <button type="button" className={big} disabled={busy || allIn} onClick={save}>{busy ? "Saving…" : allIn ? "Nothing new to save" : left.length ? "Go to the first line left" : toCheck.length ? "Check the first number" : `Save ${later ? "to last night's count" : "tonight's count"}${again ? " again" : ""}`}</button>
         </div>
@@ -316,9 +321,10 @@ export function NightCount({ rid, now, manager = false, held = null }) {
   useEffect(() => {
     let live = true; setData(null); setError(""); setProgress(null);
     Promise.resolve().then(read).then(d => {
+      if (!live) return;
       // A save whose answer was lost but that did land is on the record now, so what was typed for it is done with.
-      const landed = {};
-      for (const k of held ? [...held.keys()] : []) { const a = held.get(k); if (!String(k).startsWith(`save:night-count:${rid}:`) || !(d.events || []).some(e => e.request_key === a.key)) continue; landed[a.flow || "store"] = a.mark; held.delete(k); }
+      const landed = {}, night = countNight(d.policy?.timezone_name || DEFAULT_TIMEZONE, now?.() || new Date());
+      for (const k of held ? [...held.keys()] : []) { const a = held.get(k); if (!String(k).startsWith(`save:night-count:${rid}:`) || !String(k).endsWith(`:${night}`) || !(d.events || []).some(e => e.request_key === a.key)) continue; landed[a.flow || "store"] = a.mark; held.delete(k); }
       const flows = d.tracks ? walkthroughFlows(rid).filter(f => d.products.some(p => d.tracks[p.product_id] === f)) : [null], timezone = d.policy?.timezone_name || DEFAULT_TIMEZONE;
       const { lines } = d.zoneLayout && flows.length ? buildCount({ code: STORE_CODES[rid], flows, setup: d }) : { lines: [] };
       if (live) setData({ setup: d, flows, landed, timezone, before: flows.filter(f => savedTonight(d, lines.filter(l => l.flow === f), timezone, now?.() || new Date())) }); }).catch(e => live && setError(detail(e)));

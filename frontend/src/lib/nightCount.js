@@ -46,7 +46,7 @@ export const stopName = zone => ["backup", "walk in", areaKey(COOLER)].includes(
 export function buildCount({ code, flows = [null], setup }) {
   const byFlow = !!setup.tracks && flows[0] !== null, layout = setup.zoneLayout, flowOf = p => byFlow ? setup.tracks[p.product_id] : null;
   const products = byFlow ? setup.products.filter(p => flows.includes(flowOf(p))) : setup.products, columns = layout.zones.map(z => sheetColumn(z.name));
-  const bulk = byFlow ? products.filter(p => flowOf(p) === "bulk") : products, paper = !!code && columns.includes("backup") && columns.includes("line");
+  const bulk = byFlow ? products.filter(p => flowOf(p) === "bulk") : products, paper = !!code && layout.zones.some(z => stopName(z) === COOLER) && columns.includes("line");
   const { sections } = paper ? matchSheet(code, bulk) : { sections: [] }, listed = sections.flatMap(s => s.items.filter(i => i.product).map(i => [i.product, i, areaName(s)])), known = new Set(listed.map(([p]) => p.product_id));
   // Two areas can share a stop (Backup and Walk-in, before they're renamed); then each keeps its own name.
   const label = (zone, sheet, zones) => { const stop = stopName(zone); if (zones.filter(z => stopName(z) === stop).length > 1) return zone.name;
@@ -63,7 +63,11 @@ export function buildCount({ code, flows = [null], setup }) {
           start: startContainer(profiles, paperUnits || [], own ? "" : remembered(p.product_id, z.zone_code)) }; }) };
   });
   const areas = [...new Set(layout.zones.map(stopName))].filter(a => lines.some(l => l.boxes.some(b => b.area === a)));
-  const rows = areas.flatMap(area => lines.flatMap(line => { const boxes = line.boxes.filter(b => b.area === area); return boxes.length ? [{ area, line, boxes }] : []; }));
+  // The paper's items keep the paper's order; the others follow the order set for the area, list by list.
+  const rows = areas.flatMap(area => {
+    const placed = layout.zones.filter(z => stopName(z) === area).flatMap(z => z.product_ids), here = lines.flatMap(line => { const boxes = line.boxes.filter(b => b.area === area); return boxes.length ? [{ area, line, boxes }] : []; });
+    return [...here.filter(r => r.line.sheet), ...here.filter(r => !r.line.sheet).sort((a, b) => flows.indexOf(a.line.flow) - flows.indexOf(b.line.flow) || placed.indexOf(a.line.id) - placed.indexOf(b.line.id))];
+  });
   const homeless = lines.filter(l => !l.boxes.length);
   return { lines, rows: [...rows, ...homeless.map(line => ({ area: NO_PLACE, line, boxes: [] }))], areas: homeless.length ? [...areas, NO_PLACE] : areas, layoutId: layout.header.id, flows: byFlow ? flows.filter(f => lines.some(l => l.flow === f)) : [null] };
 }

@@ -172,14 +172,21 @@ test("the review opens each place on its own, and an odd total lets the closer p
 test("a list that's in is marked on the walk, takes no label until it's counted again, and has nothing new to save", async () => {
   const at = "2026-12-22 02:10:00+00:00"; api.staffNightCountSetup.mockResolvedValue({ ...setup, lastCounts: { gp: { performed_at: at, base_quantity: "40" }, cuc: { performed_at: at, base_quantity: "8" } } });
   await render(); expect(part().textContent).toContain("Saved tonight"); expect(part().textContent).toContain("count it again"); expect([...part().querySelectorAll("button")].some(b => b.textContent === "Running low")).toBe(false);
-  await click("Review and saveSaved"); expect(part().textContent).toContain("Tonight's count is saved"); expect([...part().querySelectorAll("button")].find(b => b.textContent === "Nothing new to save").disabled).toBe(true);
+  await click("Review and saveSaved"); expect(part().textContent).toContain("Tonight's count is saved"); expect([...part().querySelectorAll("button")].find(b => b.textContent === "Nothing new to save").disabled).toBe(true); expect(part().querySelector('[aria-label="Thrown out"]').disabled).toBe(true);
   await click("Walk-in cooler0 of 2"); await press("2"); expect([...part().querySelectorAll("button")].some(b => b.textContent === "Running low")).toBe(true);
 });
 
 test("a list that landed is remembered even if the page closes before the next one answers", async () => {
   await render(); await walk(); api.staffNightCountSave.mockResolvedValueOnce({ event: { id: "count-1" } }).mockReturnValueOnce(new Promise(() => {}));
   await click(SAVE); await act(async () => root.unmount()); root = createRoot(container); await render();
-  expect(status()).toBe("Not finished: Daily is not saved yet."); await press("Review and saveNot saved yet", SAVE); expect(sent().map(b => b.track)).toEqual(["bulk", "daily", "daily"]);
+  expect(status()).toBe("Not finished: Daily is not saved yet."); await press("Review and saveNot saved yet", `${SAVE} again`); expect(api.staffNightCountSave.mock.calls.map(c => c[2])).toEqual(["key-1", "key-2", "key-2"]);
+});
+
+test("a save whose answer was lost keeps its key and its time through a reload", async () => {
+  let at = "2026-12-22T02:30:00Z"; const clock = () => new Date(at); await render(clock); await walk(); api.staffNightCountSave.mockRejectedValueOnce(Object.assign(new Error("Network Error"), { request: {} }));
+  await click(SAVE); at = "2026-12-22T02:41:00Z"; await act(async () => root.unmount()); root = createRoot(container); await render(clock);
+  await press("Review and saveNot saved yet", `${SAVE} again`); const [first, again, daily] = api.staffNightCountSave.mock.calls;
+  expect(again).toEqual(first); expect([daily[1].body.track, daily[2]]).toEqual(["daily", "key-2"]); expect(status()).toBe("Tonight's count is done and saved.");
 });
 
 test("nothing can be changed while a save is on its way", async () => {

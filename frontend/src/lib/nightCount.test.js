@@ -55,6 +55,11 @@ test("items off the paper are listed list by list, each under its own heading on
   expect(all(undefined, [])).toEqual([["gp", "Bulk prep"], ["soup", "Bulk prep"], ["cuc", "Daily prep"], ["dip", "Daily prep"]]);
 });
 
+test("a walk-in with no Backup beside it keeps the paper's setup, and other items follow the area's own order", () => {
+  const count = buildCount({ code: "BRT", flows: ["bulk", "daily"], setup: { ...setup, products: [...setup.products, product("dip", "Invented dip")], tracks: { ...setup.tracks, cuc: "daily", dip: "daily" }, zoneLayout: { header: { id: "l" }, zones: [{ zone_code: "w", name: "Walk In", product_ids: ["dip", "soup", "cuc", "gp"] }, { zone_code: "l", name: "Line", product_ids: ["gp"] }] } } });
+  expect(count.rows.filter(r => r.area === "Walk-in cooler").map(r => r.line.id)).toEqual(["gp", "soup", "dip", "cuc"]); expect(count.lines[0].boxes.map(b => b.start)).toEqual(["u-gp-bucket", "u-gp-third pan"]);
+});
+
 test("lists saved by one tap are a second apart, never after the tap, and never on two dates", () => {
   const at = tap => saveTimes(2, "America/New_York", new Date(tap)).map(d => d.toISOString());
   expect(at("2026-12-22T03:30:10.400Z")).toEqual(["2026-12-22T03:30:09.400Z", "2026-12-22T03:30:10.400Z"]);
