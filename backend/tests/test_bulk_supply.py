@@ -604,8 +604,13 @@ class BulkFlowCountTests(BulkSupplyDatabaseTests):
 
     async def test_a_retired_item_never_counted_is_off_the_count(self):
         """Jeff 2026-12-22 ("Build it"): a retired test item leaves the count sheet once nothing of it is left."""
+        status = lambda: self.catalog.get('/api/pg/purchases/berts/night-count-status/2026-10-08')
+        bulk_scope = lambda r: next(f['items_in_scope'] for f in r.json()['flows'] if f['track'] == 'bulk')
+        self.assertEqual(bulk_scope(await status()), 1)
         r = await self.edit(dict(action='retire', note='Invented retirement'), version=2); self.assertEqual(r.status_code, 200, r.text)
         self.assertNotIn(self.p['product_id'], await self.flow_tracks())
+        # Codex P2 on #168: the nightly status asks for no Bulk count when nothing is left to count.
+        r = await status(); self.assertEqual(r.status_code, 200, r.text); self.assertEqual(bulk_scope(r), 0)
         held = await self.catalog.post('/api/pg/purchases/berts/prep-observations/count/preview', json=self.flow_body())
         self.assertEqual(held.status_code, 422, held.text)
         # A whole-store count still covers every item.
