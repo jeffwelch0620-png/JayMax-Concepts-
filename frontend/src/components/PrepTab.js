@@ -8,6 +8,8 @@ import { PrepDayDrafts } from "./PrepDayDrafts";
 import { EveningZoneCount } from "./EveningZoneCount";
 import { BulkSupply } from "./BulkSupply";
 import { BulkPrepSheet } from "./BulkPrepSheet";
+import { BulkPrepSheetNew } from "./BulkPrepSheetNew";
+import { chooseOldScreens, newScreensBuilt, newScreensOn } from "../lib/newScreens";
 import { StationBoard } from "./StationBoard";
 import { AcceptanceQueue } from "./AcceptanceQueue";
 import { validOverviewDay } from "../lib/managerOverview";
@@ -78,6 +80,8 @@ export function PrepTab({ initialContext, drafts, showError = () => {}, rid, ite
   const [sub, setSub] = useState(SUBS.some(s => s.id === entry?.sub) ? entry.sub : "list");
   // The evening count: one walkthrough of every flow (Jeff 2026-12-21), or just the flow picked above.
   const [countAll, setCountAll] = useState(true);
+  // The new Bulk sheet, when this build has the new screens and this tablet hasn't gone back.
+  const [newLook, setNewLook] = useState(newScreensOn);
   // The tablet Bulk prep sheet is for the kitchen that makes Bulk (Rudd's makes Bert's too).
   const bulkSheet = track === "bulk" && rid !== "berts" && api.prepDayTasksEnabled && ["owner", "manager"].includes(api.currentSession?.()?.user?.role);
   useEffect(() => { if (sub === "sheet" && !bulkSheet) setSub("list"); }, [sub, bulkSheet]);
@@ -129,7 +133,11 @@ export function PrepTab({ initialContext, drafts, showError = () => {}, rid, ite
       {sub === "history" && api.isPostgres && <HistoricalPrepLists key={rid} rid={rid} />}
       {sub === "stations" && api.prepDayTasksEnabled && <StationBoard key={`stations:${rid}`} rid={rid} />}
       {sub === "accept" && api.prepDayTasksEnabled && <AcceptanceQueue key={`accept:${rid}`} rid={rid} drafts={drafts} />}
-      {sub === "sheet" && bulkSheet && <BulkPrepSheet key={`sheet:${rid}`} rid={rid} initialDay={entry?.day} />}
+      {sub === "sheet" && bulkSheet && (newLook
+        ? <div className="bg-jm-bg rounded-2xl p-4" data-jm-theme="light" data-jm-store={rid} data-testid="new-bulk-sheet"><BulkPrepSheetNew key={`new-sheet:${rid}`} rid={rid} initialDay={entry?.day} /></div>
+        : <BulkPrepSheet key={`sheet:${rid}`} rid={rid} initialDay={entry?.day} />)}
+      {sub === "sheet" && bulkSheet && newScreensBuilt && <button type="button" className={`${btnGhost} mt-4 min-h-[48px]`} data-testid="bulk-sheet-switch" onClick={() => { chooseOldScreens(newLook); setNewLook(!newLook); }}>
+        {newLook ? "Use the old screen" : "Use the new screen"}</button>}
     </div>
   );
 }

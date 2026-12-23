@@ -14,6 +14,7 @@ from fastapi import Header, HTTPException, Request
 from pydantic import Field, field_validator, model_validator
 import prep_day_tasks as day_tasks
 import prep_mapping as mapping
+import prep_observations as observations
 import prep_planning as planning
 from native_units import lock_store
 from purchase_api import serial
@@ -133,7 +134,7 @@ async def preview(conn, store, body):
     keys = {r['id']: r['identity_key'] for r in await conn.fetch('SELECT id::text, identity_key FROM prep_inventory.products WHERE store_id=$1', store)}
     made = await maker_products(conn, maker)
     plans = {p['product_id']: p for p in setup['plans'] if p['active'] and p['track'] == 'bulk'}
-    lines, missing_count, not_made, missing_pars = [], [], [], []
+    lines, missing_count, not_made, missing_pars, uncounted = [], [], [], [], []
     count = None
     if body.kind == 'scheduled':
         available = await day_tasks.counts(conn, store, body.run_date, 'bulk')
@@ -142,6 +143,9 @@ async def preview(conn, store, body):
         # Only which count was used: the making store must not see the requester's other prep counts.
         count = {k: available[0][k] for k in ('id', 'business_date', 'performed_at', 'timezone_name')}
         counted = {str(l['product_id']): l['base_quantity'] for l in await conn.fetch('SELECT product_id, base_quantity FROM prep_inventory.count_observations WHERE event_id=$1', body.count_event_id)}
+        # Items the closer marked "can't count": named on the request but asked for nothing, so one missing
+        # item never holds the rest. Any other missing item still stops the request.
+        skipped = observations.not_counted(dict(available[0]))
         for p in sorted(plans.values(), key=lambda p: products[p['product_id']]['name'].casefold()):
             if p['schedule'] != 'daily': continue
             name = products[p['product_id']]['name']
@@ -153,6 +157,8 @@ async def preview(conn, store, body):
             # The requester's own par mode: window (weekday/weekend par) or the sum of its daily pars.
             target = day_tasks.bulk_run_target(p, body.run_date, setup['bulk_par_mode'])
             if target is None: missing_pars.append(name); continue
+            if p['product_id'] not in counted and p['product_id'] in skipped:
+                uncounted.append({'product_id': p['product_id'], 'name': name, 'reason': skipped[p['product_id']]['reason']}); continue
             if p['product_id'] not in counted: missing_count.append(name); continue
             factor = Decimal(str(profile['base_units_per_source_unit']))
             on_hand = counted[p['product_id']]
@@ -179,7 +185,8 @@ async def preview(conn, store, body):
     if not lines: raise HTTPException(409, 'No Bulk items to request')
     for n, line in enumerate(lines, 1): line['ordinal'] = n
     review = serial({'store_id': store, 'maker_store_id': maker, 'run_date': body.run_date, 'kind': body.kind,
-        'inputs': body.model_dump(), **({'par_mode': setup['bulk_par_mode']} if body.kind == 'scheduled' else {}), 'count': count, 'lines': lines})
+        'inputs': body.model_dump(), **({'par_mode': setup['bulk_par_mode']} if body.kind == 'scheduled' else {}), 'count': count, 'lines': lines,
+        **({'not_counted': uncounted} if uncounted else {})})
     return {'review': review, 'reviewHash': fingerprint(review).hex()}
 
 

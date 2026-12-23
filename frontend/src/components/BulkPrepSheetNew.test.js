@@ -1,0 +1,184 @@
+import React, { act } from "react";
+import { createRoot } from "react-dom/client";
+import { BulkPrepSheetNew, recordedMade } from "./BulkPrepSheetNew";
+import * as api from "../lib/api";
+
+// The new Bulk prep sheet against the same reads and saves as the old one. Invented run, items and names.
+jest.mock("../lib/api", () => ({ __esModule: true, bulkPrepSheet: jest.fn(), prepProgress: jest.fn(), previewBulkSheetSignOff: jest.fn(), signBulkStep: jest.fn(),
+  nativePrepBatchSetup: jest.fn(), previewNativePrepBatch: jest.fn(), saveNativePrepBatch: jest.fn(), bulkManifestPdf: jest.fn(), currentSession: jest.fn(), missedCount: jest.fn(), previewMissedCount: jest.fn(), saveMissedCount: jest.fn() }));
+
+const math = { incoming_base_quantity: "0", incoming_batches: "0.00", batch_yield: "1", batch_base_yield: "640", base_unit: "fl_oz", source_unit: "bucket", factor: "640", issue: null, container_unit: null, on_hand_containers: null };
+const mac = { ...math, store_id: "rudds", product_id: "mac-r", name: "Mac sauce", recipe_version_id: "rec-mac", par: "4", par_batches: "4.00", on_hand_batches: "1.50", on_hand_base_quantity: "960", need_batches: "2.50", need_base_quantity: "1600", batches: "3" };
+const full = { ...mac, product_id: "ranch-r", name: "Ranch", on_hand_batches: "4.00", need_batches: "0.00", need_base_quantity: "0", batches: "0" };
+const lost = { ...mac, product_id: "pork-r", name: "Pork, pulled", need_batches: null, need_base_quantity: null, on_hand_batches: null, on_hand_base_quantity: null, batches: null, issue: "Check before prep: last night's closer couldn't find it.", not_counted_reason: "not_found" };
+const sauce = { ...math, store_id: "berts", product_id: "sauce-b", maker_product_id: "mac-r", ordinal: 1, name: "Pizza sauce", par: "3", par_batches: "3.00", on_hand_batches: "1.00", on_hand_base_quantity: "640", need_batches: "2.00", need_base_quantity: "1280", batches: "2" };
+const ribeye = { ...math, store_id: "berts", product_id: "rib-b", ordinal: 2, name: "Ribeye 14 oz", base_unit: "each", source_unit: "each", factor: "1", batch_base_yield: "9", par: "60", on_hand_quantity: "22", on_hand_base_quantity: "22", need_quantity: "38", need_base_quantity: "38", batches: "38" };
+const sheet = (own, theirs, request = { id: "req-1", status: "requested" }, more = {}) => ({ store_id: "rudds", run_date: "2026-12-22", day_group: "weekday",
+  sections: [{ store_id: "rudds", kind: "own", issue: null, request: null, lines: own }, { store_id: "berts", kind: "made_for", issue: null, request, lines: theirs, not_counted: [], ...more }] });
+const recipe = { id: "rec-mac", reviewNeeded: false, entered_yield: "1", usable_base_yield: "640", outputUnit: "bucket", lines: [{ id: "line-1", source_kind: "raw", source_unit: "lb", factor: "16", entered_quantity: "10" }] };
+
+let root, container, keys;
+beforeEach(() => {
+  window.localStorage.clear(); global.IS_REACT_ACT_ENVIRONMENT = true; keys = 0;
+  Object.defineProperty(global, "crypto", { configurable: true, value: { randomUUID: () => `key-${keys += 1}` } });
+  jest.useFakeTimers().setSystemTime(new Date("2026-12-22T15:00:00Z"));
+  api.currentSession.mockReturnValue({ user: { name: "Invented manager" } });
+  api.prepProgress.mockResolvedValue({ bulk_run: { own: { lines: [] } } });
+  api.nativePrepBatchSetup.mockResolvedValue({ recipes: [recipe], policy: { timezone_name: "America/New_York" } });
+  api.previewNativePrepBatch.mockResolvedValue({ reviewHash: "a".repeat(64), review: {} });
+  api.saveNativePrepBatch.mockResolvedValue({ event: { id: "batch-1" } });
+  api.previewBulkSheetSignOff.mockResolvedValue({ step: { action: "fulfill", handoff: "delivery", note: "n", lines: [] } });
+  api.signBulkStep.mockResolvedValue({ request: { id: "req-1" } });
+  root = createRoot(container = document.createElement("div")); document.body.appendChild(container);
+});
+afterEach(async () => { await act(async () => root.unmount()); container.remove(); jest.useRealTimers(); });
+const open = async (...args) => { api.bulkPrepSheet.mockResolvedValue(sheet(...args)); await act(async () => root.render(<BulkPrepSheetNew rid="rudds" />)); };
+const line = id => container.querySelector(`[data-testid="make-${id}"]`);
+const press = async (text, inside = container) => { const b = [...inside.querySelectorAll("button")].find(x => x.textContent === text || x.getAttribute("aria-label") === text); if (!b) throw new Error(`No button "${text}"`); await act(async () => b.click()); };
+const has = text => container.textContent.includes(text);
+
+test("Made all 3 saves 3 batches with the same request body as the old sheet", async () => {
+  await open([mac], []);
+  expect(line("rudds:mac-r").querySelector('[data-testid="to-make"]').textContent).toBe("3");
+  await press("Made all 3");
+  const batch = api.previewNativePrepBatch.mock.calls[0][1];
+  expect(batch).toMatchObject({ recipe_version_id: "rec-mac", planned_batches: "3", output_quantity: "3", business_date: "2026-12-22", timezone_name: "America/New_York", note: "Bulk prep sheet 2026-12-22: Invented manager made 3 batches" });
+  expect(batch.inputs).toEqual([expect.objectContaining({ recipe_line_id: "line-1", quantity: "30", measurement_basis: "recipe_estimate" })]);
+  expect(api.saveNativePrepBatch).toHaveBeenCalledWith("rudds", { batch, expected_review_hash: "a".repeat(64), reviewed: true }, "key-1");
+  expect(has("Saved: 3 batches made")).toBe(true); expect(has("All done")).toBe(true);
+});
+
+test("made 2 of 3 needs a reason first, and the reason lands in the saved note", async () => {
+  await open([mac], []);
+  await press("Less Made Mac sauce for Rudd's"); await press("Less Made Mac sauce for Rudd's");
+  const save = [...line("rudds:mac-r").querySelectorAll("button")].find(b => b.textContent === "Save 2");
+  expect(save.disabled).toBe(true); expect(has("1 short. Why?")).toBe(true);
+  await press("Ran out of product"); await press("Save 2");
+  expect(api.previewNativePrepBatch.mock.calls[0][1].note).toContain("Comment: 2 of 3 made: Ran out of product");
+  expect(has("Saved: 2 batches made of 3")).toBe(true);
+});
+
+test("a line that couldn't be counted shows Check before prep and no number, and can still be entered", async () => {
+  await open([lost], []);
+  const l = line("rudds:pork-r");
+  expect(l.textContent).toContain("Check before prep"); expect(l.querySelector('[data-testid="to-make"]')).toBeNull();
+  expect([...l.querySelectorAll("button")].find(b => b.textContent === "Save 0").disabled).toBe(true);
+  await press("More Made Pork, pulled for Rudd's"); await press("Save 0.5");
+  expect(api.previewNativePrepBatch.mock.calls[0][1].planned_batches).toBe("0.5");
+});
+
+test("a line saved earlier shows as done after a reload, so it isn't entered twice", async () => {
+  api.prepProgress.mockResolvedValue({ bulk_run: { own: { lines: [{ product_id: "mac-r", made: { base_quantity: "1280" } }] } } });
+  await open([mac, full], []);
+  expect(line("rudds:mac-r")).toBeNull();
+  expect(has("Saved: 2 batches made of 3")).toBe(true); expect(has("Nothing needed.")).toBe(true);
+  await press("Made more Mac sauce for Rudd's");
+  expect(line("rudds:mac-r").querySelector('[data-testid="to-make"]').textContent).toBe("1");
+  await press("Made all 1");
+  expect(has("Saved: 3 batches made")).toBe(true);
+  expect(recordedMade(null, [mac])).toEqual({ "mac-r": 0 });
+});
+
+test("when what was saved can't be checked, the sheet says so", async () => {
+  api.prepProgress.mockRejectedValue(new Error("down"));
+  await open([mac], []);
+  expect(has("Couldn't check what was already saved for this run")).toBe(true); expect(line("rudds:mac-r")).not.toBeNull();
+});
+
+test("a save whose answer was lost is sent again with the same key after a reload", async () => {
+  api.saveNativePrepBatch.mockRejectedValueOnce(new Error("Network Error"));
+  await open([mac], []);
+  await press("Made all 3"); expect(has("This save wasn't confirmed")).toBe(true);
+  // The server had it after all, so it is in what is recorded already and isn't added a second time.
+  api.prepProgress.mockResolvedValue({ bulk_run: { own: { lines: [{ product_id: "mac-r", made: { base_quantity: "1920" } }] } } });
+  await act(async () => root.render(<div />)); await open([mac], []);
+  await press("Try the same save again");
+  const [first, second] = api.saveNativePrepBatch.mock.calls;
+  expect(second).toEqual(first); expect(api.previewNativePrepBatch).toHaveBeenCalledTimes(1);
+  expect(has("Saved: 3 batches made")).toBe(true);
+});
+
+test("ribeyes show pieces, not batches", async () => {
+  await open([], [ribeye]);
+  expect(line("berts:2").textContent).toContain("Make 38 pieces"); expect(line("berts:2").textContent).not.toContain("batch");
+  await press("Less Made Ribeye 14 oz for Bert's");
+  expect(line("berts:2").querySelector("input").value).toBe("37");
+});
+
+test("Bert's share goes once: made = sent + kept, with the reason for a short line", async () => {
+  await open([], [sauce, ribeye]);
+  await press("Send Bert's their Bulk"); expect(has("2 lines are still open")).toBe(true);
+  expect([...container.querySelectorAll("button")].find(b => b.textContent.startsWith("Record that")).disabled).toBe(true);
+  await press("Back to the sheet");
+  await press("Less Made Pizza sauce for Bert's"); await press("Ran out of time"); await press("Save 1.5");
+  await press("Made all 38");
+  expect(api.previewBulkSheetSignOff).not.toHaveBeenCalled();
+  await press("Send Bert's their Bulk"); await press("More Kept Pizza sauce");
+  expect(has("Made 1.5 = 1 sent + 0.5 kept here")).toBe(true);
+  await press("Ready for pickup");
+  api.signBulkStep.mockRejectedValueOnce(new Error("Network Error"));
+  await press("Send to Bert's"); await press("Send the same again");
+  expect(api.previewBulkSheetSignOff).toHaveBeenCalledTimes(1);
+  expect(api.previewBulkSheetSignOff.mock.calls[0]).toEqual(["rudds", "2026-12-22", { request_id: "req-1", handoff: "pickup",
+    note: "Bulk prep sheet: made by Invented manager\nPizza sauce: 1.5 of 2 made: Ran out of time",
+    lines: [{ ordinal: 1, made: "1.5", made_in: "batches", batch_base_yield: "640", kept: "0.5", packaging: "1.5 batches" }, { ordinal: 2, made: "38", made_in: "par_unit", kept: "0", packaging: "38 each" }] }]);
+  const [first, second] = api.signBulkStep.mock.calls;
+  expect(second).toEqual(first);
+});
+
+test("what was made for Bert's is still there after a reload, and a sent share can't be sent again", async () => {
+  await open([], [sauce]);
+  await press("Made all 2");
+  await act(async () => root.render(<div />)); await open([], [sauce]);
+  expect(line("berts:1")).toBeNull(); expect(has("Made 2 batches. Not sent yet.")).toBe(true);
+  await act(async () => root.render(<div />));
+  await open([], [{ ...sauce, sent_base_quantity: "1280", held_base_quantity: "0" }], { id: "req-1", status: "sent" });
+  expect(has("sent, waiting for Bert's to accept")).toBe(true); expect(has("Send Bert's their Bulk")).toBe(false); expect(has("Fix it")).toBe(false);
+});
+
+test("an item Bert's couldn't count is named, and the other lines stay", async () => {
+  await open([], [sauce], { id: "req-1", status: "requested" }, { not_counted: [{ product_id: "t", name: "Tartar sauce", reason: "not_found" }] });
+  expect(has("Check before prep: Tartar sauce for Bert's. Last night's closer couldn't find it")).toBe(true);
+  expect(line("berts:1")).not.toBeNull();
+});
+
+test("a try again on the same page adds what was made, and plus and minus keep tidy numbers", async () => {
+  api.saveNativePrepBatch.mockRejectedValueOnce(new Error("Network Error"));
+  await open([mac], []);
+  await press("Made all 3"); await press("Try the same save again"); expect(has("Saved: 3 batches made")).toBe(true);
+  await open([], [{ ...sauce, batches: "2.3" }]); await act(async () => root.render(<div />)); await open([], [{ ...sauce, batches: "2.3" }]);
+  await press("Less Made Pizza sauce for Bert's"); expect(line("berts:1").querySelector("input").value).toBe("1.8");
+});
+
+test("an item the closer couldn't count can be counted from its line, and what is typed on the sheet stays", async () => {
+  api.missedCount.mockResolvedValue({ event_id: "count-1", track: "bulk", items: [], tracks: { "pork-r": "bulk" }, policy: null, lastCounts: {}, pars: {}, products: [{ id: "v-p", product_id: "pork-r", name: "Pork, pulled", base_unit: "lb" }],
+    profiles: [{ id: "u-p", product_version_id: "v-p", source_unit: "half pan", base_units_per_source_unit: "10" }], zoneLayout: { header: { id: "l" }, zones: [{ zone_code: "walk-in", name: "Walk-in", product_ids: ["pork-r"] }] } });
+  api.previewMissedCount.mockResolvedValue({ reviewHash: "b".repeat(64), bulkRequest: null }); api.saveMissedCount.mockResolvedValue({ event: { id: "count-2" } });
+  const data = sheet([mac, lost], []); data.sections[0].count = { id: "count-1" };
+  api.bulkPrepSheet.mockResolvedValue(data); await act(async () => root.render(<BulkPrepSheetNew rid="rudds" initialDay="2026-12-22" />));
+  expect(line("rudds:mac-r").textContent).not.toContain("Count it now");
+  await press("Less Made Mac sauce for Rudd's"); await press("Count Pork, pulled now");
+  expect(container.querySelector('[data-testid="count-missed"]')).not.toBeNull(); expect(container.querySelector('[data-testid="bulk-sheet-new"]').hidden).toBe(true);
+  await press("Go back");
+  const typed = () => container.querySelector('[aria-label="Made Mac sauce for Rudd\'s"]').value;
+  expect(container.querySelector('[data-testid="count-missed"]')).toBeNull(); expect(typed()).toBe("2.5");
+  // Once it is saved, its line has an amount to make and what was typed on the others stays.
+  await press("Count Pork, pulled now"); await press("Count in half pan"); await press("1"); await press("Next");
+  const after = sheet([mac, { ...mac, product_id: "pork-r", name: "Pork, pulled", batches: "2", need_batches: "2.00" }], []); after.sections[0].count = { id: "count-2" };
+  api.bulkPrepSheet.mockResolvedValue(after); await press("Save to last night's count"); await press("Done");
+  expect(line("rudds:pork-r").querySelector('[data-testid="to-make"]').textContent).toBe("2"); expect(line("rudds:pork-r").textContent).not.toContain("Count it now"); expect(typed()).toBe("2.5");
+});
+
+test("after counting a missed item, a failed read keeps the sheet and a resent request starts it over", async () => {
+  api.missedCount.mockResolvedValue({ event_id: "count-1", track: "bulk", items: [], products: [], profiles: [], zoneLayout: null });
+  const data = id => { const d = sheet([mac, lost], [sauce], { id, status: "requested" }); d.sections[0].count = { id: "count-1" }; return d; };
+  api.bulkPrepSheet.mockResolvedValue(data("req-1")); await act(async () => root.render(<BulkPrepSheetNew rid="rudds" initialDay="2026-12-22" />));
+  const typed = name => container.querySelector(`[aria-label="Made ${name}"]`).value;
+  await press("Less Made Mac sauce for Rudd's"); await press("Less Made Pizza sauce for Bert's");
+  expect([typed("Mac sauce for Rudd's"), typed("Pizza sauce for Bert's")]).toEqual(["2.5", "1.5"]);
+  api.bulkPrepSheet.mockRejectedValueOnce(new Error("Network Error"));
+  await press("Count Pork, pulled now"); await press("Go back");
+  expect(has("Couldn't read the amounts again")).toBe(true); expect(typed("Pizza sauce for Bert's")).toBe("1.5");
+  api.bulkPrepSheet.mockResolvedValue(data("req-2")); await press("Try again");
+  expect(has("Couldn't read the amounts again")).toBe(false); expect(typed("Pizza sauce for Bert's")).toBe("2");
+});

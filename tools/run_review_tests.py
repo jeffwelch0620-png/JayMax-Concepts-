@@ -25,7 +25,7 @@ OFFLINE_CLASSES = ('staff_login::StaffLoginModelTests stations::StationModelTest
 OFFLINE_CLASSES += ['reviewed_par_install::ParInstallGuards','reviewed_par_install::ParInstallReceiptTests',
                     's1_observation_pg::CollectorFixtureSafetyTests',
                     'par_role_preflight::ParRolePreflightGuards','deployment_readiness::ReadinessBatchTests',
-                    'batched_fingerprints::BatchedFingerprintGuards','analytics::AnalyticsModelTests','bulk_prep_sheet::SheetModelTests','prep_progress_view::ProgressModelTests','bulk_manifest::ManifestModelTests']
+                    'batched_fingerprints::BatchedFingerprintGuards','analytics::AnalyticsModelTests','bulk_prep_sheet::SheetModelTests','prep_progress_view::ProgressModelTests','bulk_manifest::ManifestModelTests','night_count_status::StatusModelTests']
 DATABASE_CASES = (
  ('analytics','AnalyticsDatabaseTests','test_a_short_bulk_run_and_a_delivery_accepted_short'),
  ('staff_login','StaffLoginDatabaseTests','test_an_owner_issues_the_first_pin_and_the_employee_replaces_it'),
@@ -59,6 +59,10 @@ DATABASE_CASES = (
  ('bulk_supply','BulkFlowCountTests','test_the_bulk_run_reads_the_bulk_count_not_a_later_salad_count'),
  ('bulk_supply','BulkFlowCountTests','test_a_scheduled_request_reads_the_latest_count_covering_bulk'),
  ('bulk_supply','BulkFlowAwaitingSetupTests','test_a_flow_count_waits_for_its_migration_and_the_setup_reports_no_flows'),
+ ('bulk_supply','MakerCopyCountTests','test_a_copy_with_no_par_leaves_the_bulk_count_and_the_run_makes_the_request'),
+ ('bulk_supply','MakerCopyCountTests','test_a_bulk_count_saved_before_its_items_left_can_still_be_corrected'),
+ ('bulk_supply','MakerCopyCountTests','test_a_missing_count_with_a_par_is_still_not_zero_stock'),
+ ('bulk_supply','MakerCopyAwaitingSetupTests','test_a_copy_stays_on_the_bulk_count_and_an_uncounted_copy_is_not_planned'),
  ('bulk_run_days','BulkRunDayDatabaseTests','test_bulk_runs_only_on_tuesday_or_friday_and_spot_requests_any_day'),
  ('bulk_run_days','BulkRunDayDatabaseTests','test_the_par_group_follows_the_run_day'),
  ('bulk_run_days','BulkRunDayDatabaseTests','test_database_refuses_another_day_or_the_wrong_par_group'),
@@ -68,7 +72,20 @@ DATABASE_CASES = (
  ('bulk_quick_count','QuickCountDatabaseTests','test_the_check_shows_the_spot_prep_needed_before_the_next_run'),
  ('bulk_quick_count','QuickCountDatabaseTests','test_a_requesting_store_counts_spot_requests_on_their_way'),
  ('bulk_quick_count','QuickCountDatabaseTests','test_database_refuses_incomplete_or_changed_quick_counts'),
+ ('bulk_supply','BulkFlowCountTests','test_an_item_that_could_not_be_counted_saves_without_a_line'),
+ ('bulk_supply','BulkFlowCountTests','test_a_missed_item_is_counted_the_next_morning_on_the_same_count'),
+ ('bulk_supply','BulkFlowCountTests','test_a_missed_count_refuses_what_it_should_not_change'),
+ ('bulk_supply','BulkFlowCountTests','test_the_database_holds_a_missed_count_to_the_missed_items'),
+ ('bulk_supply','BulkFlowCountTests','test_a_missed_count_waits_for_its_migration_and_keeps_a_pinned_search_path'),
+ ('bulk_supply','BulkFlowCountTests','test_a_missed_item_says_when_bulk_was_sent_waits_or_came_in'),
+ ('bulk_supply','BulkFlowCountTests','test_a_missed_item_keeps_the_counts_own_places_when_the_setup_changed_since'),
+ ('bulk_supply','BulkFlowCountTests','test_a_missed_item_goes_onto_a_count_corrected_to_totals_and_one_placed_later_waits'),
+ ('bulk_supply','BulkFlowCountTests','test_the_count_sheet_reads_the_last_count_and_par_for_a_second_look'),
+ ('bulk_supply','BulkFlowCountTests','test_only_an_item_on_the_count_can_be_marked_not_counted'),
+ ('bulk_supply','BulkFlowCountTests','test_one_item_that_could_not_be_counted_does_not_hold_the_request'),
  ('bulk_prep_sheet','BulkPrepSheetDatabaseTests','test_sheet_lists_both_stores_with_par_on_hand_need_and_batches'),
+ ('bulk_prep_sheet','BulkPrepSheetDatabaseTests','test_an_uncounted_item_says_check_before_prep_and_keeps_every_other_line'),
+ ('bulk_prep_sheet','BulkPrepSheetDatabaseTests','test_the_kitchens_own_uncounted_item_has_no_need_but_can_still_be_made'),
  ('bulk_prep_sheet','BulkPrepSheetDatabaseTests','test_made_for_another_store_signs_off_through_bulk_supply'),
  ('bulk_prep_sheet','BulkPrepSheetDatabaseTests','test_kitchens_copy_of_another_stores_item_with_no_par_is_only_on_that_stores_section'),
  ('bulk_manifest','BulkManifestDatabaseTests','test_a_signed_off_request_prints_as_a_manifest_for_both_stores'),
@@ -359,6 +376,16 @@ DATABASE_CASES += tuple(('staging_prep_export','StagingPrepExportDatabaseTests',
  'test_the_export_runs_read_only_and_refuses_secret_columns',
  'test_a_login_that_row_security_would_hide_rows_from_is_refused',
  'test_extra_reference_tables_and_missing_ones'))
+# Nightly count status on the Managers page (2026-12-21).
+DATABASE_CASES += tuple(('night_count_status','NightCountStatusDatabaseTests',name) for name in (
+ 'test_a_whole_store_count_covers_every_flow_and_names_the_night_manager',
+ 'test_a_flow_count_covers_only_its_flow_and_the_newest_count_wins',
+ 'test_superseded_and_void_counts_are_ignored',
+ 'test_a_count_through_the_count_sheet_names_no_login_id_or_email',
+ 'test_items_that_could_not_be_counted_are_named_with_the_reason',
+ 'test_a_missed_item_counted_the_next_morning_leaves_the_closers_name',
+ 'test_night_manager_sessions_cannot_read_it',
+ 'test_before_the_count_tables_exist_it_says_so'))
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)

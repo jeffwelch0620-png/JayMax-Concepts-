@@ -6,6 +6,7 @@ import { bulkDayGroupLabel } from "../lib/prepTracks";
 import { ManifestButton, hasManifest, nextRunDate, storeName } from "./BulkSupply";
 import { simpleBatch } from "./StaffPrepProduction";
 import { STORE_CODES, isPieceItem } from "../lib/bulkCountSheet";
+import { checkFirst } from "../lib/notCounted";
 
 // The tablet Bulk Prep Sheet (Jeff 2026-12-21): one page for the Bulk kitchen on a Tuesday or Friday
 // run, every Bulk item it makes for itself and for the stores it makes for, each line tagged with its
@@ -14,16 +15,16 @@ import { STORE_CODES, isPieceItem } from "../lib/bulkCountSheet";
 // through the existing flows: the kitchen's own Bulk as production batches (recipe amounts, like a
 // cook's report), another store's Bulk as the Bulk supply sign-off, so that stock stays theirs.
 
-const detail = e => { const d = e?.response?.data?.detail; return typeof d === "string" ? d : Array.isArray(d) ? d.map(x => x.msg).join("; ") : e?.message || "Request failed"; };
-const decimal = v => /^\d+(?:\.\d+)?$/.test(String(v).trim());
-const plain = v => v == null ? null : String(Number(v)) === "NaN" ? String(v) : String(Number(v));
+export const detail = e => { const d = e?.response?.data?.detail; return typeof d === "string" ? d : Array.isArray(d) ? d.map(x => x.msg).join("; ") : e?.message || "Request failed"; };
+export const decimal = v => /^\d+(?:\.\d+)?$/.test(String(v).trim());
+export const plain = v => v == null ? null : String(Number(v)) === "NaN" ? String(v) : String(Number(v));
 // An amount in the item's par unit when it is exact there, otherwise in its base unit.
 export const shown = (inUnit, base, l) => inUnit != null ? `${plain(inUnit)} ${l.source_unit}` : base != null ? `${plain(base)} ${l.base_unit}` : "—";
 // Phase 1 comments (Jeff 2026-12-21): a comment on each item (variance, quality: "made 3, not 4, raw
 // peppers ran out") and one note for the whole run, saved as text with what was made: in the production
 // batch's note for this kitchen's items, in the sign-off note (labeled by item) for another store's.
 export const NOTE_MAX = 2000;
-const clean = v => String(v || "").trim();
+export const clean = v => String(v || "").trim();
 export function itemNote(base, comment, runNote) {
   return [base, clean(comment) && `Comment: ${clean(comment)}`, clean(runNote) && `Run note: ${clean(runNote)}`].filter(Boolean).join("\n");
 }
@@ -37,7 +38,7 @@ const tooLong = "These comments are too long to save with one record (2,000 char
 export const batchesText = v => `${v} batch${Number(v) === 1 ? "" : "es"}`;
 // Steaks and chops are the exception: counted, cut and entered as pieces.
 export const pieces = l => isPieceItem(STORE_CODES[l.store_id], l.name);
-const madeText = (l, v) => pieces(l) ? `${v} ${l.source_unit}` : batchesText(v);
+export const madeText = (l, v) => pieces(l) ? `${v} ${l.source_unit}` : batchesText(v);
 const STATUS = { requested: "Request received: sign off what you made", sent: "Signed off; waiting for them to accept", accepted: "Accepted" };
 
 // A key and exact body per save, kept until confirmed, so a retry after a lost response replays it.
@@ -55,13 +56,40 @@ function useAttempts() {
 const pendingKey = (rid, day, id) => `jm.bulkSheetPending.${rid}.${day}.${id}`;
 export function pendingSave(rid, day, id) { try { return JSON.parse(window.localStorage.getItem(pendingKey(rid, day, id))) || null; } catch { return null; } }
 function keepSave(rid, day, id, value) { try { window.localStorage.setItem(pendingKey(rid, day, id), JSON.stringify(value)); } catch { /* private mode: kept in memory only */ } return value; }
-function dropSave(rid, day, id) { try { window.localStorage.removeItem(pendingKey(rid, day, id)); } catch { /* nothing kept */ } }
+export function dropSave(rid, day, id) { try { window.localStorage.removeItem(pendingKey(rid, day, id)); } catch { /* nothing kept */ } }
+
+// One of the kitchen's own lines as a production batch: checked with the server, then its key and exact body
+// kept until confirmed (above). setup is api.nativePrepBatchSetup's answer. The new sheet saves the same way.
+export async function prepareOwnMade({ rid, day, l, made, who, comment, runNote, setup }) {
+  const recipe = (setup.recipes || []).find(r => r.id === l.recipe_version_id);
+  if (!recipe || recipe.reviewNeeded) throw new Error("This item's recipe needs review before production can be recorded.");
+  if (recipe.lines.some(x => x.source_kind === "prepared")) throw new Error("This recipe uses another prep item. Record it in Production with full details, choosing which batch was used.");
+  const tz = setup.policy?.timezone_name || DEFAULT_TIMEZONE;
+  const blank = { recipe_version_id: recipe.id, inputs: recipe.lines.map(x => ({ recipe_line_id: x.id, quantity: "", source_unit: x.source_unit, factor: x.factor, source_batch_id: null })) };
+  const note = itemNote(`Bulk prep sheet ${day}: ${who.trim()} made ${madeText(l, made)}`, comment, runNote);
+  if (note.length > NOTE_MAX) throw new Error(tooLong);
+  // Batches made, as a task in "batch" units of the recipe's own yield, so simpleBatch records that many batches.
+  const unit = pieces(l) ? { source_unit: l.source_unit, factor: l.factor } : { source_unit: "batch", factor: l.batch_base_yield };
+  const batch = simpleBatch(blank, recipe, made, note, day, tz, undefined, unit);
+  const p = await api.previewNativePrepBatch(rid, batch);
+  return keepSave(rid, day, l.product_id, { key: crypto.randomUUID(), body: { batch, expected_review_hash: p.reviewHash, reviewed: true }, made });
+}
+// A refusal means nothing was saved, so the kept request is dropped; any other failure keeps it for the retry.
+export const refused = e => [400, 403, 404, 409, 422].includes(e?.response?.status);
+
+// The sign-off for another store's Bulk (backend/bulk_prep_sheet.py SignOffIn). made, kept, packaging and comments are by ordinal.
+export function signOffBody({ request, lines, handoff, who, made, kept, packaging, comments, runNote }) {
+  const note = signOffNote(who.trim(), lines, comments, runNote);
+  if (note.length > NOTE_MAX) throw new Error(tooLong);
+  return { request_id: request.id, handoff, note,
+    lines: lines.map(l => ({ ordinal: l.ordinal, made: made[l.ordinal].trim(), ...(pieces(l) ? { made_in: "par_unit" } : { made_in: "batches", batch_base_yield: String(l.batch_base_yield) }), kept: (kept[l.ordinal] || "0").trim(), ...(packaging(l).trim() ? { packaging: packaging(l).trim() } : {}) })) };
+}
 
 // An amount in batches of the recipe (the server's display figure), with the volume underneath for reference.
-const inBatches = v => v == null ? null : batchesText(plain(v));
+export const inBatches = v => v == null ? null : batchesText(plain(v));
 // On hand is a count, so it reads in the item's backup container when it has one ("1.75 buckets").
 const inContainers = l => l.container_unit && l.on_hand_containers != null ? `${plain(l.on_hand_containers)} ${l.container_unit}${Number(l.on_hand_containers) === 1 ? "" : "s"}` : null;
-const onHandText = l => inContainers(l) ?? inBatches(l.on_hand_batches);
+export const onHandText = l => inContainers(l) ?? inBatches(l.on_hand_batches);
 const onHandRef = l => [inContainers(l) && inBatches(l.on_hand_batches), shown(l.on_hand_quantity, l.on_hand_base_quantity, l)].filter(x => x && x !== "—").join(" · ");
 function Amount({ label, name, text, volume, strong }) {
   return <Field label={label}><p className={`text-lg ${strong ? "font-semibold" : ""}`} aria-label={`${label} ${name}`}>{text ?? "—"}</p>
@@ -117,18 +145,7 @@ function OwnSection({ rid, day, section, runNote }) {
         let a = pending[l.product_id];
         if (!a) {
           setup = setup || await api.nativePrepBatchSetup(rid);
-          const recipe = (setup.recipes || []).find(r => r.id === l.recipe_version_id);
-          if (!recipe || recipe.reviewNeeded) throw new Error("This item's recipe needs review before production can be recorded.");
-          if (recipe.lines.some(x => x.source_kind === "prepared")) throw new Error("This recipe uses another prep item. Record it in Production with full details, choosing which batch was used.");
-          const tz = setup.policy?.timezone_name || DEFAULT_TIMEZONE;
-          const blank = { recipe_version_id: recipe.id, inputs: recipe.lines.map(x => ({ recipe_line_id: x.id, quantity: "", source_unit: x.source_unit, factor: x.factor, source_batch_id: null })) };
-          const note = itemNote(`Bulk prep sheet ${day}: ${who.trim()} made ${madeText(l, made[l.product_id])}`, comments[l.product_id], runNote);
-          if (note.length > NOTE_MAX) throw new Error(tooLong);
-          // Batches made, as a task in "batch" units of the recipe's own yield, so simpleBatch records that many batches.
-          const unit = pieces(l) ? { source_unit: l.source_unit, factor: l.factor } : { source_unit: "batch", factor: l.batch_base_yield };
-          const batch = simpleBatch(blank, recipe, made[l.product_id], note, day, tz, undefined, unit);
-          const p = await api.previewNativePrepBatch(rid, batch);
-          a = keepSave(rid, day, l.product_id, { key: crypto.randomUUID(), body: { batch, expected_review_hash: p.reviewHash, reviewed: true }, made: made[l.product_id] });
+          a = await prepareOwnMade({ rid, day, l, made: made[l.product_id], who, comment: comments[l.product_id], runNote, setup });
           setPending(x => ({ ...x, [l.product_id]: a }));
         }
         const r = await api.saveNativePrepBatch(rid, a.body, a.key);
@@ -136,7 +153,7 @@ function OwnSection({ rid, day, section, runNote }) {
         forget(l.product_id);
         setDone(x => ({ ...x, [l.product_id]: `Saved: ${madeText(l, a.made)} made` }));
       } catch (e) {
-        if ([400, 403, 404, 409, 422].includes(e?.response?.status)) forget(l.product_id);
+        if (refused(e)) forget(l.product_id);
         setErrors(x => ({ ...x, [l.product_id]: detail(e) }));
       }
     }
@@ -174,17 +191,14 @@ function MadeForSection({ rid, day, maker, section, onSaved, runNote }) {
     try {
       let a = attempts.get("signoff");
       if (!a) {
-        const note = signOffNote(who.trim(), section.lines, comments, runNote);
-        if (note.length > NOTE_MAX) throw new Error(tooLong);
-        const body = { request_id: request.id, handoff, note,
-          lines: section.lines.map(l => ({ ordinal: l.ordinal, made: made[l.ordinal].trim(), ...(pieces(l) ? { made_in: "par_unit" } : { made_in: "batches", batch_base_yield: String(l.batch_base_yield) }), kept: (kept[l.ordinal] || "0").trim(), ...(packaging(l).trim() ? { packaging: packaging(l).trim() } : {}) })) };
+        const body = signOffBody({ request, lines: section.lines, handoff, who, made, kept, packaging, comments, runNote });
         const p = await api.previewBulkSheetSignOff(rid, day, body);
         a = attempts.start("signoff", p.step);
       }
       const r = await api.signBulkStep(rid, request.id, a.body, a.key);
       if (!r?.request?.id) throw new Error("Not confirmed. Sign off again to retry the same sign-off.");
       reset(); onSaved();
-    } catch (e) { if ([400, 403, 404, 409, 422].includes(e?.response?.status)) reset(); setError(detail(e)); }
+    } catch (e) { if (refused(e)) reset(); setError(detail(e)); }
     finally { setBusy(false); }
   }
   const frozen = busy || !!attempts.get("signoff");
@@ -192,6 +206,7 @@ function MadeForSection({ rid, day, maker, section, onSaved, runNote }) {
     <h4 className="font-semibold rounded px-3 py-2 bg-jm-accent text-jm-on-accent">{owner.toUpperCase()} BULK (made here, stays {owner}'s)</h4>
     {section.issue && <p role="alert">{section.issue}</p>}
     {!request && !section.issue && <p role="alert">{owner} hasn't sent its Bulk request for this run yet. These numbers are from {owner}'s Bulk count last night. {owner} sends it from its Bulk tab (Send Bulk count) before you can sign off what was made.</p>}
+    {(section.not_counted || []).map(x => <p key={x.product_id} role="alert">{checkFirst(x, owner)}</p>)}
     {request && <div className="flex flex-wrap gap-3 items-center"><p className="text-sm">{STATUS[request.status] || request.status}</p>
       {hasManifest(request) && <ManifestButton rid={rid} request={{ ...request, store_id: section.store_id, run_date: day, kind: "scheduled" }} />}</div>}
     {section.lines.map(l => <Line key={l.ordinal} l={l} made={made[l.ordinal] ?? ""} disabled={!open || frozen} onMade={v => { reset(); setMade(x => ({ ...x, [l.ordinal]: v })); }}
@@ -253,7 +268,8 @@ export function PrintablePrepSheet({ data }) {
     <p className="cps-how">Amounts are in batches of the recipe; steaks and chops in pieces. Need = par − on hand (last night's Bulk count) − on the way, rounded up to whole batches to make. Write how many batches were actually made, then enter them in the app.</p>
     <table className="cps-table"><thead><tr><th>Item</th><th>Store</th><th>Par</th><th>On hand</th><th>Need</th><th>Batches</th><th>Made</th><th>Comment</th></tr></thead>
       <tbody>{data.sections.flatMap(s => [<tr key={`h:${s.store_id}`} className="cps-section"><td colSpan={8}>{storeName(s.store_id).toUpperCase()} BULK</td></tr>,
-        ...s.lines.map(l => <tr key={`${s.store_id}:${l.product_id}`}><td><b>{l.name}</b></td><td>{storeName(l.store_id)}</td>
+        ...(s.not_counted || []).map(x => <tr key={`check:${s.store_id}:${x.product_id}`}><td colSpan={8}><b>{checkFirst(x)}</b></td></tr>),
+        ...s.lines.map(l => <tr key={`${s.store_id}:${l.product_id}`}><td><b>{l.name}</b>{l.not_counted_reason ? <><br /><small>{l.issue}</small></> : null}</td><td>{storeName(l.store_id)}</td>
           {pieces(l) ? <><td>{l.par != null ? `${plain(l.par)} ${l.source_unit}` : "—"}</td><td>{shown(l.on_hand_quantity, l.on_hand_base_quantity, l)}</td>
           <td>{shown(l.need_quantity, l.need_base_quantity, l)}</td></> : <><td>{inBatches(l.par_batches) ?? "—"}</td><td>{onHandText(l) ?? "—"}</td>
           <td>{inBatches(l.need_batches) ?? "—"}</td></>}<td className="cps-center">{l.batches != null ? plain(l.batches) : "—"}</td><td>_______ <small>{pieces(l) ? l.source_unit : "batches"}</small></td><td className="cps-comment"></td></tr>)])}</tbody></table>

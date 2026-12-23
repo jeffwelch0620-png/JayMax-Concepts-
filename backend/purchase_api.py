@@ -536,6 +536,8 @@ def create_router(pool_factory, store_check, authorize):
     install_prep_batch_routes(router,context)
     from prep_observations import install_routes as install_prep_observation_routes
     install_prep_observation_routes(router,context)
+    from prep_missed_counts import install_routes as install_missed_count_routes
+    install_missed_count_routes(router,context)
     from prep_periods import install_routes as install_prep_period_routes
     install_prep_period_routes(router,context)
     from prep_period_journal import install_routes as install_prep_journal_routes
@@ -570,4 +572,6 @@ def create_router(pool_factory, store_check, authorize):
     install_bulk_manifest_routes(router,context)
     from prep_progress import install_routes as install_prep_progress_routes
     install_prep_progress_routes(router,context)
+    from night_count_status import install_routes as install_night_count_status_routes
+    install_night_count_status_routes(router,context)
     return router

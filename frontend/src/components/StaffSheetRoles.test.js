@@ -48,6 +48,21 @@ test("signing in as a night manager lands on the count, and signing out forgets 
   expect(q("test-sign-in")).not.toBeNull();
 });
 
+test("when a night manager's sign-in ends mid-count, signing back in lands on the same nightly count", async () => {
+  resume("night_manager");
+  await render();
+  await act(async () => q("staff-view-prep").click());
+  await act(async () => q("staff-view-night").click());
+  expect(q("night-count").textContent).toBe("berts:all:staff");
+  // The server ended the sign-in (30 minutes without a request): the count screen closes.
+  await act(async () => window.dispatchEvent(new Event("test-only-staff-signed-out")));
+  expect(q("night-count")).toBeNull();
+  expect(container.textContent).toContain("Your sign-in has ended. Sign in again with your name and PIN.");
+  await act(async () => q("test-sign-in").click());
+  expect(q("night-count").textContent).toBe("rudds:all:staff");
+  expect(container.textContent).not.toContain("Your sign-in has ended"); // no stale notice over the count
+});
+
 test("a prep tablet opens on Daily at Bert's, whose Bulk is made at Rudd's, and on Bulk at Rudd's", async () => {
   resume("prep_tablet");
   await render();

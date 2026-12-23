@@ -54,6 +54,11 @@ class ProgressModelTests(unittest.TestCase):
         over = progress.own_line(l, [batch('48'), batch('2')]); self.assertEqual((over['state'], over['above']['base_quantity']), ('made', D(2)))
         self.assertEqual(over['comments'][0]['text'], 'Invented note')
         self.assertEqual(progress.own_line(l | {'issue': 'Review this Bulk plan'}, [])['state'], 'review_required')
+        self.assertEqual(progress.own_line(l | {'issue': 'Review this Bulk plan'}, [batch('2')])['state'], 'review_required')
+        # An item the closer couldn't count waits for a check until something is made; then it is made, not short.
+        uncounted = l | {'issue': 'Check before prep', 'not_counted_reason': 'not_found', 'need_base_quantity': None, 'plan_base_quantity': None}
+        self.assertEqual(progress.own_line(uncounted, [])['state'], 'review_required')
+        self.assertEqual((progress.own_line(uncounted, [batch('2')])['state'], progress.own_line(uncounted, [batch('2')])['exceptions']), ('made', []))
 
 
 import test_bulk_prep_sheet as sheet_tests
