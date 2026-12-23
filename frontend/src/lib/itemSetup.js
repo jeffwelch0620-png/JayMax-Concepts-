@@ -2,6 +2,7 @@ import * as api from "./api";
 import { nextControlNumber } from "./calc";
 import { checkedPars, checkedParSave } from "./inventoryPars";
 import { dividedBy, MEASURES, same, times, unitFactor } from "./prepSetup";
+import { within } from "./useEdit";
 import { plain } from "../components/PrepPlanning";
 
 // Purchased items for the Items and pars page (Jeff 2026-12-22, step 4 of the new screens). One item is up to four
@@ -97,8 +98,8 @@ export async function saveItem(rid, { code, was, want, sentAs, prefix }, store, 
   const done = []; let part = "", at = code, sent = sentAs, now;
   const more = () => ({ done, part, ...(at ? { made: at } : {}), ...(sent ? { sentAs: sent } : {}) }), stop = (text, extra) => { throw Object.assign(new Error(text), more(), { part: "" }, extra); };
   const find = items => at ? items.find(i => i.itemCode === at) : sent && items.find(i => i.controlNumber === sent.controlNumber && i.name === sent.name);
-  const read = async () => { let state, setup; try { state = await store.refresh(); setup = await readItemSetup(rid); } catch (e) { throw Object.assign(e, more(), { part: "" }); } if (!state) stop("Couldn't read what's saved now."); return { state, setup, item: find(state.items) }; };
-  const send = async (name, act) => { part = name; onPart(name); try { await act(); } catch (e) { throw Object.assign(e, more()); } if (!done.includes(name)) done.push(name); };
+  const read = async () => { let state, setup; try { state = await within(store.refresh()); setup = await within(readItemSetup(rid)); } catch (e) { throw Object.assign(e, more(), { part: "" }); } if (!state) stop("Couldn't read what's saved now."); return { state, setup, item: find(state.items) }; };
+  const send = async (name, act) => { part = name; onPart(name); try { await within(act()); } catch (e) { throw Object.assign(e, more()); } if (!done.includes(name)) done.push(name); };
   now = await read();
   if (code && !now.item) stop("This item isn't in the list any more. Refresh.");
   if (was) { const hit = itemClashes(was, { item: now.item, setup: now.setup.by[code] }, want); if (hit.length) stop(`Someone else changed ${hit.join(" and ")} while this was open. Look at what's there now, and change it again if it still needs it.`, { stop: true }); }
@@ -107,13 +108,14 @@ export async function saveItem(rid, { code, was, want, sentAs, prefix }, store, 
   if (now.item) at = now.item.itemCode;
   // A new count unit or size makes the server ask for every pack size again (native_units.py _source_values). The ones
   // that were right when this item was opened are confirmed again at the size they had, never at what the label says.
-  const right = was ? was.item.vendorSkus.filter(v => packReady(was.setup, v)).map(v => v.id) : [];
+  // One that someone else repacked meanwhile isn't: its old size may not be what it holds now.
+  const right = was && want.count ? was.item.vendorSkus.filter(v => packReady(was.setup, v)) : [];
   const base = now.item || (() => { const b = baseFor(null, null, known(want.count.measure)); return { controlNumber: nextControlNumber(prefix, now.state.items), itemType: "portion", active: true, countActive: true, orderEnabled: true, salesTracked: false, par: "0", packCount: "", unitQty: "", unitUOM: b, portionSize: "", portionUOM: b === "lb" ? "oz" : b, baseUnit: b, basePerCountUnit: null, vendorSkus: [], needsReview: false, lastCounted: "" }; })();
   const next = withChanges(base, want);
   if (next) {
     if (!now.item) sent = { controlNumber: next.controlNumber, name: next.name };
     await send("the item", async () => { const r = await store.save(now.item ? now.state.items.map(i => i === now.item ? next : i) : [...now.state.items, next], now.state.revision);
-      if (!r || r.ok === false || !Number.isSafeInteger(r.revision)) throw Object.assign(new Error(r?.errorMessage || "That save wasn't confirmed."), { told: true }); });
+      if (!r || r.ok === false || !Number.isSafeInteger(r.revision)) throw Object.assign(new Error(r?.errorMessage || "That save wasn't confirmed."), { told: !!r && r.ok === false && !r.maybeSaved }); });
     now = await read(); if (!now.item) stop("The item was saved but isn't in the list yet.");
     at = now.item.itemCode;
   }
@@ -130,7 +132,7 @@ export async function saveItem(rid, { code, was, want, sentAs, prefix }, store, 
     const name = `${whose(v.vendor)} pack size`, had = now.setup.by[at]?.profiles[v.id], fresh = (want.added || []).some(a => a.vendor === v.vendor && a.vendorSku === v.vendorSku);
     const said = want.packs?.find(k => k.id === v.id), diff = want.skus?.[v.id], goal = said || (fresh ? { size: packSize(v), unit: v.unitUOM } : diff && PACK.some(k => k in diff) ? packGoal(v, diff, was?.setup?.profiles[v.id]) : null);
     if (goal) { if (goal.size) await profile(name, "purchase", v.id, goal.size, goal.unit); }
-    else if (right.includes(v.id) && had?.stale) await profile(name, "purchase", v.id, had.size, had.base);
+    else if (had?.stale && right.some(o => o.id === v.id && PACK.every(k => eq(o[k], v[k])))) await profile(name, "purchase", v.id, had.size, had.base);
   }
   if (want.par !== undefined) {
     const row = now.setup.by[at]?.par, had = parOf(now.setup.by[at]), prior = row?.review || null, version = prior?.revision || 0;

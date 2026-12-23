@@ -17,7 +17,9 @@ export function useEdit(key, drafts, outside) {
     fail: (job, e, more = {}) => reconcile(r => r?.saving === job.saving, r => ({ ...r, ...more, saving: null, failed: failedText(e, job.held), again: untouched(e) && !job.held ? null : r.again })) };
 }
 // told: the store's save says no in words, without a status.
-const unsure = e => e.told ? /network error|timeout|status code|confirmed/i.test(e.message) : !refused(e);
+const unsure = e => !e.told && !refused(e);
+// A call that never answers would keep the page locked, so after a minute it counts as no answer.
+export function within(call, ms = 60000) { let t; return Promise.race([call, new Promise((ok, no) => { t = setTimeout(() => no(new Error("No answer came back. Check the connection.")), ms); })]).finally(() => clearTimeout(t)); }
 export const untouched = e => !e.done?.length && (!!e.stop || !e.part || !unsure(e));
 export function failedText(e, held) {
   const some = e.done?.length ? ` Saved so far: ${e.done.join(", ")}.` : "", what = e.stop || !e.part || !unsure(e) ? errorText(e).replace(/([^.!?])$/, "$1.") : `No answer came back while saving ${e.part}.`;

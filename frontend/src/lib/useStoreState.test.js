@@ -53,7 +53,7 @@ test("acknowledged writes update saved totals and pass the restaurant revision",
 test.each([409, 422, 500, "offline"])("failure %s does not change saved totals", async status => {
   await render("berts"); api.putCollection.mockRejectedValue({ response: { status }, message: "Offline" });
   let result; await act(async () => { result = await controller.save("items", ["unsaved"]); });
-  expect(result).toEqual({ok:false,errorMessage:expect.any(String)}); expect(container.textContent).not.toContain("unsaved"); expect(container.textContent).toContain("berts"); expect(errors).toHaveBeenCalled();
+  expect(result).toEqual({ ok: false, errorMessage: expect.any(String), ...(status === 409 || status === 422 ? {} : { maybeSaved: true }) }); expect(container.textContent).not.toContain("unsaved"); expect(container.textContent).toContain("berts"); expect(errors).toHaveBeenCalled();
 });
 
 test.each([

@@ -39,7 +39,7 @@ export function StaffPage({ rid, user }) {
   }
   useEffect(() => { live.current = true; load(); return () => { live.current = false; reads.current += 1; }; }, [rid]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { const t = setInterval(() => tick(n => n + 1), 20000); return () => clearInterval(t); }, []);   // a lock runs out by itself
-  const show = m => { const next = open === m.id ? null : m.id; setOpen(next); setForm(next ? { name: m.name, role: m.role, pin: "" } : {}); setSure(null); setSaid(""); setError(""); save.clear(); };
+  const show = m => { const next = open === m.id ? null : m.id; setOpen(next); setForm(next ? { name: m.name, role: m.role, pin: "", was: m } : {}); setSure(null); setSaid(""); setError(""); save.clear(); };
   // A change to a person carries no key, so unless the server said no, the list is read again and says what's saved.
   async function change(who, send, text, landed) {
     setAbout(who); setBusy(true); setError(""); setSaid(""); save.clear(); let done = false;
@@ -54,11 +54,12 @@ export function StaffPage({ rid, user }) {
     return done;
   }
   // The server takes the whole person, so the list is read first: what someone else changed meanwhile isn't put back.
-  const put = (m, next, text) => change(m.id, async () => {
+  // was: the person as they stood when the change was started. Answers with the person as saved, or null.
+  const put = async (m, next, text, was = m) => { let sent = null; const done = await change(m.id, async () => {
     const now = (await api.listStaffMembers(rid)).find(x => x.id === m.id), stop = t => { throw Object.assign(new Error(t), { stop: true }); }; if (!now) stop(`${m.name} isn't on the list any more. Refresh.`);
-    if (Object.keys(next).some(k => now[k] !== m[k] && now[k] !== next[k])) stop(`Someone else changed ${now.name} meanwhile. Refresh and look again.`);
-    return api.updateStaffMember(rid, m.id, { name: now.name, role: now.role, active: now.active, ...next });
-  }, text, list => list.some(x => x.id === m.id && Object.entries(next).every(([k, v]) => x[k] === v)));
+    if (Object.keys(next).some(k => now[k] !== was[k] && now[k] !== next[k])) stop(`Someone else changed ${now.name} meanwhile. Refresh and look again.`);
+    sent = { name: now.name, role: now.role, active: now.active, ...next }; return api.updateStaffMember(rid, m.id, sent);
+  }, text, list => list.some(x => x.id === m.id && Object.entries(next).every(([k, v]) => x[k] === v))); return done ? sent : null; };
   async function add() {
     setAbout("new");
     const name = adding.name.trim(), there = people.find(p => sameName(p.name, name));
@@ -84,7 +85,7 @@ export function StaffPage({ rid, user }) {
     setSaid(`${m.name} can sign in again.`); load(true);
   }
   const head = <div className="flex flex-wrap justify-between items-end gap-3"><div><h1 className="font-display text-3xl font-bold text-jm-ink-strong">Staff and PINs</h1><p className="text-base text-jm-ink-2">{edits ? `Press Change to give someone another role${signIn ? " or a PIN" : ""}.` : unlocks ? "You can unlock someone after too many wrong PINs. An owner adds people and gives out PINs." : "An owner adds people and gives out PINs. A manager unlocks someone."}</p></div>
-    <div className="flex gap-2"><button type="button" className={alt} disabled={working} onClick={() => { setAbout(null); setSaid(""); save.clear(); load(); }}>Refresh</button>{edits && people && <button type="button" className={go} disabled={working || !!adding} onClick={() => { setAdding({ name: "", role: "cook" }); setAbout("new"); setSaid(""); setError(""); }}>Add a person</button>}</div></div>;
+    <div className="flex gap-2"><button type="button" className={alt} disabled={working} onClick={() => { setAbout(null); setSaid(""); save.clear(); setOpen(null); setForm({}); load(); }}>Refresh</button>{edits && people && <button type="button" className={go} disabled={working || !!adding} onClick={() => { setAdding({ name: "", role: "cook" }); setAbout("new"); setSaid(""); setError(""); }}>Add a person</button>}</div></div>;
   if (!people) return <div className="space-y-4" data-testid="staff-page">{head}{error ? <p role="alert" className={bad}>{error}</p> : <p role="status">Loading the staff list…</p>}</div>;
   const on = people.filter(p => p.active), off = people.filter(p => !p.active), trouble = error || save.error?.text, words = <>{trouble && <p role="alert" className={bad}>{trouble}</p>}{said && <p role="status" className="text-base font-semibold text-jm-ok">{said}</p>}</>, inRow = m => about === m.id && (trouble || said);
   const roles = value => STAFF_ROLES.some(r => r.id === value) ? STAFF_ROLES : [...STAFF_ROLES, { id: value, label: value }];
@@ -100,8 +101,8 @@ export function StaffPage({ rid, user }) {
     {mine && <div className="rounded-xl bg-jm-surface-2 p-4 mt-3 space-y-4">
       <div className="grid gap-3 md:grid-cols-2"><label className="text-base font-semibold text-jm-ink-strong">Name<input aria-label={`Name for ${m.name}`} className={`${box} w-full min-h-[52px] mt-1 font-normal`} maxLength={80} value={form.name} disabled={working} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} /></label>
         <label className="text-base font-semibold text-jm-ink-strong">Role<select aria-label={`Role for ${m.name}`} className={`${box} w-full min-h-[52px] mt-1 font-normal`} value={form.role} disabled={working} onChange={e => setForm(f => ({ ...f, role: e.target.value }))}>{roles(form.role).map(r => <option key={r.id} value={r.id}>{r.label}{r.does ? `: ${r.does}` : ""}</option>)}</select></label></div>
-      {form.role !== m.role && signIn && <p className="text-base text-jm-warn font-semibold">Changing the role signs them out. They sign in again with the same PIN.</p>}
-      <button type="button" className={go} disabled={working || !form.name.trim() || (form.name.trim() === m.name && form.role === m.role)} onClick={() => { const twin = people.find(p => p.id !== m.id && sameName(p.name, form.name)); if (twin) { setAbout(m.id); setSaid(""); setError(`${twin.name} is already on this list.`); return; } put(m, { ...(form.name.trim() !== m.name ? { name: form.name.trim() } : {}), ...(form.role !== m.role ? { role: form.role } : {}) }, `${form.name.trim()} is saved.`); }}>Save name and role</button>
+      {form.role !== form.was.role && signIn && <p className="text-base text-jm-warn font-semibold">Changing the role signs them out. They sign in again with the same PIN.</p>}
+      <button type="button" className={go} disabled={working || !form.name.trim() || (form.name.trim() === form.was.name && form.role === form.was.role)} onClick={async () => { const twin = people.find(p => p.id !== m.id && sameName(p.name, form.name)); if (twin) { setAbout(m.id); setSaid(""); setError(`${twin.name} is already on this list.`); return; } const now = await put(m, { ...(form.name.trim() !== form.was.name ? { name: form.name.trim() } : {}), ...(form.role !== form.was.role ? { role: form.role } : {}) }, `${form.name.trim()} is saved.`, form.was); if (now) setForm(f => ({ ...f, name: now.name, role: now.role, was: { ...m, ...now } })); }}>Save name and role</button>
       {signIn && <div className="border-t border-jm-line pt-4"><label className="text-base font-semibold text-jm-ink-strong">{s?.has_pin ? "Give a new PIN" : "Give a first PIN"}<input aria-label={`New PIN for ${m.name}`} inputMode="numeric" autoComplete="off" maxLength={5} className={`${box} block w-40 min-h-[52px] mt-1 font-normal text-center text-lg`} value={form.pin} disabled={working} onChange={e => setForm(f => ({ ...f, pin: e.target.value.replace(/\D/g, "") }))} /></label>
         <p className="text-base text-jm-ink-2 my-2">4 or 5 digits. {s?.has_pin ? "Their old PIN stops working. " : ""}They pick their own the first time they sign in.</p>
         <button type="button" className={alt} disabled={working || form.pin.length < 4} onClick={() => pin(m)}>{s?.has_pin ? "Replace the PIN" : "Set the PIN"}</button></div>}

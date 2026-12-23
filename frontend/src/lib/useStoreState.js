@@ -70,9 +70,10 @@ export function useStoreState(rid, session, empty, onError) {
 
   const save = useCallback(async (name, next, expectedRevision) => {
     if (!isCurrent()) return null;
-    const refuse = message => {
+    // maybeSaved: no clear answer came back, so the save may have landed.
+    const refuse = (message, maybeSaved = false) => {
       errors.current(message);
-      return { ok: false, errorMessage: message };
+      return { ok: false, errorMessage: message, ...(maybeSaved ? { maybeSaved } : {}) };
     };
     if (!scope.loaded || pending.current.has(rid)) {
       return refuse("Another save or location load is pending. Your draft is retained; try again when it finishes.");
@@ -99,7 +100,7 @@ export function useStoreState(rid, session, empty, onError) {
     } catch (error) {
       if (isCurrent()) return refuse(error?.response?.status === 409
         ? conflictMessage(name, error?.response?.data?.detail)
-        : saveErrorText(error, "Save failed. Your draft is retained."));
+        : saveErrorText(error, "Save failed. Your draft is retained."), !(error?.response?.status < 500));
       return null;
     } finally {
       pending.current.delete(rid); writes.current.set(rid, (writes.current.get(rid) || 0) + 1);

@@ -48,5 +48,6 @@ test("a later lock is a new unlock, a lock that ran out isn't shown, and what ha
 
 test("a name fixed here keeps the role someone else gave meanwhile; two changes to the role stop", async () => {
   await show(); one("Sample cook").role = "night_manager"; await p.press("Change Sample cook"); await p.type("Name for Sample cook", "Sample line cook"); await p.press("Save name and role"); expect(one("Sample line cook").role).toBe("night_manager");
+  await p.type("Name for Sample line cook", "Sample grill cook"); await p.press("Save name and role"); expect(one("Sample grill cook").role).toBe("night_manager");
   await p.press("Change Sample helper"); one("Sample helper").role = "night_manager"; await p.type("Role for Sample helper", "prep_tablet"); await p.press("Save name and role"); expect(p.text()).toContain("Someone else changed Sample helper meanwhile."); expect(one("Sample helper").role).toBe("night_manager");
 });

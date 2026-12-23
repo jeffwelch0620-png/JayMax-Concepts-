@@ -99,3 +99,17 @@ test("a supplier's number that another item has is named", async () => {
 test("another counted unit empties the size and the par, and the first one brings them back", async () => {
   await show(); await p.press("Open Sample cheddar"); await p.type("Counted by", "bag"); expect([p.field("How much one holds").value, p.field("Par").value]).toEqual(["", ""]); await p.type("How much one holds", "5"); await p.type("Par", "16"); await p.type("Counted by", "case"); expect([p.field("How much one holds").value, p.field("Par").value]).toEqual(["20", "4"]); expect(p.button("Save").disabled).toBe(true);
 });
+
+test("a repack left halfway offers what the pack says now beside the size it had", async () => {
+  await show(); await p.press("Open Sample cheddar"); await p.type("Size of each pack in US Foods 1001", "6"); api.saveNativeUnitProfile.mockRejectedValueOnce(new Error("Network Error")); await p.press("Save"); await p.press("Back to the list"); await p.press("Leave it there"); await p.press("Open Sample cheddar"); expect(p.button("20 lb is right")).toBeDefined(); await p.press("It holds 24 lb"); await p.press("Save"); const v = sku("Sample cheddar", "US Foods"); expect(server.sizeOf(code("Sample cheddar"), v.id).base_units_per_source_unit).toBe("24"); expect((await server.nativeUnitSetup()).profiles.some(u => u.stale)).toBe(false);
+});
+test("a size and a par set for another counted unit are asked for again, never carried over", async () => {
+  server.bought("Sample cheddar").countUnit = "bag"; await show(); await p.press("Open Sample cheddar"); expect([p.field("How much one holds").value, p.field("Par").value]).toEqual(["", ""]); expect(p.text()).toContain("This was set when it was counted by the case."); expect(p.button("This size is right")).toBeUndefined(); expect(p.button("Save")?.disabled).toBe(true);
+  await p.type("How much one holds", "5"); await p.press("Save"); expect(p.text()).toContain("The par was 4 cases. Type it in bags."); await p.type("Par", "16"); await p.press("Save"); expect(p.text()).toContain("Sample cheddar is saved."); expect(server.parOf(code("Sample cheddar"))).toMatchObject({ quantity: "16", source_unit: "bag" });
+});
+test("moving an item with a par from another counted unit leaves that par alone", async () => {
+  server.bought("Sample cheddar").countUnit = "bag"; await show(); await p.press("Open Sample cheddar"); await p.type("Where it's kept", "Dry storage"); await p.press("Save"); expect(wrote()).toEqual(["items"]); expect(server.parOf(code("Sample cheddar"))).toMatchObject({ quantity: "4", source_unit: "case", confirmed: true });
+});
+test("a pack someone else changed isn't confirmed by a save about something else", async () => {
+  await show(); await p.press("Open Sample cheddar"); await p.type("Par", "6"); await p.type("How much one holds", "18"); Object.assign(sku("Sample cheddar", "US Foods"), { unitQty: "6", price: null }); server.state.revision += 1; await p.press("Save"); expect(p.text()).toContain("is saved"); const v = sku("Sample cheddar", "US Foods").id; expect((await server.nativeUnitSetup()).profiles.find(u => u.vendor_item_id === v).stale).toBe(true);
+});

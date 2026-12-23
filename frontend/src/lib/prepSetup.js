@@ -1,4 +1,5 @@
 import * as api from "./api";
+import { within } from "./useEdit";
 import { plain } from "../components/PrepPlanning";
 
 // Prep items for the Setup pages (Jeff 2026-12-22, step 4 of the new screens). One prep item is four records on the
@@ -179,7 +180,7 @@ const send = {
 export async function savePrepItem(rid, { id, was, want, newKey }, { onPart = () => {} } = {}) {
   let at = id; const done = [];
   for (let n = 0; n < 60; n += 1) {
-    let data; try { data = await readPrepSetup(rid); } catch (e) { throw Object.assign(e, { done }); }
+    let data; try { data = await within(readPrepSetup(rid)); } catch (e) { throw Object.assign(e, { done }); }
     const item = at ? itemOf(data, at) : null;
     if (at && !item) throw Object.assign(new Error("This item isn't in the list any more. Refresh."), { done });
     if (item && was) { const hit = clashes(was, item, want); if (hit.length) throw Object.assign(new Error(`Someone else changed ${hit.join(" and ")} while this was open. Look at what's there now, and change it again if it still needs it.`), { done, stop: true }); }
@@ -187,7 +188,7 @@ export async function savePrepItem(rid, { id, was, want, newKey }, { onPart = ()
     if (!step) return { data, item, done };
     onPart(step.part, done);
     try {
-      const row = await send[step.what](rid, step, step.what === "product" && !item ? newKey : crypto.randomUUID(), item);
+      const row = await within(send[step.what](rid, step, step.what === "product" && !item ? newKey : crypto.randomUUID(), item));
       if (!row?.id) throw new Error("That save wasn't confirmed.");
       if (!at) at = row.product_id;
     } catch (e) { throw Object.assign(e, { done, part: step.part, made: at }); }
