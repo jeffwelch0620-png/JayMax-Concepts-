@@ -73,7 +73,7 @@ export function BulkCountSheet({ code, setup, onPreview, onSave, now, draft: sco
   const unitName = id => setup.profiles.find(u => u.id === id)?.source_unit || "";
   const reset = () => { attempt.current = null; setReview(null); };
   function set(id, zone, v) { if (!/^\d*\.?\d*$/.test(v)) return; reset(); setValues(x => ({ ...x, [key(id, zone)]: v })); }
-  function setUnit(id, zone, v) { reset(); if (!lineFor(id)) remember(id, zone, v); if (sheetColumn(zones[zone]?.name) === "backup") setParts(x => ({ ...x, [id]: "0" })); setUnits(x => ({ ...x, [key(id, zone)]: v })); }
+  function setUnit(id, zone, v) { reset(); if (!lineFor(id)) remember(id, zone, v); if (backups(id)[0] === zone) setParts(x => ({ ...x, [id]: "0" })); setUnits(x => ({ ...x, [key(id, zone)]: v })); }
   const counted = products.filter(p => where(p.product_id).length);
   const missing = products.filter(p => !where(p.product_id).length);
   const notSetUp = sections.flatMap(s => s.items.filter(i => !i.product));

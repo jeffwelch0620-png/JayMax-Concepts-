@@ -189,6 +189,14 @@ test("a save whose answer was lost keeps its key and its time through a reload",
   expect(again).toEqual(first); expect([daily[1].body.track, daily[2]]).toEqual(["daily", "key-2"]); expect(status()).toBe("Tonight's count is done and saved.");
 });
 
+test("a save that finishes after the closer left and came back doesn't undo what was typed since", async () => {
+  await render(); await walk(); let bulk; api.staffNightCountSave.mockReturnValueOnce(new Promise(done => { bulk = done; }));
+  await click(SAVE); await act(async () => root.render(<div />)); await render(); await press("Review and saveNot saved yet", "Change Ribeye, cut (14 oz)", "2", "2");
+  await act(async () => bulk({ event: { id: "count-1" } }));   // both lists land, with the 24 typed before
+  await act(async () => root.render(<div />)); await render(); await click("Review and saveNot saved yet");
+  expect(part().textContent).toContain("Walk-in and line: 22 each"); expect(status()).toBe("Not finished: Bulk is not saved yet.");
+});
+
 test("nothing can be changed while a save is on its way", async () => {
   await render(); await walk();
   let answer; api.staffNightCountSave.mockReturnValueOnce(new Promise(done => { answer = done; }));

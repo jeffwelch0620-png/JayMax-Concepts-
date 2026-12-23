@@ -78,7 +78,10 @@ export function NightCountWalk({ rid, setup, flows, by, scope, before = [], land
   const markOfPart = f => partMark(fields, count, f), snapshot = JSON.stringify({ ...fields, saved: savedAs }), written = useRef(JSON.stringify(kept));
   const empty = !["values", "fracs", "units", "cant", "oldest", "low"].some(k => Object.keys(fields[k]).length) && !thrown && !notes;
   const [restored] = useState(() => !!kept && !empty);
-  const keep = () => draft?.write({ ...fields, saved: inSoFar.current, pending: Object.fromEntries(parts.map(f => [f || "store", sent.get(heldAs(f))]).filter(([, a]) => a)) }, clock());
+  // A save can still be running after the closer left this screen and came back to it. Then this one is no longer what
+  // they see, so it only marks what landed, on top of the numbers as they stand, and never clears them.
+  const alive = useRef(false); useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  const keep = () => { const now = alive.current ? fields : draft?.read(); if (now) draft?.write({ ...now, saved: inSoFar.current, pending: Object.fromEntries(parts.map(f => [f || "store", sent.get(heldAs(f))]).filter(([, a]) => a)) }, clock()); };
   useEffect(() => {
     if (!draft || saved || snapshot === written.current) return;
     written.current = snapshot;
@@ -170,7 +173,7 @@ export function NightCountWalk({ rid, setup, flows, by, scope, before = [], land
     setBusy(false);
     if (failed) setError(names.length ? `${and(names)} ${names.length === 1 ? "is" : "are"} saved. ${partName(failed[0])} isn't: ${failed[1]}` : failed[1]);
     else if (bare.length) setError(`${names.length ? `${and(names)} ${names.length === 1 ? "is" : "are"} saved. ` : ""}Nothing on ${and(bare.map(partName))} was counted, so there's no count to save for it.${manager ? "" : " Tell a manager."}`);
-    else { draft?.clear(); setSaved({ at: clock(), counted, cant: cant.map(l => l.name) }); }
+    else { if (alive.current) draft?.clear(); setSaved({ at: clock(), counted, cant: cant.map(l => l.name) }); }
   }
 
   // A keyboard works too, when one is attached.
