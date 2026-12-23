@@ -3,8 +3,8 @@
 // pages, and a Setup list at the side. Ids are App.js page ids; a page still has its old screen until it is rebuilt.
 export const MENU = [
   { id: "today", label: "Today", pages: [{ id: "managerOverview", label: "Store dashboard" }, { id: "approvals", label: "Approvals" }, { id: "managerHandoff", label: "Handoff note" }] },
-  { id: "prep", label: "Prep", pages: [{ id: "prep", label: "Prep list" }, { id: "bulk", label: "Bulk" }, { id: "prepMore", label: "More prep" }] },
-  { id: "counts", label: "Counts", pages: [{ id: "counts", label: "Enter counts" }] },
+  { id: "prep", label: "Prep", pages: [{ id: "prep", label: "Prep list" }, { id: "bulk", label: "Bulk" }, { id: "stock", label: "Stock and batches" }, { id: "stations", label: "Stations" }, { id: "prepMore", label: "More prep" }] },
+  { id: "counts", label: "Counts", pages: [{ id: "nightCount", label: "Nightly count" }, { id: "counts", label: "Item count" }] },
   { id: "buying", label: "Buying", pages: [{ id: "order", label: "Plan an order" }, { id: "purchaseOrders", label: "Orders" }, { id: "invoices", label: "Invoices" }, { id: "history", label: "Purchase history" }] },
   { id: "reports", label: "Reports", pages: [{ id: "analytics", label: "Sales and prep" }, { id: "dashboard", label: "Food cost" }] },
 ];
@@ -15,15 +15,16 @@ export const SETUP = [{ id: "setup", label: "Items and pars" }, { id: "costing",
 export const RETIRED = ["sales", "adjustments", "scheduling"];
 
 // Pages the new menu adds; the old tabs reach the same work inside Prep.
-const NEW_PAGES = { managerOverview: ["approvals"], prep: ["bulk", "prepMore"] };
+const NEW_PAGES = { managerOverview: ["approvals"], prep: ["bulk", "stock", "stations", "prepMore"], counts: ["nightCount"] };
 export const managesStore = user => ["owner", "manager"].includes(user?.role);
-const STORE_PAGES = ["managerOverview", "approvals", "prep", "bulk", "prepMore", "counts"];
+const STORE_PAGES = ["managerOverview", "approvals", "prep", "bulk", "stock", "stations", "prepMore", "nightCount", "counts"];
 // The pages a login sees in the new menu. Every store manager has the General Manager's three until Buying and
 // Reports are rebuilt (Jeff 2026-12-21: other tabs after rework). The server checks every permission again.
 // prepPages: false where this build has no dated prep lists; Prep then stays the one old page.
-export function menuPages(user, visible, { prepPages = true } = {}) {
+// journal: false where it has no counts or batches of its own to show, so neither has a page.
+export function menuPages(user, visible, { prepPages = true, journal = true } = {}) {
   const manages = prepPages && managesStore(user);
-  const ids = visible.map(t => t.id).filter(id => !RETIRED.includes(id)).flatMap(id => [id, ...(manages ? NEW_PAGES[id] || [] : [])]);
+  const ids = visible.map(t => t.id).filter(id => !RETIRED.includes(id)).flatMap(id => [id, ...(manages ? NEW_PAGES[id] || [] : [])]).filter(id => journal || !["stock", "nightCount"].includes(id));
   if (user?.role === "owner") return [...ids, "logins"];
   if (user?.role === "manager") return ids.filter(id => STORE_PAGES.includes(id));
   if (user?.role === "staff") return ids.filter(id => ["prep", "counts"].includes(id));   // the food cost page refuses staff

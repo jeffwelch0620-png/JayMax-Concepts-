@@ -265,17 +265,20 @@ export function NightCountPart({ rid, setup, flow, by, scope, active, wasSaved, 
   </section>;
 }
 
-export function NightCount({ rid, now }) {
-  const [owner] = useState(() => draftOwner(true)), [by] = useState(() => api.currentStaffSession?.()?.name || "the signed-in closer");
+// manager: a manager's own login counts, through the manager's routes; a closer's name and PIN has its own.
+export function NightCount({ rid, now, manager = false }) {
+  const [owner] = useState(() => draftOwner(!manager)), [by] = useState(() => manager ? api.currentSession?.()?.user?.name || "the signed-in manager" : api.currentStaffSession?.()?.name || "the signed-in closer");
+  const read = () => manager ? api.nativePrepObservationSetup(rid) : api.staffNightCountSetup(rid);
+  const onPreview = b => manager ? api.previewNativePrepObservation(rid, "count", b) : api.staffNightCountPreview(rid, b), onSave = (b, k) => manager ? api.saveNativePrepObservation(rid, "count", b, k) : api.staffNightCountSave(rid, b, k);
   const [setup, setSetup] = useState(null), [error, setError] = useState(""), [open, setOpen] = useState(0), [progress, setProgress] = useState({});
   useEffect(() => {
     let live = true; setSetup(null); setError("");
-    Promise.resolve().then(() => api.staffNightCountSetup(rid)).then(d => live && setSetup(d)).catch(e => live && setError(detail(e)));
+    Promise.resolve().then(read).then(d => live && setSetup(d)).catch(e => live && setError(detail(e)));
     return () => { live = false; };
-  }, [rid]);
+  }, [rid]); // eslint-disable-line react-hooks/exhaustive-deps
   if (error) return <p role="alert" className={`${card} p-4`}>{error}</p>;
   if (!setup) return <p role="status">Loading tonight's count…</p>;
-  if (!setup.zoneLayout) return <p role="status" className={`${card} p-4`}>The count zones aren't set up yet. Ask a manager to set them up under Prep, Evening Count.</p>;
+  if (!setup.zoneLayout) return <p role="status" className={`${card} p-4`}>The count areas aren't set up yet. {manager ? "Go back and set them up under Count areas." : "Ask a manager to set them up under Counts, Nightly count."}</p>;
 
   const timezone = setup.policy?.timezone_name || DEFAULT_TIMEZONE, at = now?.() || new Date();
   const flows = setup.tracks ? walkthroughFlows(rid).filter(f => setup.products.some(p => setup.tracks[p.product_id] === f)) : [null];
@@ -293,10 +296,10 @@ export function NightCount({ rid, now }) {
       {parts.length > 1 && <div className="grid gap-2 grid-cols-2 sm:grid-cols-3 mt-3" role="group" aria-label="Parts of tonight's count">{parts.map((p, i) =>
         <button type="button" key={p.name} aria-pressed={open === i} onClick={() => setOpen(i)} className={`min-h-[60px] rounded-xl px-3 py-2 text-left border-2 ${open === i ? "border-jm-accent bg-jm-accent-soft" : "border-jm-line-strong bg-jm-surface"}`}>
           <b className="block text-base text-jm-ink-strong">{i + 1}. {p.name}</b><span className={`text-sm font-semibold ${p.isSaved ? "text-jm-ok" : "text-jm-warn"}`}>{p.isSaved ? "Saved" : `Not saved, ${p.done} of ${p.total}`}</span></button>)}</div>}
-      {late && <p role="alert" className="rounded-xl bg-jm-warn-soft text-jm-warn font-semibold p-3 mt-3">It's past midnight, so a count saved now is dated {today}. This morning's prep sheet reads the day before. Tell a manager you saved it late.</p>}
+      {late && <p role="alert" className="rounded-xl bg-jm-warn-soft text-jm-warn font-semibold p-3 mt-3">It's past midnight, so a count saved now is dated {today}. This morning's prep sheet reads the day before.{manager ? "" : " Tell a manager you saved it late."}</p>}
     </div>
     {parts.map((p, i) => <NightCountPart key={`${setup.zoneLayout.header.id}:${p.flow || "store"}`} rid={rid} setup={setup} flow={p.flow} by={by} scope={owner ? { rid, owner } : null} active={open === i} wasSaved={p.before} now={now}
-      onPreview={b => api.staffNightCountPreview(rid, b)} onSave={(b, k) => api.staffNightCountSave(rid, b, k)}
+      onPreview={onPreview} onSave={onSave}
       onProgress={x => setProgress(all => ({ ...all, [i]: x }))}
       onNext={next(i) === undefined ? null : () => setOpen(next(i))} nextLabel={next(i) === undefined ? "" : `Next: ${parts[next(i)].name} count`} />)}
   </div>;

@@ -39,3 +39,8 @@ test("following prep progress into the Bulk prep sheet keeps the overview's run 
   await act(async () => root.render(<PrepTab rid="rudds" initialContext={{ rid: "rudds", day: "2026-12-18", track: "bulk", sub: "sheet" }} items={[]} dishes={[]} prepStock={[]} prepLogs={[]} drafts={new Map()}/>));
   expect(q("bulk-sheet").textContent).toBe("rudds:2026-12-18");
 });
+
+test("opened from the new menu, the parts that have their own page are left out", async () => {
+  await act(async () => root.render(<PrepTab tools rid="berts" items={[]} dishes={[]} prepStock={[]} prepLogs={[]} drafts={new Map()}/>));
+  for (const id of ["count", "stations", "accept", "sheet"]) expect(q(`prep-subtab-${id}`)).toBeNull(); expect(q("prep-subtab-inventory")).not.toBeNull();
+});

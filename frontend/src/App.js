@@ -29,6 +29,10 @@ import { PrepTab } from "./components/PrepTab";
 import { ManagersPage } from "./components/ManagersPage";
 import { ApprovalsPage } from "./components/ApprovalsPage";
 import { BulkPage } from "./components/BulkPage";
+import { ItemCountPage } from "./components/ItemCountPage";
+import { NightCountPage } from "./components/NightCountPage";
+import { StationsPage } from "./components/StationsPage";
+import { StockPage } from "./components/StockPage";
 import { PrepListPage } from "./components/PrepListPage";
 import { ManagerHandoffTab } from "./components/ManagerHandoffTab";
 import { AnalyticsTab } from "./components/AnalyticsTab";
@@ -116,10 +120,10 @@ export default function App() {
   const current = isOwner ? OWNER : RESTAURANTS.find((r) => r.id === loc) || RESTAURANTS[0];
   const accessibleRestaurants = RESTAURANTS.filter((r) => session?.user?.role === "owner" || session?.user?.locations?.includes(r.id));
   const visibleTabs = tabsFor(TABS, session?.user, { analyticsEnabled: api.analyticsEnabled, managerHandoffEnabled: api.managerHandoffEnabled });
-  const prepPages = !!(api.prepDayTasksEnabled && api.prepExecutionEnabled), newPrep = newLook && prepPages && managesStore(session?.user);
+  const prepPages = !!(api.prepDayTasksEnabled && api.prepExecutionEnabled), newPrep = newLook && prepPages && managesStore(session?.user), journal = !!api.prepObservationsEnabled;
   // A tab this login does not see (the default Dashboard for a General Manager in the trial) opens its first tab instead.
   // The new menu has its own list of pages for each login, and lands on the store dashboard.
-  const pages = newLook ? menuPages(session?.user, visibleTabs, { prepPages }) : null;
+  const pages = newLook ? menuPages(session?.user, visibleTabs, { prepPages, journal }) : null;
   const tab = newLook ? (pages.includes(activeTab) ? activeTab : landingPage(pages))
     : visibleTabs.some(t => t.id === activeTab) ? activeTab : visibleTabs[0]?.id;
   shownTab.current = tab || null;
@@ -216,7 +220,7 @@ export default function App() {
     if (selection.page) { openPage(selection.page); return; }
     if (!overviewContext(loc, selection.day, selection.track, session.user)) return;
     setHandoffFocus(null); setPrepFocus({ ...selection, rid: loc });
-    setActiveTab(selection.sub === "accept" ? "approvals" : ["count", "list"].includes(selection.sub) ? "prepMore" : selection.track === "bulk" ? "bulk" : "prep");
+    setActiveTab(selection.sub === "accept" ? "approvals" : selection.sub === "count" && journal ? "nightCount" : ["count", "list"].includes(selection.sub) ? "prepMore" : selection.track === "bulk" ? "bulk" : "prep");
   };
   const content = newLook && tab === "logins" && session.user.role === "owner" ? (
           <LoginsPanel showToast={showToast} />
@@ -242,6 +246,14 @@ export default function App() {
           <BulkPage key={`${session.user.id}:${loc}:${prepFocus?.day || ""}`} rid={loc} user={session.user} initialDay={prepFocus?.day} onOpen={openPrepPage} />
         ) : newPrep && tab === "prep" ? (
           <PrepListPage key={`${session.user.id}:${loc}:${prepFocus?.day || ""}:${prepFocus?.track || ""}`} rid={loc} initialContext={prepFocus} drafts={drafts.current} onOpen={openPrepPage} />
+        ) : newPrep && tab === "stock" ? (
+          <StockPage key={`${session.user.id}:${loc}`} rid={loc} drafts={drafts.current} onOpen={openPrepPage} />
+        ) : newPrep && tab === "stations" ? (
+          <StationsPage key={`${session.user.id}:${loc}`} rid={loc} user={session.user} />
+        ) : newPrep && tab === "nightCount" ? (
+          <NightCountPage key={`${session.user.id}:${loc}:${prepFocus?.day || ""}`} rid={loc} initialDay={prepFocus?.day} drafts={drafts.current} />
+        ) : newPrep && tab === "counts" && api.actualInventoryEnabled ? (
+          <ItemCountPage key={`${session.user.id}:${loc}`} rid={loc} drafts={drafts.current} />
         ) : tab === "analytics" && api.analyticsEnabled && canSeeAnalytics(session?.user) ? (
           <AnalyticsTab key={`${session.user.id}:${loc}`} rid={loc} />
         ) : tab === "managerHandoff" && api.managerHandoffEnabled && ["owner", "manager"].includes(session?.user?.role) ? (

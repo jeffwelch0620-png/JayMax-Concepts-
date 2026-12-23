@@ -69,7 +69,7 @@ function RecurringScheduleFields({ recurDays, toggleDay, fixedQty, setFixedQty, 
   );
 }
 
-// tools: opened from the new menu, which has its own pages for the Bulk sheet and approvals (Jeff 2026-12-22).
+// tools: opened from the new menu, which has its own pages for the Bulk sheet, approvals, stations and the nightly count (Jeff 2026-12-22).
 export function PrepTab({ tools = false, initialContext, drafts, showError = () => {}, rid, items, dishes, persistDishes, prepStock, prepLogs, prepReadStatus, prepCapabilities, applyPrepResult, salesPeriod, showToast }) {
   // Salad Bar exists only in the native dated workflow; the legacy list and count readers are Daily/Bulk.
   const tracks = prepTracks(rid).filter(t => t.id !== "salad" || api.prepDayTasksEnabled);
@@ -110,11 +110,11 @@ export function PrepTab({ tools = false, initialContext, drafts, showError = () 
           : api.prepPlanningEnabled ? "Bulk prep planning, separate from Daily Prep. Production location and transfers are tracked separately." : "Commissary-kitchen prep — its own standing items, evening count, and daily list, separate from Daily Prep."}
       </div>
       <div className="flex gap-2 mb-5 flex-wrap" data-testid="prep-subtabs">
-        {SUBS.filter(s => (s.id !== "history" || api.isPostgres) && (!["stations", "accept"].includes(s.id) || (api.prepDayTasksEnabled && ["owner", "manager"].includes(api.currentSession?.()?.user?.role))) && (s.id !== "sheet" || bulkSheet) && !(tools && ["sheet", "accept"].includes(s.id))).map((s) => {
+        {SUBS.filter(s => (s.id !== "history" || api.isPostgres) && (!["stations", "accept"].includes(s.id) || (api.prepDayTasksEnabled && ["owner", "manager"].includes(api.currentSession?.()?.user?.role))) && (s.id !== "sheet" || bulkSheet) && !(tools && ["sheet", "accept", "stations", ...(api.prepObservationsEnabled ? ["count"] : [])].includes(s.id))).map((s) => {
           const Icon = s.icon;
           return (
             <button key={s.id} className={sub === s.id ? btnAcc : btnGhost} onClick={() => setSub(s.id)} data-testid={`prep-subtab-${s.id}`}>
-              <Icon size={14} /> {tools && s.id === "list" ? "Old prep list" : s.label}
+              <Icon size={14} /> {tools && s.id === "list" ? "Old prep list" : tools && s.id === "inventory" && api.prepContainersEnabled ? "Containers" : s.label}
             </button>
           );
         })}

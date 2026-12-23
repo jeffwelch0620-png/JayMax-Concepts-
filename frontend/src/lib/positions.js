@@ -30,6 +30,11 @@ export const positionLabel = code => POSITIONS.find(p => p.code === code)?.label
 export const positionRole = code => POSITIONS.find(p => p.code === code)?.role;
 // Preparing more or less than par for a day (positions.py par_exception). The server checks it again.
 export const canChangePar = user => user?.role === "owner" || ["OPS", "GM", "BPM"].includes(user?.position);
+// Putting people on stations (positions.py accept_staff_work) and picking the station that makes an item
+// (edit_staff_work). A manager login with no position keeps what managers could do before positions.
+const lead = extra => user => user?.role === "owner" || (user?.role === "manager" && (!user.position || ["OPS", "GM", "KM", "BPM", ...extra].includes(user.position)));
+export const canMovePeople = lead(["SL-BOH"]);
+export const canSetStations = lead([]);
 // Who may hold more than one store besides owners (positions.py store_limit): the Prep Manager runs Bulk for both
 // kitchens, and a read-only login reads them all. Every other manager and staff login has one store (Jeff 2026-12-22).
 export const manyStores = (position, role) => position === "BPM" || (POSITIONS.find(p => p.code === position)?.role || role) === "readonly";
