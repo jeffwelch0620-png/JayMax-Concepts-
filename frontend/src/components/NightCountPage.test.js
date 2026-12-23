@@ -36,7 +36,16 @@ test("a count saved after midnight is that night's, says which day it's dated, a
   await p.show(<div />); await show({ now: () => new Date("2026-12-25T01:00:00Z") }); expect(p.text()).toContain("Not counted yet: Bulk, Daily, Salad Bar"); expect(part("daily")).toContain("Not counted tonight. Sample manager counted it at"); expect(p.button("Count now")).toBeDefined();
 });
 test("last night's uncounted parts say that a count now won't reach this morning's prep", async () => { await show({ initialDay: day }); expect(p.text()).toContain("so this morning's prep won't read it"); });
-test("a count whose answer was lost, saved again after going back, is the same count", async () => {
+test("a count that landed without an answer has nothing left to send", async () => {
   const drafts = new Map(); await show({ drafts }); const count = async () => { await p.press("Count now"); }; await count(); for (const b of ["Count in bucket", "4", "Next"]) await p.press(b); server.state.lose.push("saveCount"); await p.press("Save Bulk count"); expect(p.text()).toContain("Network Error"); expect(drafts.size).toBe(1);
-  await p.press("Back to who counted"); await p.press("Count now"); await p.press("Review and saveNot saved yet"); await p.press("Save Bulk count"); expect(p.text()).toContain("Bulk count saved"); const sent = api.saveNativePrepObservation.mock.calls; expect(sent).toHaveLength(2); expect(sent[1].slice(2)).toEqual(sent[0].slice(2)); expect(drafts.size).toBe(0);
+  await p.press("Back to who counted"); expect(part("bulk")).toContain("Sample manager"); await p.press("Count now"); expect(p.text()).toContain("BulkNot saved, 0 of 1"); expect(drafts.size).toBe(0); expect(api.saveNativePrepObservation).toHaveBeenCalledTimes(1);   // it had landed, so nothing is left to send
+});
+test("a night that has passed says when its only count was early, and a landed save isn't asked for again", async () => {
+  server.state.night[shift(day, -1)] = { bulk: saved(`${shift(day, -1)} 14:00:00+00:00`), daily: saved(`${day} 02:00:00+00:00`) }; await show({ initialDay: day }); expect(part("bulk")).toContain("That was before 3 PM, so nobody counted that night"); expect(part("daily")).not.toContain("before 3 PM"); expect(part("salad")).toContain("Nothing is saved for this night");
+});
+test("numbers typed in any order are still the same count, and a count from another night is never sent again", async () => {
+  const drafts = new Map(), daily = async () => { await p.press("Count now"); await p.press("2. DailyNot saved, 0 of 2"); }; await show({ drafts }); await daily();
+  await p.press("Station0 of 1"); for (const b of ["Count in third pan", "3", "Next"]) await p.press(b); await p.press("Count in third pan"); for (const b of ["2", "Next", "Count in half pan", "1", "Next"]) await p.press(b);
+  api.saveNativePrepObservation.mockRejectedValueOnce(new Error("Network Error")); await p.press("Save Daily count"); expect(p.text()).toContain("Network Error"); const [key] = drafts.keys(); expect(key).toContain(day);
+  await p.press("Back to who counted"); await p.press("Count now"); await p.press("2. DailyNot saved, 2 of 2"); await p.press("Review and saveNot saved yet"); await p.press("Save Daily count"); const calls = api.saveNativePrepObservation.mock.calls; expect(calls[1].slice(2)).toEqual(calls[0].slice(2));
 });

@@ -45,11 +45,18 @@ export function startCount({ scope, walk, profiles, recount = null, today }) {
     const v = !old[code] ? null : a.code ? old[code].locations?.find(q => q.location_code === a.code)?.counted_quantity : old[code].counted_quantity;
     if (v != null) qty[boxOf(code, a.code)] = String(Number(v));
   }
-  return { date: recount?.header.count_date || today, timing: recount?.header.timing || "before_receipts", note: "", source: "", qty, units, values, notes };
+  return { date: recount?.header.count_date || today, timing: recount?.header.timing || "before_receipts", note: "", source: "", qty, units, values, notes, places: Object.fromEntries(scope.items.map(i => [i.item_code, boxesOf(walk, i.item_code)])) };
 }
 
 // A new amount or unit for an item: the value it had was for the old one, so it has to be given again.
 const without = (map, code) => { const { [code]: gone, ...rest } = map || {}; return rest; };
+// Another unit for an item that also has numbers in other areas: those were counted in the old one, so they are cleared,
+// never read as the new unit. Gives the areas that have to be counted again.
+export function otherUnit(count, walk, code, area, unit) {
+  const again = walk.areas.filter(a => a !== area && a.items.includes(code) && clean(count.qty[boxOf(code, a.code)]) != null), qty = { ...count.qty };
+  again.forEach(a => { delete qty[boxOf(code, a.code)]; });
+  return { change: recounted(count, code, { qty, units: { ...count.units, [code]: unit } }), again: again.map(a => a.name) };
+}
 export const recounted = (count, code, change) => ({ ...change, values: without(count.values, code), notes: without(count.notes, code) });
 
 // What was typed before, put on the count as it is laid out now: an item keeps its numbers where its areas are still
@@ -59,8 +66,10 @@ export function carry(typed, base, scope, walk, whole = true) {
   const next = { ...base, note: typed.note || base.note, source: typed.source || base.source, qty: { ...base.qty }, units: { ...base.units }, values: { ...base.values }, notes: { ...base.notes } }, lost = [];
   for (const { item_code: code } of scope.items) {
     const mine = Object.entries(typed.qty || {}).filter(([k, v]) => k.startsWith(`${code}|`) && (whole || clean(v) != null)), boxes = boxesOf(walk, code);
+    if (whole && typed.units?.[code]) next.units[code] = typed.units[code];
     if (!mine.length) continue;
-    const moved = mine.length === 1 && boxes.length === 1 ? [[boxes[0], mine[0][1]]] : mine;
+    // An item kept in one place then and one place now keeps its number, whatever that place is called.
+    const moved = mine.length === 1 && boxes.length === 1 && typed.places?.[code]?.length === 1 ? [[boxes[0], mine[0][1]]] : mine;
     if (moved.some(([k, v]) => clean(v) != null && !boxes.includes(k))) { lost.push(code); continue; }
     boxes.forEach(b => { delete next.qty[b]; }); moved.filter(([k]) => boxes.includes(k)).forEach(([k, v]) => { next.qty[k] = v; });
     next.units[code] = typed.units?.[code] || base.units[code]; delete next.values[code]; delete next.notes[code];

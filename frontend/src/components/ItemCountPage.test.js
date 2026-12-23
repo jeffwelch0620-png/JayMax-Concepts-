@@ -3,7 +3,7 @@ import * as api from "../lib/api";
 import { todayISO } from "../lib/calc";
 import { countServer } from "../testFixtures/countServer";
 import { page } from "../testFixtures/page";
-import { startCount } from "../lib/itemCount";
+import { carry, startCount } from "../lib/itemCount";
 import { ItemCountPage } from "./ItemCountPage";
 jest.mock("../lib/api");
 let server, p, drafts; const day = todayISO();
@@ -75,4 +75,21 @@ test("a day that already has a count takes the new numbers onto it, unless a clo
 test("a number cleared from a count being finished stays cleared, and opening a count that can't be read says so", async () => {
   await show(); await walk(); await p.press("Save it, not finished"); await open(0); await fill("Walk-in", { "Sample shredded cheese": "" }); await p.press("Stop for now"); expect(row(0).textContent).toContain("Keep counting"); await open(0); expect(p.field("Sample shredded cheese in Walk-in").value).toBe("");
   await p.press("Stop for now"); await p.press("Start the count"); api.actualCount.mockRejectedValueOnce(new Error("Server is away")); await p.press("Open that count"); expect(p.text()).toContain("Server is away");
+});
+test("another unit clears what the item had in its other areas and says so, and a size typed for one count doesn't", async () => {
+  await show(); await p.press("Start the count"); await fill("Walk-in", { "Sample shredded cheese": "2" }); await p.press("Next: Freezer"); expect(p.text()).toContain("Total: not finished"); await fill("Freezer", { "Sample shredded cheese": "10" }); expect(p.text()).toContain("Total: 12 case");
+  await p.type("What Sample shredded cheese is counted in", "1"); expect(p.text()).toContain("is counted in lb now, so its number in Walk-in was cleared. Count it there again."); expect(p.field("Sample shredded cheese in Freezer").value).toBe("10"); await p.press("Walk-in0 of 1"); expect(p.field("Sample shredded cheese in Walk-in").value).toBe(""); await fill("Walk-in", { "Sample shredded cheese": "40" }); expect(p.text()).toContain("Total: 50 lb");
+  await p.type("What Sample shredded cheese is counted in", "other"); await fill("Walk-in", { "Sample shredded cheese": "3" }); await p.press("Next: Freezer"); await fill("Freezer", { "Sample shredded cheese": "1" }); await p.type("Name of the Sample shredded cheese container", "tub"); await p.type("lb in one Sample shredded cheese container", "5"); await p.press("Walk-in1 of 1"); expect(p.field("Sample shredded cheese in Walk-in").value).toBe("3");
+});
+test("numbers from a new count go on top of what was already typed to finish that day's count", async () => {
+  await show(); await walk(); await p.press("Save it, not finished"); await open(0); await p.press("Freezer2 of 2"); await fill("Freezer", { "Sample fries": "7" }); await p.press("Stop for now"); await p.press("Start the count"); await p.press("Dry storage0 of 3"); await fill("Dry storage", { "Sample flour": "3" }); await p.press("Open that count");
+  await p.press("Freezer2 of 2"); expect(p.field("Sample fries in Freezer").value).toBe("7"); await p.press("Dry storage3 of 3"); expect(p.field("Sample flour in Dry storage").value).toBe("3"); expect(p.field("Sample to-go boxes in Dry storage").value).toBe("200");
+});
+test("a count that landed without an answer is finished with once the page is opened again, unless it was changed after", async () => {
+  await show(); await walk(); server.state.lose.push("saveItems"); await p.press("Save it, not finished"); await p.press("Stop for now"); expect(p.text()).toContain("did save"); expect(p.text()).not.toContain("You have a count started"); expect(drafts.size).toBe(0);
+  await open(0); server.state.lose.push("saveItems"); await p.press("Values and save1 of 5"); await p.press("Save it, not finished"); await p.press("Walk-in1 of 1"); await fill("Walk-in", { "Sample shredded cheese": "9" }); await p.press("Stop for now"); expect(row(1).textContent).toContain("Replaced");
+});
+test("one of an item's two areas never becomes its whole total when the areas change", () => {
+  const scope = { items: [{ item_code: "cheese", base_unit: "lb" }] }, two = { areas: [{ code: "a", items: ["cheese"] }, { code: "b", items: ["cheese"] }] }, one = { areas: [{ code: "c", items: ["cheese"] }] }, start = walk => startCount({ scope, walk, profiles: [], today: day });
+  expect(carry({ ...start(two), qty: { "cheese|a": "2" } }, start(one), scope, one)).toMatchObject({ lost: ["cheese"], count: { qty: {} } }); expect(carry({ ...start(one), qty: { "cheese|c": "2" } }, start({ areas: [{ code: "d", items: ["cheese"] }] }), scope, { areas: [{ code: "d", items: ["cheese"] }] })).toMatchObject({ lost: [], count: { qty: { "cheese|d": "2" } } });
 });

@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import * as api from "../lib/api";
 import { todayISO } from "../lib/calc";
 import { draftOwner } from "../lib/countDraft";
-import { areasOf, boxOf, boxesOf, carry, clean, countBody, doneIn, keptCount, lockedIds, moneyTotal, okQuantity, okValue, progress, recounted, replacedIds, startCount, totalOf, unitReady, unitsFor } from "../lib/itemCount";
+import { areasOf, boxOf, boxesOf, carry, clean, countBody, doneIn, keptCount, lockedIds, moneyTotal, okQuantity, okValue, otherUnit, progress, recounted, replacedIds, startCount, totalOf, unitReady, unitsFor } from "../lib/itemCount";
 import { short } from "../lib/prepList";
 import { errorText, useSave } from "../lib/useSave";
 import { CountLayoutForm, ScopeForm } from "./ActualInventoryTab";
@@ -23,11 +23,15 @@ export function ItemCountPage({ rid, drafts }) {
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   useEffect(() => {
     let on = true; setError("");
+    // A save whose answer was lost but that did land is on the record now: what was typed for it is done with, unless it
+    // was changed after.
+    const landed = counts => { let found = null; for (const k of drafts ? [...drafts.keys()] : []) { const a = drafts.get(k), c = String(k).startsWith(`save:item-count:${rid}:count:`) && counts.find(x => x.request_key === a?.key); if (!c) continue;
+      const mine = keptCount({ rid, owner: draftOwner(false), recountId: String(k).split(":count:")[1] }); if (JSON.stringify(mine.read()) === a.typed) mine.clear(); drafts.delete(k); found = c; } return found; };
     // What staff sent in is its own read: a problem with it is said on its card and never hides the counts.
     Promise.all([api.actualSetup(rid), api.actualCounts(rid), api.actualClosed(rid), api.actualHandoffs(rid), api.staffCountSheets(rid).then(r => r.filter(x => x.latest && !x.decision).length).catch(() => null)])
-      .then(([setup, counts, closed, handoffs, sheets]) => { if (on) setData({ setup, counts, closed, handoffs, sheets }); }).catch(e => on && setError(errorText(e)));
+      .then(([setup, counts, closed, handoffs, sheets]) => { if (!on) return; const c = landed(counts); if (c) setSaid(`The count for ${dayText(c.count_date)} did save.`); setData({ setup, counts, closed, handoffs, sheets }); }).catch(e => on && setError(errorText(e)));
     return () => { on = false; };
-  }, [rid, epoch]);
+  }, [rid, epoch, drafts]);
   const refresh = () => setEpoch(n => n + 1), head = <div className="flex flex-wrap justify-between items-end gap-3"><div><h1 className="font-display text-3xl font-bold text-jm-ink-strong">Item count</h1><p className="text-base text-jm-ink-2">What you buy, counted one storage area at a time.</p></div>{!counting && <button type="button" className={alt} onClick={() => { setSaid(null); refresh(); }}>Refresh</button>}</div>;
   if (!data) return <div className="space-y-4" data-testid="item-count-page">{head}{error ? <div role="alert" className={`${bad} flex flex-wrap justify-between items-center gap-3`}><span>Couldn't read the counts: {error}</span><button type="button" className={alt} onClick={refresh}>Try again</button></div> : <p role="status">Loading the counts…</p>}</div>;
   const { setup, counts, closed, handoffs, sheets } = data, scope = list || setup.scope, replaced = replacedIds(counts), locked = lockedIds(closed, handoffs), by = api.currentSession?.()?.user?.name || "the signed-in manager";
@@ -76,18 +80,19 @@ function Fold({ title, start = false, inner = false, children }) {
 
 function CountWalk({ rid, scope, layout, recount, typed = null, items, profiles, counts, locked, busy, by, drafts, onAgain, onClose, onSaved }) {
   const [walk] = useState(() => areasOf(scope, layout, items)), [kept] = useState(() => keptCount({ rid, owner: draftOwner(false), recountId: recount?.header.id }));
-  const [first] = useState(() => { const fresh = startCount({ scope, walk, profiles, recount, today: todayISO() }), was = typed || kept.read(); if (!was) return { fresh, count: fresh, lost: [] };
-    const c = carry(was, fresh, scope, walk, !typed), count = recount ? c.count : { ...c.count, date: was.date, timing: was.timing }; if (typed) kept.write(count); return { was: true, fresh, count, lost: c.lost }; });
-  const [count, setCount] = useState(first.count), [at, setAt] = useState(0), [checked, setChecked] = useState(false), [asking, setAsking] = useState(false), [cleared, setCleared] = useState(0), save = useSave(`item-count:${rid}`, drafts), top = useRef(null), id = `count:${recount?.header.id || "new"}`;
+  const [first] = useState(() => { const fresh = startCount({ scope, walk, profiles, recount, today: todayISO() }), own = kept.read(), was = typed || own; if (!was) return { fresh, count: fresh, lost: [] };
+    // The saved count, then what was already typed to finish it, then the numbers from the new count.
+    const mine = own ? carry(own, fresh, scope, walk) : { count: fresh, lost: [] }, more = typed && carry(typed, mine.count, scope, walk, false), c = more ? { count: more.count, lost: [...new Set([...mine.lost, ...more.lost])] } : mine, count = recount ? c.count : { ...c.count, date: was.date, timing: was.timing }; if (typed) kept.write(count); return { was: true, fresh, count, lost: c.lost }; });
+  const [count, setCount] = useState(first.count), [at, setAt] = useState(0), [checked, setChecked] = useState(false), [asking, setAsking] = useState(false), [cleared, setCleared] = useState(0), [switched, setSwitched] = useState(null), save = useSave(`item-count:${rid}`, drafts), top = useRef(null), id = `count:${recount?.header.id || "new"}`;
   const set = change => { setChecked(false); save.clear(); setCount(c => { const next = { ...c, ...change(c) }; kept.write(next); return next; }); };
-  function startOver() { kept.clear(); save.forget(id); save.clear(); setCount(first.fresh); setChecked(false); setAsking(false); setCleared(n => n + 1); setAt(0); }
-  const go2 = n => { setAt(n); top.current?.scrollIntoView?.({ block: "start" }); };
+  function startOver() { kept.clear(); save.forget(id); save.clear(); setCount(first.fresh); setChecked(false); setAsking(false); setSwitched(null); setCleared(n => n + 1); setAt(0); }
+  const go2 = n => { setAt(n); setSwitched(null); top.current?.scrollIntoView?.({ block: "start" }); };
   const named = Object.fromEntries(scope.items.map(i => [i.item_code, i])), last = walk.areas.length, p = progress(scope, walk, count), area = walk.areas[at];
   const same = !recount && counts.find(c => c.scope_id === scope.header.id && c.count_date === count.date && c.timing === count.timing && !replacedIds(counts).has(c.id));
   const sized = scope.items.filter(i => totalOf(walk, count, i.item_code) != null && !unitReady(count.units[i.item_code])), finished = p.counted === p.total && p.valued === p.total, dated = !!count.date && count.date <= todayISO();
   async function send() {
     const body = countBody({ scope, walk, count, by, checked: finished && checked, recount });
-    const r = await save.run(id, async () => ({ body }), a => api.actualSaveCount(rid, a.body, a.key), x => !!x?.header?.id && x.header.scope_id === scope.header.id && x.lines?.length === scope.items.length, JSON.stringify(body));
+    const r = await save.run(id, async () => ({ body, typed: JSON.stringify(kept.read()) }), a => api.actualSaveCount(rid, a.body, a.key), x => !!x?.header?.id && x.header.scope_id === scope.header.id && x.lines?.length === scope.items.length, JSON.stringify(body));
     if (r) kept.clear(); if (r && save.isLive()) onSaved(r);
   }
   const amount = i => { const t = totalOf(walk, count, i.item_code), u = count.units[i.item_code]; return t == null ? "Not counted" : `${short(t)} ${u.unit}${unitReady(u) && u.unit !== i.base_unit ? ` × ${short(u.per)} = ${short(Number(t) * Number(u.per))} ${i.base_unit}` : ""}`; };
@@ -104,9 +109,10 @@ function CountWalk({ rid, scope, layout, recount, typed = null, items, profiles,
     <nav className="grid gap-2 grid-cols-2 sm:grid-cols-3 lg:grid-cols-6" aria-label="Storage areas">{walk.areas.map((a, n) => <button type="button" key={a.name} aria-current={at === n} className={`min-h-[60px] rounded-xl px-3 py-2 text-left border-2 ${at === n ? "border-jm-accent bg-jm-accent-soft" : "border-jm-line bg-jm-surface"}`} onClick={() => go2(n)}><b className="block text-base leading-tight text-jm-ink-strong">{a.name}</b><small className="text-sm text-jm-ink-2">{doneIn(a, count)} of {a.items.length}</small></button>)}
       <button type="button" aria-current={at === last} className={`min-h-[60px] rounded-xl px-3 py-2 text-left border-2 ${at === last ? "border-jm-accent bg-jm-accent-soft" : "border-jm-line bg-jm-surface"}`} onClick={() => go2(last)}><b className="block text-base leading-tight text-jm-ink-strong">Values and save</b><small className="text-sm text-jm-ink-2">{p.valued} of {p.total}</small></button></nav>
     {area ? <section className={card + " p-5"} aria-label={area.name}><h2 className={h2}>{at + 1}. {area.name}</h2><p className="text-base text-jm-ink-2">Count what's here. Leave it blank if you didn't count it; 0 means there is none.</p>
-      {area.items.map(code => { const i = named[code], key = boxOf(code, area.code), u = count.units[code], more = boxesOf(walk, code).length > 1; return <div key={code} className="border-t border-jm-line mt-3 pt-3 flex flex-wrap justify-between items-center gap-3" data-testid={`area-item-${code}`}><span className="text-base min-w-[160px] flex-1"><b className="block text-lg text-jm-ink-strong">{i.name_snapshot}</b>{more ? `Also kept in ${walk.areas.filter(a => a !== area && a.items.includes(code)).map(a => a.name).join(", ")}. Total: ${totalOf(walk, count, code) ?? "not finished"}` : !walk.layoutId && i.location_notes}</span>
+      {area.items.map(code => { const i = named[code], key = boxOf(code, area.code), u = count.units[code], more = boxesOf(walk, code).length > 1; return <div key={code} className="border-t border-jm-line mt-3 pt-3 flex flex-wrap justify-between items-center gap-3" data-testid={`area-item-${code}`}><span className="text-base min-w-[160px] flex-1"><b className="block text-lg text-jm-ink-strong">{i.name_snapshot}</b>{more ? `Also kept in ${walk.areas.filter(a => a !== area && a.items.includes(code)).map(a => a.name).join(", ")}. Total: ${totalOf(walk, count, code) == null ? "not finished" : `${short(totalOf(walk, count, code))} ${u.unit}`}` : !walk.layoutId && i.location_notes}</span>
         <span className="flex flex-wrap items-center gap-2"><input aria-label={`${i.name_snapshot} in ${area.name}`} inputMode="decimal" className={`${box} w-[110px] h-[56px] text-center !text-2xl font-bold`} value={count.qty[key] ?? ""} onChange={e => { const v = e.target.value; if (okQuantity(v)) set(c => recounted(c, code, { qty: { ...c.qty, [key]: v } })); }} />
-          <Unit key={cleared} item={i} unit={u} options={unitsFor(i, profiles)} onChange={v => set(c => recounted(c, code, { units: { ...c.units, [code]: v } }))} /></span></div>; })}
+          <Unit key={cleared} item={i} unit={u} options={unitsFor(i, profiles)} onChange={(v, picked) => { if (!picked) { set(c => recounted(c, code, { units: { ...c.units, [code]: v } })); return; } const { change, again } = otherUnit(count, walk, code, area, v); setSwitched(again.length ? { code, unit: v.unit, again } : null); set(() => change); }} /></span>
+          {switched?.code === code && <p role="alert" className={`${note} w-full`}>{i.name_snapshot} is counted in {switched.unit || "another size"} now, so its number in {switched.again.join(" and ")} was cleared. Count it there again.</p>}</div>; })}
       <button type="button" className={`${go} w-full mt-4`} onClick={() => go2(at + 1)}>{at + 1 < last ? `Next: ${walk.areas[at + 1].name}` : "Next: values"}</button></section>
       : <section className={card + " p-5 space-y-3"} aria-label="Values and save"><h2 className={h2}>What it's worth</h2>
         <p className="text-base text-jm-ink-2">{p.counted} counted + {p.open.length} not counted = {p.total} items. Values so far: {moneyTotal(scope, walk, count)}.</p>
@@ -128,7 +134,7 @@ function CountWalk({ rid, scope, layout, recount, typed = null, items, profiles,
 // What one is: a reviewed count unit, the item's own unit, or a size typed for this count.
 function Unit({ item, unit, options, onChange }) {
   const known = options.findIndex(o => o.unit === unit.unit && Number(o.per) === Number(unit.per)), [other, setOther] = useState(known < 0);
-  return <span className="flex flex-wrap items-center gap-2"><select aria-label={`What ${item.name_snapshot} is counted in`} className={`${box} min-h-[56px]`} value={other ? "other" : String(known)} onChange={e => { const v = e.target.value; setOther(v === "other"); onChange(v === "other" ? { unit: "", per: "" } : options[Number(v)]); }}>
+  return <span className="flex flex-wrap items-center gap-2"><select aria-label={`What ${item.name_snapshot} is counted in`} className={`${box} min-h-[56px]`} value={other ? "other" : String(known)} onChange={e => { const v = e.target.value; setOther(v === "other"); onChange(v === "other" ? { unit: "", per: "" } : options[Number(v)], true); }}>
     {options.map((o, n) => <option key={o.unit + o.per} value={n}>{o.unit}{o.unit === item.base_unit ? "" : ` (${short(o.per)} ${item.base_unit})`}</option>)}<option value="other">Another size</option></select>
     {other && <><input aria-label={`Name of the ${item.name_snapshot} container`} placeholder="case" maxLength={40} className={`${box} w-[110px] min-h-[56px]`} value={unit.unit} onChange={e => onChange({ ...unit, unit: e.target.value })} /><label className="flex items-center gap-2 text-base">holds<input aria-label={`${item.base_unit} in one ${item.name_snapshot} container`} inputMode="decimal" className={`${box} w-[90px] min-h-[56px]`} value={unit.per} onChange={e => okQuantity(e.target.value) && onChange({ ...unit, per: e.target.value })} />{item.base_unit}</label></>}</span>;
 }

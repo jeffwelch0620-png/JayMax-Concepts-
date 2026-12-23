@@ -8,7 +8,7 @@ const before = (iso, n) => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDat
 
 export function countServer({ store = "berts", day }) {
   let ids = 800; const next = () => cid(ids += 1), last = before(day, 1), at = (d, t) => `${d} ${t}.123456+00:00`;
-  const s = { lose: [], answers: {}, held: null, open: [], history: [], counts: [], full: {}, layout: null, night: {}, sent: [] };
+  const s = { lose: [], answers: {}, held: null, open: [], history: [], counts: [], full: {}, layout: null, night: {}, sent: [], recorded: [] };
   const once = async (name, key, body, act) => { const said = JSON.stringify(body), had = s.answers[key]; if (had && had.said !== said) fail(409, "This request key was used for a different record."); const r = had ? { ...had.answer, replayed: true } : act(); s.answers[key] = had || { said, answer: r }; s.sent.push([name, body]);
     if (s.lose.includes(name)) { s.lose.splice(s.lose.indexOf(name), 1); throw new Error("Network Error"); } return r; };
 
@@ -40,7 +40,7 @@ export function countServer({ store = "berts", day }) {
   const unitProfiles = [{ item_code: "cheese", base_unit: "lb", source_unit: "case", base_units_per_source_unit: "20", stale: false }, { item_code: "fries", base_unit: "lb", source_unit: "case", base_units_per_source_unit: "30", stale: false }];
   const place = (name, codes) => ({ location_code: name.toLowerCase().replace(/\W+/g, "-"), name, items: codes });
   s.layout = { header: { id: cid(2), scope_id: cid(1), revision: 1 }, locations: [place("Walk-in", ["cheese"]), place("Freezer", ["fries", "cheese"]), place("Dry storage", ["flour", "oil", "boxes"])] };
-  const saveCount = body => {
+  const saveCount = (body, key) => {
     const replaced = id => s.counts.some(c => c.corrects_snapshot_id === id);
     if (body.corrects_snapshot_id ? replaced(body.corrects_snapshot_id) : s.counts.some(c => c.scope_id === body.scope_id && c.count_date === body.count_date && c.timing === body.timing)) fail(409, body.corrects_snapshot_id ? "This count already has a recount; correct the latest replacement" : "This date already has a count; recount it instead");
     if (body.lines.length !== scope.items.length) fail(422, "Include every item in the physical count scope exactly once; leave uncounted values blank");
@@ -50,19 +50,19 @@ export function countServer({ store = "berts", day }) {
       if (l.inventory_value != null && total == null) fail(422, "Inventory value needs a measured quantity");
       if (l.confirmed && (total == null || l.inventory_value == null || !l.note.trim())) fail(422, "Confirm the measured quantity, explicit value and note for every completed line");
       return { ...l, counted_quantity: total == null ? null : total.toFixed ? total.toFixed(10) : total, inventory_value: l.inventory_value == null ? null : Number(l.inventory_value).toFixed(2) }; });
-    const header = { id: next(), scope_id: body.scope_id, scope_revision: 1, count_date: body.count_date, timing: body.timing, note: body.note, corrects_snapshot_id: body.corrects_snapshot_id, layout_id: body.layout_id || null, status: lines.every(l => l.confirmed) ? "complete" : "incomplete" };
+    const header = { id: next(), request_key: key, scope_id: body.scope_id, scope_revision: 1, count_date: body.count_date, timing: body.timing, note: body.note, corrects_snapshot_id: body.corrects_snapshot_id, layout_id: body.layout_id || null, status: lines.every(l => l.confirmed) ? "complete" : "incomplete" };
     s.counts.unshift(header); s.full[header.id] = { header, lines, layout: body.layout_id ? s.layout : null, scope }; return s.full[header.id];
   };
 
   // Last night: Bulk by a closer with one item missed, the other parts by nobody.
   s.night[last] = { bulk: { event_id: cid(50), counted_by: "Sample closer", performed_at: at(day, "02:10:00"), lines: 12, corrected: false, not_counted: [{ product_id: cid(13), name: "Sample pulled pork", reason: "not_found" }] } };
   const flows = store === "berts" ? ["bulk", "daily", "salad"] : ["bulk", "daily"];
-  const setup = () => ({ products, profiles, events: observed, lots: [], rawItems: [], tracks, policy: { timezone_name: "America/New_York" }, zoneLayout: { header: { id: cid(3), revision: 2 }, zones }, proposedZoneLayout: { zones },
+  const setup = () => ({ products, profiles, events: [...observed, ...s.recorded], lots: [], rawItems: [], tracks, policy: { timezone_name: "America/New_York" }, zoneLayout: { header: { id: cid(3), revision: 2 }, zones }, proposedZoneLayout: { zones },
     lastCounts: Object.fromEntries(counted.map(([p, i]) => [cid(10 + i), { business_date: last, performed_at: at(day, "02:10:00"), base_quantity: String(p[5] * Number(p[3])) }])), pars: Object.fromEntries(prepared.map((p, i) => [cid(10 + i), String(p[6] * Number(p[3]))])) });
   return { state: s, day, last, scope, products,
     nativePrepObservationSetup: async () => setup(),
     previewNativePrepObservation: async () => ({ reviewHash: HASH, review: { lines: [] } }),
-    saveNativePrepObservation: async (rid, purpose, body, key) => once("saveCount", key, body, () => { const flow = body.body.track, d = body.body.business_date; (s.night[d] ||= {})[flow] = { event_id: next(), counted_by: "Sample manager", performed_at: body.body.performed_at, lines: body.body.lines.length, corrected: false, not_counted: [] }; return { event: { id: next() } }; }),
+    saveNativePrepObservation: async (rid, purpose, body, key) => once("saveCount", key, body, () => { const flow = body.body.track, d = body.body.business_date; (s.night[d] ||= {})[flow] = { event_id: next(), counted_by: "Sample manager", performed_at: body.body.performed_at, lines: body.body.lines.length, corrected: false, not_counted: [] }; const e = { id: next(), request_key: key }; s.recorded.push({ ...e, purpose: "other" }); return { event: e }; }),
     nightCountStatus: async (rid, night) => ({ store_id: store, night, flows: flows.map(track => ({ track, status: s.night[night]?.[track] ? "submitted" : "missing", count: s.night[night]?.[track] || null, items_in_scope: prepared.filter(p => p[4] === track).length })) }),
     nativePrepBatchSetup: async () => ({ recipes, lots: [], events: current(), policy: { timezone_name: "America/New_York" } }),
     nativePrepBatchHistory: async (rid, root) => ({ events: s.batches.filter(b => b.root_id === root) }),
@@ -77,6 +77,6 @@ export function countServer({ store = "berts", day }) {
     actualSetup: async () => ({ scope, scopes: [scope.header], layout: s.layout, proposedLayout: { locations: s.layout?.locations || [] }, items: items.map(([code, name, base, area]) => ({ code, name, base_unit: base, storage_area: area })), unitProfiles, baseUnits: ["lb", "each"] }),
     actualCounts: async () => [...s.counts], actualClosed: async () => [], actualHandoffs: async () => [], staffCountSheets: async () => [], actualScopeDetails: async () => scope,
     actualCount: async (rid, id) => s.full[id] || fail(404, "Physical count not found at this location"),
-    actualSaveCount: async (rid, body, key) => once("saveItems", key, body, () => saveCount(body)),
+    actualSaveCount: async (rid, body, key) => once("saveItems", key, body, () => saveCount(body, key)),
   };
 }

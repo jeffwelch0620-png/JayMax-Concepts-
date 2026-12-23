@@ -24,6 +24,8 @@ const big = "w-full min-h-[60px] rounded-xl px-4 text-lg font-bold bg-jm-accent 
 const plain = "w-full min-h-[52px] rounded-xl px-4 text-[17px] font-semibold bg-jm-surface text-jm-ink-strong border-2 border-jm-line-strong disabled:opacity-40";
 const small = "min-h-[48px] rounded-xl px-4 text-base font-semibold bg-jm-surface text-jm-ink-strong border border-jm-line-strong";
 const box = "w-full rounded-xl border border-jm-line-strong bg-jm-field text-jm-ink-strong text-base p-3";
+// The same typed count, whatever order it was typed in.
+const markOf = f => JSON.stringify(Object.keys(f || {}).sort().map(k => [k, f[k] && typeof f[k] === "object" ? Object.entries(f[k]).sort(([a], [b]) => a < b ? -1 : 1) : f[k]]));
 const flat = map => Object.fromEntries(Object.entries(map).filter(([, v]) => v === true));
 
 export function NightCountPart({ rid, setup, flow, by, scope, active, wasSaved, onPreview, onSave, onProgress, onNext, nextLabel, now, later = false, manager = false, held = null }) {
@@ -75,8 +77,8 @@ export function NightCountPart({ rid, setup, flow, by, scope, active, wasSaved, 
   const area = noPlace ? NO_PLACE : here?.area || areas[0];
   // held: the App's store for saves not confirmed yet, so one whose answer was lost is still there after another page was
   // opened. Saving the same numbers again repeats it and never makes a second count.
-  const own = useRef(new Map()), sent = held || own.current, heldAs = `save:night-count:${rid}:${flow || "store"}`;
-  const hold = a => { attempt.current = a; if (a) sent.set(heldAs, { ...a, snapshot }); else sent.delete(heldAs); };
+  const own = useRef(new Map()), sent = held || own.current, heldAs = `save:night-count:${rid}:${flow || "store"}:${countNight(timezone, clock())}`, mark = markOf(fields);
+  const hold = a => { attempt.current = a; if (a) sent.set(heldAs, { ...a, mark, flow }); else sent.delete(heldAs); };
   const changed = () => { attempt.current = null; setError(""); setAsk(null); };
   const edit = fn => { changed(); setEntries(fn); };
   function pick(key) { changed(); setNoPlace(null); setCurrent(key); setFresh(true); setView("count"); }
@@ -130,7 +132,7 @@ export function NightCountPart({ rid, setup, flow, by, scope, active, wasSaved, 
     try {
       // The same tap checks the totals with the server and saves them. A lost reply is retried with
       // exactly the same count and key, so a second tap never makes a second count.
-      if (!attempt.current && sent.get(heldAs)?.snapshot === snapshot) attempt.current = sent.get(heldAs);
+      if (!attempt.current && sent.get(heldAs)?.mark === mark) attempt.current = sent.get(heldAs);
       if (!attempt.current) {
         const body = toBody({ count, entries, timezone, now: clock(), by, extras: { oldest, low, thrown, notes, ...(later ? { what: "Counted the next morning" } : {}) } });
         if (body.note.length > (later ? 1500 : 2000)) throw new Error(`Shorten the thrown out and notes boxes; together they can hold about ${later ? "1,400" : "1,900"} characters.`);
@@ -278,7 +280,11 @@ export function NightCount({ rid, now, manager = false, held = null }) {
   const [setup, setSetup] = useState(null), [error, setError] = useState(""), [open, setOpen] = useState(0), [progress, setProgress] = useState({});
   useEffect(() => {
     let live = true; setSetup(null); setError("");
-    Promise.resolve().then(read).then(d => live && setSetup(d)).catch(e => live && setError(detail(e)));
+    Promise.resolve().then(read).then(d => {
+      // A save whose answer was lost but that did land is on the record now, so what was typed for it is done with.
+      for (const k of held ? [...held.keys()] : []) { const a = held.get(k); if (!String(k).startsWith(`save:night-count:${rid}:`) || !(d.events || []).some(e => e.request_key === a.key)) continue;
+        const draft = owner && countDraft({ rid, owner, flow: `new:${a.flow || "store"}`, timezone: d.policy?.timezone_name || DEFAULT_TIMEZONE, now: now?.() || new Date() }); if (draft && markOf(draft.read()) === a.mark) draft.clear(); held.delete(k); }
+      if (live) setSetup(d); }).catch(e => live && setError(detail(e)));
     return () => { live = false; };
   }, [rid]); // eslint-disable-line react-hooks/exhaustive-deps
   if (error) return <p role="alert" className={`${card} p-4`}>{error}</p>;

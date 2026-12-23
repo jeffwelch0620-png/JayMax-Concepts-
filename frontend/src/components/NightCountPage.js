@@ -27,8 +27,9 @@ export const shift = (iso, days) => { const d = new Date(`${iso}T12:00:00Z`); d.
 // day (before 3 PM) isn't tonight's. The same rule as the count screen's own (lib/nightCount.js savedTonight).
 export function nightFlows({ night, tonight, filed, next }) {
   const after = f => { const c = next?.flows.find(x => x.track === f.track)?.count; return c && countNight(DEFAULT_TIMEZONE, asDate(c.performed_at)) === night ? c : null; };
-  const own = f => { const c = f.count, at = c && countStamp(DEFAULT_TIMEZONE, asDate(c.performed_at)); return !c ? null : night === tonight && at.business_date === night && at.performed_at.slice(11, 13) < "15" ? "early" : c; };
-  return filed.flows.map(f => { const late = after(f), mine = own(f); return { ...f, count: late || (mine === "early" ? null : mine), late: !!late, early: !late && mine === "early" ? f.count : null }; }).filter(f => f.count || f.items_in_scope !== 0);
+  const early = c => { const at = countStamp(DEFAULT_TIMEZONE, asDate(c.performed_at)); return at.business_date === night && at.performed_at.slice(11, 13) < "15"; };
+  // A count from before 3 PM isn't tonight's yet. On a night that has passed it is what that day's prep was worked out from.
+  return filed.flows.map(f => { const late = after(f), soon = !late && !!f.count && early(f.count); return { ...f, count: late || (soon && night === tonight ? null : f.count), late: !!late, early: soon ? f.count : null }; }).filter(f => f.count || f.items_in_scope !== 0);
 }
 
 export function NightCountPage({ rid, initialDay, drafts, now }) {
@@ -53,7 +54,8 @@ export function NightCountPage({ rid, initialDay, drafts, now }) {
       {error ? <div role="alert" className={`${bad} mt-3 flex flex-wrap justify-between items-center gap-3`}><span>Couldn't read who counted: {error}</span><button type="button" className={alt} onClick={refresh}>Try again</button></div> : !data ? <p role="status" className="mt-2">Loading…</p> : <>
         <p className={`text-lg font-semibold ${left.length ? "text-jm-warn" : "text-jm-ok"}`}>{!flows.length ? "Nothing is planned to count here." : left.length ? `Not counted${here ? " yet" : ""}: ${left.map(f => partName(f.track)).join(", ")}` : "Every part is counted."}</p>
         {flows.map(f => { const missed = f.count?.not_counted || []; return <div key={f.track} className="border-t border-jm-line mt-3 pt-3 flex flex-wrap justify-between items-center gap-3 text-base" data-testid={`night-${f.track}`}><span><b className="block text-lg text-jm-ink-strong">{partName(f.track)}</b>
-          {f.count ? `${f.count.counted_by}, ${clock(f.count.performed_at)}. ${f.count.lines} counted${f.count.corrected ? ", then corrected" : ""}.` : f.early ? `Not counted tonight. ${f.early.counted_by} counted it at ${clock(f.early.performed_at)}, before today's service.` : "Nobody has saved this part."}
+          {f.count ? `${f.count.counted_by}, ${clock(f.count.performed_at)}. ${f.count.lines} counted${f.count.corrected ? ", then corrected" : ""}.` : f.early ? `Not counted tonight. ${f.early.counted_by} counted it at ${clock(f.early.performed_at)}, before today's service.` : here ? "Nobody has saved this part." : "Nothing is saved for this night."}
+          {f.count && f.early && <span className="block text-jm-warn font-semibold">That was before 3 PM, so nobody counted that night. The next morning's prep used it.</span>}
           {f.late && <span className="block text-jm-warn font-semibold">Saved after midnight, so it's dated {dayText(shift(night, 1))}. That morning's prep doesn't read it.</span>}
           {missed.map(m => <span key={m.product_id || m.name} className="block text-jm-warn font-semibold">{m.name} {REASON_TEXT[m.reason] || "wasn't counted"}.</span>)}</span>
           {!!missed.length && (morning || f.late) && f.count.event_id && <button type="button" className={alt} onClick={() => setView({ missed: f.count.event_id })}>Count what was missed</button>}</div>; })}

@@ -52,6 +52,12 @@ export function fixWith(event, recipes) {
   const now = ready.find(r => r.lines.every(l => l.source_kind === "raw") && Number(r.usable_base_yield) > 0 && Number(r.entered_yield) > 0);
   return now ? { recipe: now, same: false } : null;
 }
+// Why the amount can't be corrected, when it can't.
+export function noFix(event, recipes) {
+  const now = recipes.find(r => r.product_id === event.product_id);
+  return now && !now.reviewNeeded && event.review_snapshot?.batch ? "The recipe changed after this was recorded and now uses another prep item, so the amount can't be corrected here. An owner can do it under Setup, Items and pars."
+    : "This item's recipe is waiting for a review, so the amount can't be corrected yet. An owner reviews it under Setup, Items and pars.";
+}
 // The batch with another amount made, typed in the unit it was recorded in. Ingredients worked out from the recipe move
 // with it. Weighed ones stay as they were, and so do the batches they were weighed for.
 export function fixedBatch(event, recipes, amount) {
@@ -69,9 +75,10 @@ export function fixedBatch(event, recipes, amount) {
 // Why a batch can't be changed yet, in plain words: what still holds some of it, and where that is taken back. The
 // server's answer covers everything made from this batch too, so only what took from this one counts.
 export function heldBecause(review, event, products = []) {
-  const held = review.containers.filter(c => c.fill?.source_batch_id === event.id && !c.voided && Number(c.allocated ?? 1) > 0).length, wasted = review.wasteHistory.filter(w => w.source_batch_id === event.id && w.current && w.kind !== "void").length;
+  const bins = review.containers.filter(c => c.fill?.source_batch_id === event.id && !c.voided), held = bins.some(c => Number(c.allocated) > 0), fromBins = new Set(bins.flatMap(c => c.waste_history || []).map(w => w.event?.id)), waste = review.wasteHistory.filter(w => w.source_batch_id === event.id && w.current && w.kind !== "void");
+  const binned = waste.some(w => fromBins.has(w.id)), wasted = waste.some(w => !fromBins.has(w.id));
   const runs = review.batchHistory || [], now = b => !runs.some(x => x.root_id === b.root_id && x.revision > b.revision), used = runs.filter(b => b.kind !== "void" && now(b) && b.id !== event.id && (review.preparedInputHistory || []).some(m => m.event_id === b.id && m.source_batch_id === event.id && m.side === "apply"));
-  const why = [held ? "Some of it is in containers. Empty or take those back under Prep, More prep, Containers." : null, wasted ? "Some of it was recorded as waste. An owner takes that back under Setup, Items and pars." : null,
+  const why = [held ? "Some of it is in containers. Empty or take those back under Prep, More prep, Containers." : null, binned ? "Some of it was thrown out of a container. Take that back under Prep, More prep, Containers." : null, wasted ? "Some of it was recorded as waste. An owner takes that back under Setup, Items and pars." : null,
     used.length ? `It was used to make ${[...new Set(used.map(b => products.find(p => p.product_id === b.product_id)?.name || "another item"))].join(" and ")}. Take that back on this page first.` : null].filter(Boolean);
   if (/corrected or voided/i.test(review.gate.reason)) return "Someone already changed this one. Refresh to see it as it is now.";
   return `This can't be changed yet. ${why.length ? why.join(" ") : "Something recorded later used some of it, and that has to be taken back first."}`;

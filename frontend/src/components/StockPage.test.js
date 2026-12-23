@@ -3,7 +3,7 @@ import * as api from "../lib/api";
 import { todayISO } from "../lib/calc";
 import { countServer, cid } from "../testFixtures/countServer";
 import { page } from "../testFixtures/page";
-import { fixedBatch } from "../lib/stock";
+import { fixWith, fixedBatch, heldBecause, noFix } from "../lib/stock";
 import { StockPage } from "./StockPage";
 // On hand, what was made and how to correct it, on an invented store.
 jest.mock("../lib/api");
@@ -77,4 +77,12 @@ test("a list is only named when this batch was on it, and an item on no prep flo
 });
 test("a fix that landed without an answer is forgotten once the page shows it", async () => {
   await show(); await p.press(label("Sample ranch", "2 bucket")); await p.press("It shouldn't be here"); await p.press("Wrong item"); server.state.lose.push("saveFix"); await p.press("Take back 2 bucket"); expect(drafts.size).toBe(1); await p.press("Refresh"); expect(p.text()).toContain("Taken back: Wrong item"); expect(drafts.size).toBe(0);
+});
+test("closing the panel while its save is on its way frees the page, and a recipe with another prep item says so", async () => {
+  await show(); await p.press(label("Sample ranch", "2 bucket")); await p.press("It shouldn't be here"); await p.press("Wrong item"); api.saveNativePrepBatchChange.mockReturnValueOnce(new Promise(() => {})); await p.press("Take back 2 bucket"); expect(p.field("Find an item").disabled).toBe(true); await p.show(<StockPage rid="rudds" key="again" drafts={drafts} />); expect(p.field("Find an item").disabled).toBe(false);
+  const e = server.state.batches[0], prepared = [{ id: "new", product_id: cid(10), reviewNeeded: false, entered_yield: "1", usable_base_yield: "16", lines: [{ source_kind: "prepared" }] }]; expect(fixWith(e, prepared)).toBeNull(); expect(noFix(e, prepared)).toContain("now uses another prep item"); expect(noFix(e, [{ ...prepared[0], reviewNeeded: true }])).toContain("waiting for a review");
+});
+test("waste out of a container is taken back under Containers, and other waste by an owner", () => {
+  const e = server.state.batches[0], review = { gate: { reason: "Prep or waste uses this output." }, wasteHistory: [{ id: "w1", source_batch_id: e.id, current: true, kind: "initial" }], containers: [{ fill: { source_batch_id: e.id }, allocated: "0", voided: false, waste_history: [{ event: { id: "w1" } }] }] };
+  expect(heldBecause(review, e)).toBe("This can't be changed yet. Some of it was thrown out of a container. Take that back under Prep, More prep, Containers."); expect(heldBecause({ ...review, containers: [] }, e)).toContain("An owner takes that back");
 });
