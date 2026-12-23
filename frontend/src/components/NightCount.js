@@ -5,7 +5,7 @@ import { DEFAULT_TIMEZONE, countStamp, remember } from "../lib/zoneCount";
 import { STORE_CODES, hasUnit } from "../lib/bulkCountSheet";
 import { prepTrackLabel, walkthroughFlows } from "../lib/prepTracks";
 import { countDraft, countNight, draftOwner, keptChoice, keptNumbers, keptText, keptUnits, typed } from "../lib/countDraft";
-import { FRACTIONS, NO_PLACE, REASONS, amountText, answered, buildCount, filled, lineState, question, savedTonight, toBody, totalText, unitKeys, unitOf } from "../lib/nightCount";
+import { FRACTIONS, NO_PLACE, REASONS, amountText, answered, buildCount, filled, lineState, question, saveTimes, savedTonight, toBody, totalText, unitKeys, unitOf } from "../lib/nightCount";
 
 // The new nightly count (Jeff 2026-12-21; the look and steps are his count mockup). One area at a time
 // with a number pad, a second look at an unusual number, and "can't count" with a reason in place of a
@@ -84,7 +84,7 @@ export function NightCountWalk({ rid, setup, flows, by, scope, before = [], land
   const resting = f => before.includes(f) && !touched(f), needed = lines.filter(l => !resting(l.flow)), open = l => !resting(l.flow) && lineState(l, entries) === "open";
   const left = lines.filter(open), toCheck = needed.map(l => [l, question(l, entries, setup, ok)]).filter(([, q]) => q);
   const cant = lines.filter(l => entries.cant[l.id]), counted = needed.length - cant.length - left.length;
-  const isIn = f => resting(f) || savedAs[f || "store"] === markOfPart(f), waiting = parts.filter(f => !isIn(f)), state = parts.map(f => `${f || ""}:${isIn(f)}`).join("|");
+  const isIn = f => resting(f) || savedAs[f || "store"] === markOfPart(f), waiting = parts.filter(f => !isIn(f)), allIn = !waiting.length && !left.length && !toCheck.length, state = parts.map(f => `${f || ""}:${isIn(f)}`).join("|");
   useEffect(() => { onProgress?.({ waiting, done: needed.length - left.length, total: needed.length }); }, [state, left.length, needed.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const here = boxes.find(b => b.key === current) || null, line = here ? lineOf(here.id) : null, unit = here ? unitOf(line, entries, here) : null, mode = unitKeys(unit?.source_unit);
@@ -112,7 +112,7 @@ export function NightCountWalk({ rid, setup, flows, by, scope, before = [], land
   const fraction = f => { setFresh(false); edit(e => ({ ...e, fracs: { ...e.fracs, [current]: e.fracs[current] === f ? "" : f } })); };
   const wipe = () => { setFresh(true); edit(e => ({ ...e, values: { ...e.values, [current]: "" }, fracs: { ...e.fracs, [current]: "" } })); };
   const back = () => { if (busy) return; setFresh(false); edit(e => e.fracs[current] ? { ...e, fracs: { ...e.fracs, [current]: "" } } : { ...e, values: { ...e.values, [current]: (e.values[current] ?? "").slice(0, -1) } }); };
-  function changeUnit(id) { if (!line.sheet) remember(line.id, here.zone, id); setFresh(true); edit(e => ({ ...e, units: { ...e.units, [current]: id }, fracs: { ...e.fracs, [current]: "" } })); }
+  function changeUnit(id) { if (!here.own) remember(line.id, here.zone, id); setFresh(true); edit(e => ({ ...e, units: { ...e.units, [current]: id }, fracs: { ...e.fracs, [current]: "" } })); }
 
   // On to the next empty box after this one, then any missed earlier, then the review.
   function advance(e = entries, from = current) {
@@ -141,27 +141,29 @@ export function NightCountWalk({ rid, setup, flows, by, scope, before = [], land
     if (left.length) { setMissed(true); const l = left[0], open = l.boxes.find(b => !answered(l, entries, b)); if (open) pick(open.key); else { setNoPlace(l.id); setView("count"); } return; }
     if (toCheck.length) { check(toCheck[0]); return; }
     const has = f => lines.some(l => l.flow === f && lineState(l, entries) === "counted"), now0 = waiting.filter(has), bare = waiting.filter(f => !has(f));
+    if (!waiting.length) return;
     if (!now0.length) { setError(`At least one item needs a number before this can be saved.${later || manager ? "" : " Tell a manager if nothing can be counted tonight."}`); return; }
+    const took = saveTimes(now0.length, timezone, clock());
     setBusy(true); const got = {}; let failed = null;
-    for (const f of now0) {
+    for (const [i, f] of now0.entries()) {
       const mark = markOfPart(f), at = heldAs(f), hold = a => a ? sent.set(at, a) : sent.delete(at);
       try {
         // The same tap checks the totals with the server and saves them. A lost reply is retried with
         // exactly the same count and key, so a second tap never makes a second count.
         let a = sent.get(at); if (a && a.mark !== mark) a = null;
         if (!a) {
-          const body = toBody({ count, flow: f, entries, timezone, now: clock(), by, extras: { oldest, low, thrown, notes, ...(later ? { what: "Counted the next morning" } : {}) } });
+          const body = toBody({ count, flow: f, entries, timezone, now: took[i], by, extras: { oldest, low, thrown, notes, ...(later ? { what: "Counted the next morning" } : {}) } });
           if (body.note.length > (later ? 1500 : 2000)) throw new Error(`Shorten the thrown out and notes boxes; together they can hold about ${later ? "1,400" : "1,900"} characters.`);
           const checked = await onPreview(body);
           a = { key: crypto.randomUUID(), body: { body, expected_review_hash: checked.reviewHash, reviewed: true }, mark, flow: f }; hold(a);
         }
         const r = await onSave(a.body, a.key);
         if (!r?.event?.id) throw new Error("The save wasn't confirmed. Tap Save again; it can't be counted twice.");
-        got[f || "store"] = mark; hold(null);
+        got[f || "store"] = mark; hold(null); setSavedAs(all => ({ ...all, [f || "store"]: mark }));   // kept as each one lands, in case the page closes before the next
       } catch (e) { if ([409, 422].includes(e?.response?.status)) hold(null); failed = [f, detail(e)]; break; }
     }
     const names = Object.keys(got).map(k => partName(k === "store" ? null : k));
-    setSavedAs(all => ({ ...all, ...got })); setBusy(false);
+    setBusy(false);
     if (failed) setError(names.length ? `${and(names)} ${names.length === 1 ? "is" : "are"} saved. ${partName(failed[0])} isn't: ${failed[1]}` : failed[1]);
     else if (bare.length) setError(`${names.length ? `${and(names)} ${names.length === 1 ? "is" : "are"} saved. ` : ""}Nothing on ${and(bare.map(partName))} was counted, so there's no count to save for it.${manager ? "" : " Tell a manager."}`);
     else { draft?.clear(); setSaved({ at: clock(), counted, cant: cant.map(l => l.name) }); }
@@ -182,8 +184,9 @@ export function NightCountWalk({ rid, setup, flows, by, scope, before = [], land
 
   if (!lines.length) return null;
   const where = b => `${b.label}, ${unitOf(lineOf(b.id), entries, b)?.source_unit || "no container picked"}`;
-  const total = l => l.boxes.length > 1 && lineState(l, entries) === "counted" ? totalText(l, entries) : "";
-  const amounts = l => l.boxes.map(b => `${b.label}: ${amountText(entries, b.key)} ${unitOf(l, entries, b)?.source_unit || ""}`).join(" · ");
+  const total = l => lineState(l, entries) === "counted" ? totalText(l, entries) : "";
+  const amountIn = (l, b) => `${b.label}: ${amountText(entries, b.key)} ${unitOf(l, entries, b)?.source_unit || ""}`, amounts = l => l.boxes.map(b => amountIn(l, b)).join(" · ");
+  const spot = b => b.label === "On the line" ? "the line" : `the ${b.label.toLowerCase()}`;
 
   if (saved) return <section className={`${card} p-5 space-y-3`} aria-label="Count saved">
     <h3 className="font-display text-2xl font-bold text-jm-ok">{later ? "Added to last night's count" : "Tonight's count is saved"}</h3>
@@ -195,7 +198,7 @@ export function NightCountWalk({ rid, setup, flows, by, scope, before = [], land
 
   const row = r => {
     const l = r.line, state = lineState(l, entries), full = state !== "cant" && !!r.boxes.length && r.boxes.every(b => answered(l, entries, b)), odd = full && !!question(l, entries, setup, ok), on = noPlace ? noPlace === l.id : here?.id === l.id && r.boxes.includes(here);
-    const tag = state === "cant" ? ["text-jm-warn", "Can't count"] : odd ? ["text-jm-warn", "Check this one"] : full ? ["text-jm-ok", "Done"] : ["text-jm-ink-3", ""];
+    const tag = resting(l.flow) ? ["text-jm-ok", "Saved tonight"] : state === "cant" ? ["text-jm-warn", "Can't count"] : odd ? ["text-jm-warn", "Check this one"] : full ? ["text-jm-ok", "Done"] : ["text-jm-ink-3", ""];
     return <div key={`${r.area}|${l.id}`} className={`bg-jm-surface rounded-2xl p-3 border-2 ${on ? "border-jm-accent" : missed && open(l) && !full ? "border-dashed border-jm-warn" : "border-jm-line"}`} data-testid={`night-line-${l.id}`}>
       <div className="flex justify-between gap-3 mb-2"><h4 className="text-[19px] leading-tight font-semibold text-jm-ink-strong">{l.name}</h4><span className={`text-sm font-semibold ${tag[0]}`}>{tag[1]}</span></div>
       {state === "cant" ? <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-jm-warn-soft text-jm-warn font-semibold p-3"><span>{REASONS[entries.cant[l.id]]}</span>
@@ -211,7 +214,7 @@ export function NightCountWalk({ rid, setup, flows, by, scope, before = [], land
   const about = noPlace ? lineOf(noPlace) : line;
   const base = n => `${round(n)}${about?.baseUnit ? ` ${about.baseUnit}` : ""}`;
   const padView = !about ? null : noPlace || ask === "cant" ? <div className="space-y-2">
-      <div className="rounded-xl bg-jm-warn-soft p-4"><b className="block text-xl text-jm-ink-strong">Why can't you count {about.name}?</b><p className="text-base">{!noPlace && about.boxes.length > 1 && about.boxes.some(b => filled(entries, b.key)) ? "This leaves the whole item off tonight's count, the other places too. If there's just none here, go back and enter 0. " : ""}{noPlace ? manager ? "It has no count area yet. Add it to one under Count areas and paper copy." : "It isn't set up on the count yet. Tell a manager so it can be fixed." : "The prep sheet will say to check it first."}</p></div>
+      <div className="rounded-xl bg-jm-warn-soft p-4"><b className="block text-xl text-jm-ink-strong">Why can't you count {about.name}?</b><p className="text-base">{!noPlace && about.boxes.length > 1 && about.boxes.some(b => filled(entries, b.key)) ? "This leaves the whole item off the count, the other places too. If there's just none here, go back and enter 0. " : ""}{noPlace ? manager ? "It has no count area yet. Add it to one under Count areas and paper copy." : "It isn't set up on the count yet. Tell a manager so it can be fixed." : "The prep sheet will say to check it first."}</p></div>
       {Object.entries(REASONS).map(([k, t]) => <button type="button" key={k} className={plain} onClick={() => cantCount(k)}>{t}</button>)}
       {!noPlace && <button type="button" className={plain} onClick={() => setAsk(null)}>Go back</button>}
     </div>
@@ -221,7 +224,8 @@ export function NightCountWalk({ rid, setup, flows, by, scope, before = [], land
         : ask.kind === "last" ? <><b className="block text-xl text-jm-ink-strong">{about.name} comes to {base(ask.total)}. The last count was {base(ask.compare)}.</b><p className="text-base">That's {ask.total < ask.compare / 2 ? "less than half" : "more than double"}. Take a second look.</p></>
         : <><b className="block text-xl text-jm-ink-strong">{about.name} comes to {base(ask.total)}. Par is {base(ask.compare)}.</b><p className="text-base">That's more than double par. Take a second look.</p></>}
         <p className="text-base mt-1">{amounts(about)}</p></div>
-      <button type="button" className={big} onClick={() => { setAsk(null); setFresh(true); }}>Change it</button>
+      {ask.kind === "unit" || about.boxes.length < 2 ? <button type="button" className={big} onClick={() => { setAsk(null); setFresh(true); }}>Change it</button>
+        : about.boxes.map(b => <button type="button" key={b.key} className={plain} onClick={() => pick(b.key)}>Change {spot(b)}</button>)}
       <button type="button" className={plain} onClick={confirm}>Yes, that's right</button>
     </div>
     : !unit ? <div className="space-y-2" data-testid="pick-container">
@@ -248,11 +252,11 @@ export function NightCountWalk({ rid, setup, flows, by, scope, before = [], land
         <button type="button" className={big} onClick={() => next()}>{filled(entries, current) ? "Next" : "Skip for now"}</button>
         <button type="button" className={plain} onClick={() => setAsk("cant")}>Can't count</button>
       </div>
-      <div className="flex flex-wrap gap-2 items-end mt-3">
+      {resting(line.flow) ? <p className="text-base text-jm-ink-2 mt-3">Already saved tonight. To add a label or say it's running low, count it again.</p> : <div className="flex flex-wrap gap-2 items-end mt-3">
         <label className="flex-1 min-w-[150px] text-sm font-semibold text-jm-ink-2">Oldest label (mm/dd)
           <input aria-label={`Oldest label ${line.name}`} className={`${box} mt-1 min-h-[48px]`} value={oldest[line.id] ?? ""} onChange={e => { changed(); setOldest(x => ({ ...x, [line.id]: e.target.value.slice(0, 20) })); }} /></label>
         <button type="button" className={`${small} ${low[line.id] ? "!bg-jm-accent !text-jm-on-accent" : ""}`} aria-pressed={!!low[line.id]} onClick={() => { changed(); setLow(x => ({ ...x, [line.id]: !x[line.id] })); }}>Running low</button>
-      </div>
+      </div>}
     </>;
 
   const item = (l, text, label, onClick) => <div key={l.id} className="flex justify-between items-center gap-3 border-t border-jm-line py-2"><span className="text-base"><b className="text-jm-ink-strong">{l.name}</b><br />{text}</span>
@@ -268,7 +272,7 @@ export function NightCountWalk({ rid, setup, flows, by, scope, before = [], land
         return <button type="button" key={a} aria-current={on} className={`min-h-[60px] rounded-xl px-3 py-2 text-left border-2 ${on ? "border-jm-accent bg-jm-accent-soft" : "border-jm-line bg-jm-surface"}`} onClick={() => openArea(a)}>
           <b className="block text-base leading-tight text-jm-ink-strong">{a}</b><small className="text-sm text-jm-ink-2">{n} of {mine.length}</small></button>; })}
       <button type="button" aria-current={view === "review"} className={`min-h-[60px] rounded-xl px-3 py-2 text-left border-2 ${view === "review" ? "border-jm-accent bg-jm-accent-soft" : "border-jm-line bg-jm-surface"}`} onClick={() => { changed(); setView("review"); }}>
-        <b className="block text-base leading-tight text-jm-ink-strong">Review and save</b><small className="text-sm text-jm-ink-2">{left.length ? `${left.length} left` : "Not saved yet"}</small></button>
+        <b className="block text-base leading-tight text-jm-ink-strong">Review and save</b><small className="text-sm text-jm-ink-2">{left.length ? `${left.length} left` : allIn ? "Saved" : "Not saved yet"}</small></button>
     </nav>
     {view === "count" ? <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_332px] items-start">
         <div className="space-y-2"><h3 className="font-display text-2xl font-bold text-jm-ink-strong">{area}</h3>{rows.filter(r => r.area === area).map((r, i, all) => <React.Fragment key={`${r.area}|${r.line.id}`}>{r.line.group && r.line.group !== all[i - 1]?.line.group && <h4 className="text-base font-bold text-jm-ink-2 pt-2">{r.line.group}</h4>}{row(r)}</React.Fragment>)}</div>
@@ -276,18 +280,20 @@ export function NightCountWalk({ rid, setup, flows, by, scope, before = [], land
       </div>
       : <div className="space-y-3">
         <div className={`${card} p-4`}>
-          <h3 className="font-display text-2xl font-bold text-jm-ink-strong">{left.length ? `${plural(left.length, "line")} left` : toCheck.length ? `${plural(toCheck.length, "number")} to check` : "Ready to save"}</h3>
+          <h3 className="font-display text-2xl font-bold text-jm-ink-strong">{left.length ? `${plural(left.length, "line")} left` : toCheck.length ? `${plural(toCheck.length, "number")} to check` : allIn ? `${later ? "This" : "Tonight's count"} is saved` : "Ready to save"}</h3>
           <p className="text-base text-jm-ink-2 mb-3">{counted} counted + {cant.length} can't count + {left.length} not reached = {needed.length}</p>
           {left.map(l => item(l, "Not reached yet", "Count", () => { const b = l.boxes.find(x => !answered(l, entries, x)); if (b) pick(b.key); else { setNoPlace(l.id); setView("count"); } }))}
           {toCheck.map(([l, q]) => item(l, amounts(l), "Check", () => check([l, q])))}
           {cant.map(l => item(l, `Can't count: ${REASONS[entries.cant[l.id]].toLowerCase()}`, "Count", () => countIt(l.id)))}
-          {needed.filter(l => lineState(l, entries) === "counted" && !toCheck.some(([x]) => x === l)).map(l => item(l, <>{amounts(l)}{total(l) && <b className="block text-jm-ink-strong">Total {total(l)}</b>}</>, "Change", () => pick(l.boxes[0].key)))}
+          {needed.filter(l => lineState(l, entries) === "counted" && !toCheck.some(([x]) => x === l)).map(l => l.boxes.length < 2 ? item(l, amounts(l), "Change", () => pick(l.boxes[0].key))
+            : <div key={l.id} className="border-t border-jm-line py-2"><b className="text-base text-jm-ink-strong">{l.name}{total(l) && `: ${total(l)}`}</b>
+              {l.boxes.map(b => <div key={b.key} className="flex justify-between items-center gap-3 pt-1"><span className="text-base">{amountIn(l, b)}</span><button type="button" className={small} aria-label={`Change ${l.name}, ${b.label}`} onClick={() => pick(b.key)}>Change</button></div>)}</div>)}
         </div>
         <div className={`${card} p-4 space-y-3`}>
           <label className="block text-base font-semibold text-jm-ink-strong">Thrown out (item, amount, made date, why)<textarea aria-label="Thrown out" rows={2} className={`${box} mt-1 font-normal`} value={thrown} onChange={e => { changed(); setThrown(e.target.value); }} /></label>
           <label className="block text-base font-semibold text-jm-ink-strong">Anything prep should know<textarea aria-label="Notes for prep" rows={2} className={`${box} mt-1 font-normal`} value={notes} onChange={e => { changed(); setNotes(e.target.value); }} /></label>
           {error && <p role="alert" className="rounded-xl bg-jm-bad-soft text-jm-bad font-semibold p-3">{error}</p>}
-          <button type="button" className={big} disabled={busy} onClick={save}>{busy ? "Saving…" : left.length ? "Go to the first line left" : toCheck.length ? "Check the first number" : `Save ${later ? "to last night's count" : "tonight's count"}${again ? " again" : ""}`}</button>
+          <button type="button" className={big} disabled={busy || allIn} onClick={save}>{busy ? "Saving…" : allIn ? "Nothing new to save" : left.length ? "Go to the first line left" : toCheck.length ? "Check the first number" : `Save ${later ? "to last night's count" : "tonight's count"}${again ? " again" : ""}`}</button>
         </div>
       </div>}
    </fieldset>

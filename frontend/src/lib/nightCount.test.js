@@ -1,4 +1,4 @@
-import { amount, amountText, answered, baseTotal, buildCount, lineState, needsCheck, overPar, question, savedTonight, startContainer, toBody, totalText, unitKeys } from "./nightCount";
+import { amount, amountText, answered, baseTotal, buildCount, lineState, needsCheck, overPar, question, saveTimes, savedTonight, startContainer, toBody, totalText, unitKeys } from "./nightCount";
 
 // Invented counts on staging item names and containers.
 const product = (id, name, base_unit = "lb") => ({ id: `v-${id}`, product_id: id, name, base_unit });
@@ -36,8 +36,30 @@ test("two prep lists share one walk, and a renamed cooler or a dry stock shelf s
   expect(both.rows.filter(r => r.area === "Walk-in cooler").map(r => [r.line.id, r.line.flow, r.line.group])).toEqual([["gp", "bulk", "Vegetables"], ["cuc", "daily", "Daily prep"]]);
   const zones = [{ zone_code: "walk-in-cooler", name: "Walk-in Cooler", product_ids: ["gp", "rib"] }, { zone_code: "line", name: "Line", product_ids: ["rib"] }, { zone_code: "dry-stock", name: "Dry stock", product_ids: ["gp"] }];
   const named = buildCount({ code: "BRT", flows: ["bulk"], setup: { ...setup, zoneLayout: { header: { id: "l" }, zones } } });
-  expect(named.lines.find(l => l.id === "gp").boxes.map(b => [b.label, b.start])).toEqual([["Walk-in Cooler", "u-gp-bucket"], ["Dry stock", "u-gp-bucket"]]);
-  expect(named.lines.find(l => l.id === "rib").boxes.map(b => b.label)).toEqual(["Walk-in Cooler", "On the line"]);   // two counts now, so neither says it's both
+  expect(named.lines.find(l => l.id === "gp").boxes.map(b => [b.label, b.start])).toEqual([["Walk-in cooler", "u-gp-bucket"], ["Dry stock", "u-gp-bucket"]]);
+  expect(named.lines.find(l => l.id === "rib").boxes.map(b => b.label)).toEqual(["Walk-in cooler", "On the line"]);   // two counts now, so neither says it's both
+});
+
+test("the cooler is known however it's typed, and an area nobody described starts in no container", () => {
+  const at = names => buildCount({ code: "BRT", flows: ["bulk"], setup: { ...setup, zoneLayout: { header: { id: "l" }, zones: names.map((name, i) => ({ zone_code: `z${i}`, name, product_ids: ["gp"] })) } } }), boxes = names => at(names).lines.find(l => l.id === "gp").boxes.map(b => [b.area, b.label, b.start]);
+  window.localStorage.clear();
+  expect(boxes(["Walk In Cooler", "LINE", "Walk In Freezer"])).toEqual([["Walk-in cooler", "Walk-in cooler", "u-gp-bucket"], ["LINE", "On the line", "u-gp-third pan"], ["Walk In Freezer", "Walk In Freezer", "u-gp-bucket"]]);
+  expect(boxes(["Below bar", "Backup", "Line"]).slice(0, 2)).toEqual([["Below bar", "Below bar", ""], ["Walk-in cooler", "Walk-in cooler", "u-gp-bucket"]]);
+  window.localStorage.setItem("jm.zoneUnit.gp.z0", "u-gp-lb"); expect(boxes(["Below bar", "Backup", "Line"])[0][2]).toBe("u-gp-lb"); expect(boxes(["Backup", "Line"])[0][2]).toBe("u-gp-bucket"); window.localStorage.clear();
+  expect(boxes(["Backup", "Walk-in", "Line"]).slice(0, 2)).toEqual([["Walk-in cooler", "Backup", "u-gp-bucket"], ["Walk-in cooler", "Walk-in", "u-gp-bucket"]]);   // one stop, two boxes, told apart
+});
+
+test("items off the paper are listed list by list, each under its own heading once", () => {
+  const all = (code, more) => buildCount({ code, flows: ["bulk", "daily"], setup: { ...setup, products: [setup.products[3], ...setup.products.slice(0, 3), product("dip", "Invented dip")], tracks: { ...setup.tracks, cuc: "daily", dip: "daily" }, zoneLayout: { header: { id: "l" }, zones: [{ zone_code: "w", name: "Walk-in", product_ids: ["cuc", "gp", "soup", "dip"] }, ...more] } } }).rows.filter(r => r.area === "Walk-in cooler").map(r => [r.line.id, r.line.group]);
+  expect(all("BRT", [{ zone_code: "l", name: "Line", product_ids: ["gp"] }, { zone_code: "b", name: "Backup", product_ids: ["gp"] }])).toEqual([["gp", "Vegetables"], ["soup", "Other items"], ["cuc", "Daily prep"], ["dip", "Daily prep"]]);
+  expect(all(undefined, [])).toEqual([["gp", "Bulk prep"], ["soup", "Bulk prep"], ["cuc", "Daily prep"], ["dip", "Daily prep"]]);
+});
+
+test("lists saved by one tap are a second apart, never after the tap, and never on two dates", () => {
+  const at = tap => saveTimes(2, "America/New_York", new Date(tap)).map(d => d.toISOString());
+  expect(at("2026-12-22T03:30:10.400Z")).toEqual(["2026-12-22T03:30:09.400Z", "2026-12-22T03:30:10.400Z"]);
+  expect(at("2026-12-22T05:00:00.200Z")).toEqual(["2026-12-22T04:59:57.200Z", "2026-12-22T04:59:58.200Z"]);   // midnight in the store
+  expect(saveTimes(1, "America/New_York", new Date("2026-12-22T05:00:00Z"))[0].toISOString()).toBe("2026-12-22T05:00:00.000Z");
 });
 
 test("a store with no lists yet counts everything as one", () => {

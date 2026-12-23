@@ -1,6 +1,6 @@
 import { countStamp, lineUnit, remembered } from "./zoneCount";
 import { countNight } from "./countDraft";
-import { COOLER, hasUnit, matchSheet, sheetColumn } from "./bulkCountSheet";
+import { COOLER, areaKey, hasUnit, isStorage, matchSheet, sheetColumn } from "./bulkCountSheet";
 import { locationTotal } from "./overviewDecimal";
 
 // The nightly count (Jeff 2026-12-21), without the screen: which lines and boxes there are, in
@@ -36,25 +36,31 @@ export function startContainer(profiles, preferred = [], used = "") {
 
 // The stop on the walk a count area belongs to. Before a store's areas are renamed, its bulk backup and its walk-in
 // are the same cooler, so they are one stop.
-export const stopName = zone => /^(backup|walk-in)$/i.test(String(zone.name).trim()) ? COOLER : zone.name;
+export const stopName = zone => ["backup", "walk in", areaKey(COOLER)].includes(areaKey(zone.name)) ? COOLER : zone.name;
 
 // The whole night in walking order (Jeff 2026-12-23: "Bulk and Daily can go on same pages, they just can point to
 // different places in the count"). One line per item: { id, versionId, name, baseUnit, flow, group, sheet (its paper
 // line or null), profiles, boxes }, and one row per item at each stop, so an item kept in the cooler and on the line is
-// met twice and added up. At a stop the paper's items come first, in the paper's sections, then the rest.
+// met twice and added up. At a stop the paper's items come first, in the paper's sections, then the rest, list by list.
 // flows: which prep lists this counts; [null] counts everything as one, for a server that has no lists yet.
 export function buildCount({ code, flows = [null], setup }) {
   const byFlow = !!setup.tracks && flows[0] !== null, layout = setup.zoneLayout, flowOf = p => byFlow ? setup.tracks[p.product_id] : null;
   const products = byFlow ? setup.products.filter(p => flows.includes(flowOf(p))) : setup.products, columns = layout.zones.map(z => sheetColumn(z.name));
   const bulk = byFlow ? products.filter(p => flowOf(p) === "bulk") : products, paper = !!code && columns.includes("backup") && columns.includes("line");
   const { sections } = paper ? matchSheet(code, bulk) : { sections: [] }, listed = sections.flatMap(s => s.items.filter(i => i.product).map(i => [i.product, i, areaName(s)])), known = new Set(listed.map(([p]) => p.product_id));
-  const label = (zone, sheet, alone) => sheetColumn(zone.name) !== "line" ? stopName(zone) : sheet?.pieces && alone ? "Walk-in and line" : "On the line";
-  const lines = [...listed, ...products.filter(p => !known.has(p.product_id)).map(p => [p, null, flowOf(p) === "daily" ? "Daily prep" : listed.length ? "Other items" : ""])].map(([p, sheet, group]) => {
+  // Two areas can share a stop (Backup and Walk-in, before they're renamed); then each keeps its own name.
+  const label = (zone, sheet, zones) => { const stop = stopName(zone); if (zones.filter(z => stopName(z) === stop).length > 1) return zone.name;
+    return sheetColumn(zone.name) !== "line" ? stop : sheet?.pieces && zones.length === 1 ? "Walk-in and line" : "On the line"; };
+  const rest = products.filter(p => !known.has(p.product_id)), several = new Set(rest.map(flowOf)).size > 1;
+  const others = (byFlow ? flows : [null]).flatMap(f => rest.filter(p => flowOf(p) === f)).map(p => [p, null, flowOf(p) === "daily" ? "Daily prep" : listed.length ? "Other items" : several ? "Bulk prep" : ""]);
+  const lines = [...listed, ...others].map(([p, sheet, group]) => {
     const profiles = setup.profiles.filter(u => u.product_version_id === p.id), zones = layout.zones.filter(z => z.product_ids.includes(p.product_id));
     return { id: p.product_id, versionId: p.id, name: sheet?.name || p.name, baseUnit: p.base_unit || "", flow: flowOf(p), group, sheet, profiles,
-      boxes: zones.map(z => { const column = sheetColumn(z.name), used = sheet ? "" : remembered(p.product_id, z.zone_code);
-        return { key: boxKey(p.product_id, z.zone_code), id: p.product_id, zone: z.zone_code, area: stopName(z), column, label: label(z, sheet, zones.length === 1),
-          start: startContainer(profiles, column === "line" ? sheet?.panUnits : sheet?.bulkUnits, used) }; }) };
+      boxes: zones.map(z => { const column = sheetColumn(z.name), stored = isStorage(z.name);
+        // The paper names a container for the line and for storage; anywhere else, and for items off the paper, the one last picked here.
+        const paperUnits = !sheet ? [] : column === "line" ? sheet.panUnits : stored ? sheet.bulkUnits || sheet.panUnits : [], own = !!paperUnits?.length;
+        return { key: boxKey(p.product_id, z.zone_code), id: p.product_id, zone: z.zone_code, area: stopName(z), column, label: label(z, sheet, zones), own,
+          start: startContainer(profiles, paperUnits || [], own ? "" : remembered(p.product_id, z.zone_code)) }; }) };
   });
   const areas = [...new Set(layout.zones.map(stopName))].filter(a => lines.some(l => l.boxes.some(b => b.area === a)));
   const rows = areas.flatMap(area => lines.flatMap(line => { const boxes = line.boxes.filter(b => b.area === area); return boxes.length ? [{ area, line, boxes }] : []; }));
@@ -128,6 +134,13 @@ export function savedTonight(setup, lines, timezone, now) {
     const taken = countStamp(timezone, at);
     return taken.business_date !== night || taken.performed_at.slice(11, 13) >= EVENING;
   });
+}
+
+// When each of the lists saved by one tap was counted: a second apart, because the server keeps one count per store per
+// second, never after the tap, and all on the same date, or the next morning would find only one of them.
+export function saveTimes(n, timezone, tap) {
+  const back = by => Array.from({ length: n }, (_, i) => new Date(tap.getTime() - (n - 1 - i + by) * 1000)), dates = all => new Set(all.map(at => countStamp(timezone, at).business_date)).size, times = back(0);
+  return dates(times) > 1 ? back(n) : times;
 }
 
 // One prep list's part of the night. Each is saved as its own count, because each prep sheet reads its own.

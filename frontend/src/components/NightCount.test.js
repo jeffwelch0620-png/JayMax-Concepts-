@@ -44,9 +44,10 @@ test("one walk through the cooler and the line, one save, and a count for each p
   await press("Next", "Count in quarter pan", "4", "Next"); expect(unit()).toBe("third pan"); expect(part().textContent).toContain("Ribeye"); expect(part().textContent).not.toContain("cucumbers");
   await press("3", "Next", "2", "4", "Next");
   expect(part().textContent).toContain("Ready to save"); expect(part().textContent).toContain("3 counted + 0 can't count + 0 not reached = 3");
-  expect(part().textContent).toContain("Walk-in cooler: 2½ bucket · On the line: 3 third panTotal 51.25 lb");
+  expect(part().textContent).toContain("Green pepper, chopped: 51.25 lbWalk-in cooler: 2½ bucketChangeOn the line: 3 third panChange");
   await click(SAVE);
   expect(sent().map(b => [b.track, b.lines.map(l => l.product_version_id)])).toEqual([["bulk", ["v-gp", "v-rib"]], ["daily", ["v-cuc"]]]);
+  expect(sent().map(b => b.performed_at)).toEqual(["2026-12-21T21:29:59-05:00", "2026-12-21T21:30:00-05:00"]);   // the server keeps one count per second
   expect(sent()[0]).toMatchObject({ note: "Nightly count by Invented closer" }); expect(sent()[0].lines[0].zones.map(z => z.quantity)).toEqual(["2.5", "3"]); expect(sent()[0].not_counted).toBeUndefined();
   expect(api.staffNightCountSave.mock.calls.map(c => [c[0], c[2], c[1].reviewed, c[1].expected_review_hash])).toEqual([["berts", "key-1", true, "a".repeat(64)], ["berts", "key-2", true, "a".repeat(64)]]);
   expect(status()).toBe("Tonight's count is done and saved.");
@@ -77,7 +78,7 @@ test("the total is only looked at once every place is counted, and a confirmed o
 
 test("can't count needs a reason, sends no number, and says it takes the other places off too", async () => {
   await render(); await press("2", "Next", "Skip for now", "Can't count");
-  expect(part().textContent).toContain("This leaves the whole item off tonight's count, the other places too. If there's just none here, go back and enter 0.");
+  expect(part().textContent).toContain("This leaves the whole item off the count, the other places too. If there's just none here, go back and enter 0.");
   await click("Couldn't find it"); expect(part().textContent).toContain("Ribeye"); await press("2", "4", "Next", "Count in quarter pan", "1", "Next");
   expect(part().textContent).toContain("2 counted + 1 can't count + 0 not reached = 3");
   await click(SAVE);
@@ -158,6 +159,27 @@ test("fixing a number after saving is not saved again until it is", async () => 
   await render(); await walk(); await click(SAVE); await click("Fix a number"); expect(status()).toBe("Tonight's count is done and saved.");
   await press("Change Ribeye, cut (14 oz)", "2", "2", "Next"); expect(status()).toBe("Not finished: Bulk is not saved yet.");
   await click(SAVE); expect(sent().map(b => b.track)).toEqual(["bulk", "daily", "bulk"]); expect(api.staffNightCountSave.mock.calls.map(c => c[2])).toEqual(["key-1", "key-2", "key-3"]);
+});
+
+test("the review opens each place on its own, and an odd total lets the closer pick which place to fix", async () => {
+  api.staffNightCountSetup.mockResolvedValue({ ...setup, lastCounts: { gp: { base_quantity: "10" } } }); await render();
+  await press("4", "Next", "Count in quarter pan", "1", "Next", "1", "Next", "Change the walk-in cooler"); expect(unit()).toBe("bucket"); expect(number()).toBe("4");
+  await press("1", "Next", "2", "4", "Next"); expect(part().textContent).toContain("Ready to save");
+  await click("Change Green pepper, chopped, On the line"); expect(unit()).toBe("third pan"); await click(`Review and saveNot saved yet`);
+  await click("Change Green pepper, chopped, Walk-in cooler"); expect(unit()).toBe("bucket");
+});
+
+test("a list that's in is marked on the walk, takes no label until it's counted again, and has nothing new to save", async () => {
+  const at = "2026-12-22 02:10:00+00:00"; api.staffNightCountSetup.mockResolvedValue({ ...setup, lastCounts: { gp: { performed_at: at, base_quantity: "40" }, cuc: { performed_at: at, base_quantity: "8" } } });
+  await render(); expect(part().textContent).toContain("Saved tonight"); expect(part().textContent).toContain("count it again"); expect([...part().querySelectorAll("button")].some(b => b.textContent === "Running low")).toBe(false);
+  await click("Review and saveSaved"); expect(part().textContent).toContain("Tonight's count is saved"); expect([...part().querySelectorAll("button")].find(b => b.textContent === "Nothing new to save").disabled).toBe(true);
+  await click("Walk-in cooler0 of 2"); await press("2"); expect([...part().querySelectorAll("button")].some(b => b.textContent === "Running low")).toBe(true);
+});
+
+test("a list that landed is remembered even if the page closes before the next one answers", async () => {
+  await render(); await walk(); api.staffNightCountSave.mockResolvedValueOnce({ event: { id: "count-1" } }).mockReturnValueOnce(new Promise(() => {}));
+  await click(SAVE); await act(async () => root.unmount()); root = createRoot(container); await render();
+  expect(status()).toBe("Not finished: Daily is not saved yet."); await press("Review and saveNot saved yet", SAVE); expect(sent().map(b => b.track)).toEqual(["bulk", "daily", "daily"]);
 });
 
 test("nothing can be changed while a save is on its way", async () => {

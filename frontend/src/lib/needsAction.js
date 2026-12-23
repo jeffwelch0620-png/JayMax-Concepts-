@@ -43,8 +43,9 @@ export function needsAction({ night, supply, progress = {} }) {
     for (const c of [run.own, run.copy]) if (c?.message && !uncounted("bulk")) items.push({ id: `blocked:${c.store_id || "own"}`, kind: "blocked", title: "Bulk amounts can't be worked out", detail: c.message, action: bulk() });
   }
   const dated = Object.entries(progress).filter(([, p]) => p?.dated?.available !== false);
-  // Bulk made from the Bulk sheet, or on a day with no run, has no dated list to wait for; nor does a part with nothing planned.
-  const listed = ([track]) => track !== "bulk" && !(night?.flows || []).some(f => f.track === track && f.items_in_scope === 0);
+  // Bulk made from the Bulk sheet, or on a day with no run, has no dated list to wait for; nor does a part with nothing planned,
+  // or one the count doesn't cover yet (Salad Bar): its list is worked out from a count nobody is asked for.
+  const listed = ([track]) => track !== "bulk" && (!night?.flows?.length || night.flows.some(f => f.track === track && f.items_in_scope !== 0));
   const names = tracks => { const all = tracks.map(([t]) => partName(t)); return all.length > 1 ? `${all.slice(0, -1).join(", ")} and ${all[all.length - 1]}` : all[0]; };
   const noList = dated.filter(e => listed(e) && has(e[1].dated || {}, "no_plan")), held = dated.filter(([, p]) => has(p.dated || {}, "not_released"));
   if (noList.length) items.push({ id: "no_list", kind: "no_list", title: `No prep list yet for ${names(noList)}`, detail: "Make today's list so the kitchen can see it.", action: { type: "prep", track: noList[0][0] } });

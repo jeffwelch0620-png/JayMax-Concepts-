@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Field, cardCls, inpCls, btnAcc, btnGhost } from "./common";
 import { locationTotal } from "../lib/overviewDecimal";
 import { DEFAULT_TIMEZONE, countStamp, lineUnit, remember, remembered, tabletInput } from "../lib/zoneCount";
-import { COUNT_TIMES, STORE_TITLES, hasUnit, matchSheet, paperLabels, sheetColumn, startUnit } from "../lib/bulkCountSheet";
+import { COUNT_TIMES, STORE_TITLES, hasUnit, isStorage, matchSheet, paperLabels, sheetColumn, startUnit } from "../lib/bulkCountSheet";
 import { RESTORED_NOTICE, countDraft, keptChoice, keptNumbers, keptText, keptUnits, typed } from "../lib/countDraft";
 
 // The nightly Bulk count on a tablet, laid out like the Dec 17 paper sheet (Jeff 2026-12-20):
@@ -37,7 +37,7 @@ export function BulkCountSheet({ code, setup, onPreview, onSave, now, draft: sco
     const own = profilesFor(p), kept = remembered(p.product_id, zone);
     if (!line && own.some(u => u.id === kept)) return kept;
     const column = sheetColumn(zones[zone]?.name);
-    return startUnit(own, column === "line" ? line?.panUnits : line?.bulkUnits);
+    return startUnit(own, column === "line" ? line?.panUnits : isStorage(zones[zone]?.name) ? line?.bulkUnits : []);
   };
   const clock = () => now?.() || new Date();
   const [startUnits] = useState(() => Object.fromEntries([...sheetLines.map(l => [l.product, l]), ...others.map(p => [p, null])]

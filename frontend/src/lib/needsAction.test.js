@@ -62,6 +62,7 @@ test("the Bulk kitchen isn't done until the other store's part is made, and says
 test("a part with nothing planned needs no list, a held Bulk list is said, and so is a problem on the other store's item", () => {
   const ex = (code, text = "") => ({ code, text }), none = { dated: { items: [], exceptions: [ex("no_plan")] } };
   expect(needsAction({ night: { flows: [flow("salad", { status: "missing", count: null, items_in_scope: 0 })] }, progress: { salad: none } })).toEqual([]);
+  expect(needsAction({ night: { flows: [flow("bulk"), flow("daily")] }, progress: { salad: none } })).toEqual([]);   // not on the count yet, so no list to wait for
   const made_for = [{ store_id: "berts", exceptions: [], lines: [{ name: "Ranch", exceptions: [ex("review_required", "Review the recipe")] }] }];
   const bulk = { dated: { items: [], exceptions: [ex("not_released")] }, bulk_run: { run_day: true, own: { message: null, lines: [] }, made_for } };
   expect(needsAction({ progress: { bulk } }).map(a => [a.kind, a.title, a.action.sub])).toEqual([["not_released", "The Bulk list isn't released", "list"], ["check", "Ranch for Bert's needs a look", "sheet"]]);
