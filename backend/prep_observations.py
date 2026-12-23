@@ -373,13 +373,33 @@ async def made_for_others(conn, store):
     return {r['id'] for r in rows}
 
 
+async def retired_cleared(conn, store):
+    """Retired items with nothing left to count, by product id (Jeff 2026-12-22, "Build it"): the item's
+    latest plan is retired and its latest saved count line was 0, or it was never counted, with no
+    production of it since. A retired item still on hand stays on its flow's count until it is counted
+    down to 0, so no stock leaves the count unseen."""
+    if not await conn.fetchval("SELECT to_regclass('prep_inventory.planning_versions') IS NOT NULL"): return set()
+    rows = await conn.fetch('''SELECT p.id::text AS id FROM prep_inventory.products p
+        JOIN LATERAL (SELECT v.active FROM prep_inventory.planning_versions v WHERE v.product_id=p.id ORDER BY v.revision DESC LIMIT 1) v ON true
+        LEFT JOIN LATERAL (SELECT c.base_quantity, o.performed_at FROM prep_inventory.count_observations c
+            JOIN prep_inventory.observations o ON o.id=c.event_id
+            WHERE c.product_id=p.id AND o.store_id=p.store_id AND o.purpose='count' AND o.kind<>'void'
+              AND NOT EXISTS(SELECT 1 FROM prep_inventory.observations x WHERE x.predecessor_id=o.id)
+            ORDER BY o.performed_at DESC, o.id LIMIT 1) c ON true
+        WHERE p.store_id=$1 AND NOT v.active AND coalesce(c.base_quantity, 0)=0
+          AND NOT EXISTS(SELECT 1 FROM prep_inventory.batch_events b WHERE b.product_id=p.id AND b.store_id=p.store_id
+            AND (c.performed_at IS NULL OR b.performed_at>c.performed_at))''', store)
+    return {r['id'] for r in rows}
+
+
 async def count_products(conn, store, track):
-    """What a count for this prep flow must cover: the flow's items (track_products), less a Bulk maker's
-    copies of other stores' items on its Bulk count."""
+    """What a count for this prep flow must cover: the flow's items (track_products), less retired items
+    with nothing left to count (retired_cleared) and a Bulk maker's copies of other stores' items on its
+    Bulk count."""
     products = await track_products(conn, store, track)
-    if track != 'bulk': return products
-    copies = await made_for_others(conn, store)
-    return [p for p in products if str(p['id']) not in copies]
+    left_out = await retired_cleared(conn, store)
+    if track == 'bulk': left_out |= await made_for_others(conn, store)
+    return [p for p in products if str(p['id']) not in left_out]
 
 
 def not_counted(event):
@@ -398,13 +418,14 @@ async def flows_installed(conn):
 
 async def tracks(conn, store):
     """Each prepared item's current prep flow, for the count screens; None until counting by flow is
-    set up (the screens then count the whole store). A Bulk maker's copies of other stores' items are on
-    no flow's count (made_for_others), so the screens leave them out as the server does."""
+    set up (the screens then count the whole store). A Bulk maker's copies of other stores' items
+    (made_for_others) and retired items with nothing left to count (retired_cleared) are on no flow's
+    count, so the screens leave them out as the server does."""
     if not await conn.fetchval("SELECT to_regclass('prep_inventory.planning_versions') IS NOT NULL") or not await flows_installed(conn): return None
     rows = await conn.fetch('''SELECT DISTINCT ON (v.product_id) v.product_id::text AS product_id, v.track FROM prep_inventory.planning_versions v
         JOIN prep_inventory.products p ON p.id=v.product_id WHERE p.store_id=$1 ORDER BY v.product_id, v.revision DESC''', store)
-    copies = await made_for_others(conn, store)
-    return {r['product_id']: r['track'] for r in rows if r['product_id'] not in copies}
+    left_out = await made_for_others(conn, store) | await retired_cleared(conn, store)
+    return {r['product_id']: r['track'] for r in rows if r['product_id'] not in left_out}
 
 
 async def second_look(conn, store):
