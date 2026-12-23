@@ -6,7 +6,7 @@
 -- Only seal_observation changes, from migrations/20261005_prep_observations.sql, and only its last rule: a
 -- correction may add items that its predecessor names as not counted. It cannot add any other item, take one
 -- away, or change a number, container or place already on the count. Every other rule is copied unchanged.
--- Until this is applied the backend refuses the step (prep_observations.missed_installed).
+-- Until this is applied the backend refuses the step (prep_missed_counts.installed).
 -- Existing rows are unchanged. No stock, purchase or accounting writes.
 -- Apply after 20261005_prep_observations.sql.
 BEGIN;

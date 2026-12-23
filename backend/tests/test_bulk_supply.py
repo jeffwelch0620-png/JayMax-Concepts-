@@ -480,6 +480,29 @@ class BulkFlowCountTests(BulkSupplyDatabaseTests):
             before = await pinned(); await self.sql('20261223_count_missed_items.sql'); self.assertEqual(await pinned(), before)
         await self.save_missed(saved, body)
 
+    async def test_a_missed_item_says_when_bulk_was_sent_waits_or_came_in(self):
+        second, third, saved, body = await self.missed_fixture(); request = uuid4()
+        async def write(sql, *args):
+            async with self.pool.acquire() as c, c.transaction():
+                await c.execute('SET LOCAL session_replication_role = replica'); await c.execute(sql, *args)
+        async def step(action, quantity, handoff=None):
+            event = uuid4()
+            await write("INSERT INTO prep_inventory.bulk_events(id,request_id,action,store_id,handoff,note,actor,request_key,request_fingerprint) VALUES($1,$2,$3,'berts',$4,'x','tester',$5,$6)",
+                        event, request, action, handoff, uuid4(), b'\x01' * 32)
+            await write('INSERT INTO prep_inventory.bulk_event_lines(event_id,request_id,ordinal,base_quantity) VALUES($1,$2,1,$3)', event, request, D(quantity))
+        async def state():
+            items = {i['name']: (i['blocked'], bool(i['note'])) for i in (await self.read_missed(saved))['items']}
+            r = await self.catalog.post(self.missed_path(saved, '/preview'), json=self.missed_body(third)); self.assertEqual(r.status_code, 200, r.text)
+            return items['Second sauce'], items['Third sauce'], r.json()['bulkRequest']
+        await write("""INSERT INTO prep_inventory.bulk_requests(id,store_id,maker_store_id,run_date,kind,day_group,count_event_id,note,actor,review_snapshot,request_key,request_fingerprint)
+            VALUES($1,'berts','rudds',$2,'scheduled','weekend',$3,'x','tester','{}'::jsonb,$4,$5)""", request, date.fromisoformat(RUN), UUID(saved['id']), uuid4(), b'\x01' * 32)
+        await write("""INSERT INTO prep_inventory.bulk_request_lines(request_id,store_id,maker_store_id,ordinal,product_id,maker_product_id,base_unit,requested_base_quantity)
+            VALUES($1,'berts','rudds',1,$2,$2,$3,3)""", request, second['product'], self.p['base_unit'])
+        clear = (None, False)
+        self.assertEqual(await state(), (clear, clear, 'requested'))
+        await step('fulfill', '3', 'delivery'); self.assertEqual(await state(), ((None, True), clear, 'sent'))
+        await step('accept', '3'); self.assertEqual(await state(), (('more of it was checked in since the count', False), clear, 'sent'))
+
     async def layout(self, **zones):
         """Every Bert's item in the Walk-in, plus the given zones."""
         async with self.pool.acquire() as c:

@@ -53,8 +53,9 @@ async def saved_count(conn, store, event_id):
     if today > old['business_date'] + timedelta(days=1):
         raise HTTPException(409, "Only last night's count can be added to. Count the item tonight.")
     if await conn.fetchval("SELECT to_regclass('prep_inventory.opening_decisions') IS NOT NULL") and await conn.fetchval('''SELECT EXISTS(SELECT 1
-            FROM prep_inventory.batch_events b JOIN prep_inventory.opening_decisions d ON d.id=b.opening_decision_id WHERE d.count_id=$1 AND prep_inventory.lot_used(b.id)>0)''', event_id):
-        raise HTTPException(409, 'This count is the opening count and stock from it was already used. Count the item tonight.')
+            FROM prep_inventory.opening_decisions d WHERE d.count_id=$1 AND d.kind='initial' AND NOT EXISTS(SELECT 1 FROM prep_inventory.opening_decisions n WHERE n.predecessor_id=d.id))''', event_id):
+        # Production follows the reviewed opening count, so replacing it would stop the next entry.
+        raise HTTPException(409, "This is the store's opening count, so nothing can be added to it. Count the item tonight.")
     return old
 
 

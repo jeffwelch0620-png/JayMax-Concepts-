@@ -168,3 +168,17 @@ test("an item the closer couldn't count can be counted from its line, and what i
   api.bulkPrepSheet.mockResolvedValue(after); await press("Save to last night's count"); await press("Done");
   expect(line("rudds:pork-r").querySelector('[data-testid="to-make"]').textContent).toBe("2"); expect(line("rudds:pork-r").textContent).not.toContain("Count it now"); expect(typed()).toBe("2.5");
 });
+
+test("after counting a missed item, a failed read keeps the sheet and a resent request starts it over", async () => {
+  api.missedCount.mockResolvedValue({ event_id: "count-1", track: "bulk", items: [], products: [], profiles: [], zoneLayout: null });
+  const data = id => { const d = sheet([mac, lost], [sauce], { id, status: "requested" }); d.sections[0].count = { id: "count-1" }; return d; };
+  api.bulkPrepSheet.mockResolvedValue(data("req-1")); await act(async () => root.render(<BulkPrepSheetNew rid="rudds" initialDay="2026-12-22" />));
+  const typed = name => container.querySelector(`[aria-label="Made ${name}"]`).value;
+  await press("Less Made Mac sauce for Rudd's"); await press("Less Made Pizza sauce for Bert's");
+  expect([typed("Mac sauce for Rudd's"), typed("Pizza sauce for Bert's")]).toEqual(["2.5", "1.5"]);
+  api.bulkPrepSheet.mockRejectedValueOnce(new Error("Network Error"));
+  await press("Count Pork, pulled now"); await press("Go back");
+  expect(has("Couldn't read the amounts again")).toBe(true); expect(typed("Pizza sauce for Bert's")).toBe("1.5");
+  api.bulkPrepSheet.mockResolvedValue(data("req-2")); await press("Try again");
+  expect(has("Couldn't read the amounts again")).toBe(false); expect(typed("Pizza sauce for Bert's")).toBe("2");
+});

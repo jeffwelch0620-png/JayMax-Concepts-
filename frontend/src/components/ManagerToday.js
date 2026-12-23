@@ -79,7 +79,7 @@ export function ManagerToday({ rid, user, onOpenPrep, readApi = api }) {
   const act = a => canCount(a) ? setCounting({ rid, event: a.event }) : a.type === "receive" ? incoming.current?.scrollIntoView?.({ block: "start" }) : onOpenPrep?.({ rid, day, track: a.track, ...(a.sub ? { sub: a.sub } : {}) });
   const label = { receive: "Check it in", not_counted: "Open the count", flow_missing: "Open the count", not_requested: "Send it", waiting_request: "Open the Bulk sheet", blocked: "Open Bulk", no_list: "Open Prep", not_released: "Open Prep", accept: "Open the reports", check: "Take a look", short: "See the prep" };
   const summary = waiting.length ? "Checking…" : actions.length ? `${actions.length} ${actions.length === 1 ? "thing needs" : "things need"} you` : failed.length ? "Not everything could be checked" : "Nothing needs you";
-  if (counting?.rid === rid) return <CountMissed rid={rid} eventId={counting.event} maker={maker ? storeName(maker) : null} onClose={saved => { setCounting(null); if (saved) refresh(); }} />;
+  if (counting?.rid === rid) return <CountMissed rid={rid} eventId={counting.event} maker={maker ? storeName(maker) : null} onClose={() => { setCounting(null); refresh(); }} />;
   return <div className="space-y-4" data-testid="manager-today">
     <div className="flex flex-wrap justify-between items-end gap-3"><div><h1 className="font-display text-3xl font-bold text-jm-ink-strong">{RESTAURANTS.find(r => r.id === rid)?.short || "Store"} today</h1>
         <p role="status" className={`text-lg font-semibold ${actions.length || failed.length ? "text-jm-warn" : waiting.length ? "text-jm-ink-2" : "text-jm-ok"}`} data-testid="today-summary">{summary}</p></div>

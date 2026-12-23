@@ -92,18 +92,23 @@ function Line({ l, saved, value, onValue, reason, onReason, onDone, onCount, bus
 }
 
 export function BulkPrepSheetNew({ rid, initialDay }) {
-  const [day, setDay] = useState(() => initialDay || nextRunDate()), [data, setData] = useState(null), [progress, setProgress] = useState(null), [error, setError] = useState(""), [epoch, setEpoch] = useState(0), [counting, setCounting] = useState(null);
+  const [day, setDay] = useState(() => initialDay || nextRunDate()), [data, setData] = useState(null), [progress, setProgress] = useState(null), [error, setError] = useState(""), [epoch, setEpoch] = useState(0), [counting, setCounting] = useState(null), [stale, setStale] = useState(false);
   useEffect(() => {
-    let live = true; setError(""); setData(null); setProgress(null);
+    let live = true; setError(""); setData(null); setProgress(null); setStale(false);
     Promise.all([api.bulkPrepSheet(rid, day), Promise.resolve().then(() => api.prepProgress(rid, day, "bulk")).catch(() => ({ failed: true }))])
       .then(([sheet, made]) => { if (live) { setProgress(made); setData(sheet); } }).catch(e => live && setError(detail(e)));
     return () => { live = false; };
   }, [rid, day, epoch]);
-  // After a missed item is counted the sheet's amounts are read again in place, so what is typed on it stays.
-  const reread = () => api.bulkPrepSheet(rid, day).then(d => setData(was => was && was.run_date === d.run_date && was.store_id === d.store_id ? d : was)).catch(() => setEpoch(n => n + 1));
+  // After a missed item is counted the sheet's amounts are read again in place, so what is typed on it stays. The
+  // other store's lines belong to one request; when that was sent again meanwhile, the sheet starts over.
+  const requestId = d => d.sections.find(s => s.kind === "made_for")?.request?.id;
+  const reread = () => { setStale(false); api.bulkPrepSheet(rid, day).then(d => {
+    if (data && requestId(data) && requestId(data) !== requestId(d)) setEpoch(n => n + 1);
+    else setData(was => was && was.run_date === d.run_date && was.store_id === d.store_id ? d : was);
+  }).catch(() => setStale(true)); };
   // The sheet stays underneath while a missed item is counted.
   return <>
-   {counting && <CountMissed rid={rid} eventId={counting} onClose={saved => { setCounting(null); if (saved) reread(); }} />}
+   {counting && <CountMissed rid={rid} eventId={counting} onClose={() => { setCounting(null); reread(); }} />}
    <div className="space-y-4" data-testid="bulk-sheet-new" hidden={!!counting}>
     <div className="flex flex-wrap justify-between items-end gap-3">
       <div><h3 className="font-display text-3xl font-bold text-jm-ink-strong">Bulk prep sheet</h3><p className="text-base text-jm-ink-2" aria-label="Bulk par group">{bulkDayGroupLabel(day)}</p></div>
@@ -112,6 +117,8 @@ export function BulkPrepSheetNew({ rid, initialDay }) {
     </div>
     {error && <p role="alert" className={`${card} p-4 text-base font-semibold text-jm-bad`}>{error}</p>}
     {!data && !error && <p role="status">Loading the Bulk prep sheet…</p>}
+    {stale && data && <div role="alert" className="rounded-xl bg-jm-warn-soft text-jm-warn font-semibold p-3 flex flex-wrap justify-between items-center gap-3"><span>Couldn't read the amounts again, so the item you just counted may still show as not counted. What you typed is still here.</span>
+      <button type="button" className={alt} onClick={reread}>Try again</button></div>}
     {data && <Sheet key={`${day}:${epoch}`} rid={rid} day={day} data={data} progress={progress} onSent={() => setEpoch(n => n + 1)} onCount={day === todayISO() ? setCounting : null} />}
     {data && <PrintablePrepSheet data={data} />}
    </div>
