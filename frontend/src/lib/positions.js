@@ -28,6 +28,9 @@ export const POSITIONS = [
 ];
 export const positionLabel = code => POSITIONS.find(p => p.code === code)?.label || code;
 export const positionRole = code => POSITIONS.find(p => p.code === code)?.role;
+// Who may hold more than one store besides owners (positions.py store_limit): the Prep Manager runs Bulk for both
+// kitchens, and a read-only login reads them all. Every other manager and staff login has one store (Jeff 2026-12-22).
+export const manyStores = (position, role) => position === "BPM" || (POSITIONS.find(p => p.code === position)?.role || role) === "readonly";
 export const POSITION_GROUPS = [...new Set(POSITIONS.map(p => p.group))];
 // Analytics is for the General Manager and above and the read-only Auditor (positions.py see_analytics,
 // Jeff 2026-11-06 and 2026-11-19); a login

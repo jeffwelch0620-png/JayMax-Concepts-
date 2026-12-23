@@ -217,7 +217,7 @@ export function SetupTab({ items, revision = 0, persistItems, areas, persistArea
         {sharedProduct && <p>This product is shared across locations. Product and pack changes require shared catalog review; location flags, pars and supplier prices remain editable.</p>}
         <div className="flex justify-between items-center mb-4 flex-wrap gap-2">
           <SectionLabel className="mb-0">{editingCN ? `Editing ${editingCN}` : "New Item"}</SectionLabel>
-          <Pill testId="control-number-preview" color="var(--jm-accent)" bg="rgba(249,115,22,0.12)">Control #: {previewCN || "—"}</Pill>
+          <Pill testId="control-number-preview" color="var(--jm-accent)" bg="var(--jm-brand-soft)">Control #: {previewCN || "—"}</Pill>
         </div>
         <div className="grid gap-3 mb-4" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))" }}>
           <Field label="Item Name"><input data-testid="item-name-input" className={inpCls} disabled={sharedProduct} value={form.name} onChange={(e) => update("name", e.target.value)} placeholder="e.g. Ground Beef 80/20" /></Field>
@@ -277,7 +277,7 @@ export function SetupTab({ items, revision = 0, persistItems, areas, persistArea
           {form.vendorSkus.map((v, idx) => (
             <div key={v.id} className="flex gap-2 flex-wrap items-end p-2.5 bg-jm-field rounded-lg border border-jm-line" data-testid={`vendor-sku-row-${idx}`}>
               <button type="button" title="Set preferred" data-testid={`vendor-preferred-${idx}`} onClick={() => setPreferred(v.id)} className="pb-2 text-amber-400 hover:scale-110 transition">
-                <Star size={18} fill={v.preferred ? "#EAB308" : "none"} />
+                <Star size={18} fill={v.preferred ? "var(--jm-warn)" : "none"} />
               </button>
               <Field label="Vendor"><select className={inpCls} disabled={sharedProduct} value={v.vendor} onChange={(e) => updateVendorRow(v.id, "vendor", e.target.value)}>{VENDORS.map((ve) => <option key={ve} value={ve}>{ve}</option>)}</select></Field>
               <Field label="Vendor SKU"><input className={`${inpCls} w-28`} disabled={sharedProduct} value={v.vendorSku} onChange={(e) => updateVendorRow(v.id, "vendorSku", e.target.value)} placeholder="—" /></Field>
@@ -312,7 +312,7 @@ export function SetupTab({ items, revision = 0, persistItems, areas, persistArea
       <div className={`${cardCls} p-4 mb-6`}>
         <SectionLabel>Storage Areas</SectionLabel>
         <div className="flex gap-2 flex-wrap items-end">
-          {areas.map((a) => <Pill key={a.name} color="#94A3B8" bg="#1E293B">{a.prefix ? `${a.prefix} — ${a.name}` : a.name}</Pill>)}
+          {areas.map((a) => <Pill key={a.name} color="var(--jm-mid)" bg="var(--jm-surface-3)">{a.prefix ? `${a.prefix} — ${a.name}` : a.name}</Pill>)}
           <input className={`${inpCls} w-40`} placeholder="New area name" value={newArea.name} onChange={(e) => setNewArea((s) => ({ ...s, name: e.target.value }))} data-testid="new-area-name" />
           <input className={`${inpCls} w-20`} placeholder="Prefix" maxLength={3} value={newArea.prefix} onChange={(e) => setNewArea((s) => ({ ...s, prefix: e.target.value }))} data-testid="new-area-prefix" />
           <button className={btnGhost} onClick={addArea} data-testid="add-area-button"><Plus size={14} /> Add Area</button>
@@ -338,7 +338,7 @@ export function SetupTab({ items, revision = 0, persistItems, areas, persistArea
         <>
         {reviewCount > 0 && (
           <div className="flex items-center gap-3 mb-3" data-testid="review-filter-bar">
-            <Pill color="#F59E0B" bg="rgba(245,158,11,0.12)">{reviewCount} imported items need review</Pill>
+            <Pill color="var(--jm-warn)" bg="var(--jm-warn-soft)">{reviewCount} imported items need review</Pill>
             <label className="text-[13px] flex items-center gap-1.5 text-slate-400">
               <input type="checkbox" data-testid="review-only-toggle" checked={reviewOnly} onChange={(e) => setReviewOnly(e.target.checked)} /> Needs review only
             </label>
@@ -357,14 +357,14 @@ export function SetupTab({ items, revision = 0, persistItems, areas, persistArea
                     <tr key={it.controlNumber} data-testid={`setup-item-row-${it.controlNumber}`}>
                       <td className="font-bold" style={{ color: "var(--jm-accent)" }}>{it.controlNumber}</td>
                       <td className="font-semibold text-slate-200">
-                        {it.name} {it.needsReview && <Pill testId={`review-pill-${it.controlNumber}`} color="#F59E0B" bg="rgba(245,158,11,0.12)">REVIEW</Pill>}
+                        {it.name} {it.needsReview && <Pill testId={`review-pill-${it.controlNumber}`} color="var(--jm-warn)" bg="var(--jm-warn-soft)">REVIEW</Pill>}
                       </td>
                       <td>{(it.vendorSkus || []).map((v) => v.vendor).join(", ")}</td>
                       <td className="num" data-testid={`setup-cost-${it.controlNumber}`} title={planningCost.issues.join("; ")}>
                         {fmtPlanningCost(planningCost.cost)}
-                        {d.needsPortion && <Pill testId={`needs-portion-${it.controlNumber}`} color="#F59E0B" bg="rgba(245,158,11,0.12)">NO PORTION DATA</Pill>}
+                        {d.needsPortion && <Pill testId={`needs-portion-${it.controlNumber}`} color="var(--jm-warn)" bg="var(--jm-warn-soft)">NO PORTION DATA</Pill>}
                       </td>
-                      <td>{isCountActive(it) ? <Pill color="#10B981" bg="rgba(16,185,129,0.12)">Y</Pill> : <Pill color="#64748B" bg="#1E293B">N</Pill>}</td>
+                      <td>{isCountActive(it) ? <Pill color="var(--jm-ok)" bg="var(--jm-ok-soft)">Y</Pill> : <Pill color="var(--jm-ink-3)" bg="var(--jm-surface-3)">N</Pill>}</td>
                       <td>
                         <div className="flex gap-1.5">
                           <button className={btnGhost} data-testid={`edit-item-${it.controlNumber}`} onClick={() => startEdit(it)}>Edit</button>

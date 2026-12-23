@@ -1,0 +1,32 @@
+import { landingPage, MENU, menuFor, menuPages, RETIRED, SETUP } from "./menu";
+import { visibleTabs } from "./visibleTabs";
+
+// Every page id App.js can open in a store.
+const TABS = ["dashboard", "managerOverview", "managerHandoff", "analytics", "prep", "counts", "setup", "invoices", "order", "purchaseOrders", "menu", "costing",
+  "recipeCards", "sales", "adjustments", "history", "scheduling", "team"].map(id => ({ id }));
+const on = { analyticsEnabled: true, managerHandoffEnabled: true };
+const pages = user => menuPages(user, visibleTabs(TABS, user, on));
+const shape = user => { const m = menuFor(pages(user)); return { tabs: m.tabs.map(t => t.label), setup: m.setup.map(p => p.label) }; };
+
+test("an owner gets five tabs and Setup, and every page is on the menu once or named as retired", () => {
+  expect(shape({ role: "owner" })).toEqual({ tabs: ["Today", "Prep", "Counts", "Buying", "Reports"], setup: ["Items and pars", "Recipes and costs", "Menu items", "Recipe cards", "Staff and PINs", "Logins"] });
+  const listed = [...MENU.flatMap(t => t.pages), ...SETUP].map(p => p.id);
+  expect(new Set(listed).size).toBe(listed.length);
+  expect([...listed.filter(id => id !== "logins"), ...RETIRED].sort()).toEqual(TABS.map(t => t.id).sort());
+});
+
+test("every store manager gets Today, Prep and Counts, and nothing under Setup", () => {
+  for (const position of ["GM", "KM", "FOHM", "BPM", "SL-BOH", "SL-FOH", undefined])
+    expect(shape({ role: "manager", position })).toEqual({ tabs: ["Today", "Prep", "Counts"], setup: [] });
+  expect(landingPage(pages({ role: "manager", position: "GM" }))).toBe("managerOverview");
+});
+
+test("only an owner gets the Logins page", () => {
+  for (const user of [{ role: "manager", position: "GM" }, { role: "staff" }, { role: "readonly", position: "AUD" }]) expect(pages(user)).not.toContain("logins");
+});
+
+test("staff land on Prep, and a read-only login on the food cost report", () => {
+  expect(landingPage(pages({ role: "staff" }))).toBe("prep"); expect(pages({ role: "staff" })).not.toContain("dashboard");
+  expect(landingPage(pages({ role: "readonly", position: "AUD" }))).toBe("dashboard");
+  expect(shape({ role: "readonly", position: "AUD" }).tabs).toEqual(["Buying", "Reports"]);
+});

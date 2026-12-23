@@ -16,7 +16,7 @@ const ROLES = [
 // restaurant's PIN, staff claim a name from this list for task attribution.
 // Roster roles confer no authentication or management authority. Managers and
 // owners use a personal collaboration login through LoginsPanel/Login.
-export function StaffTab({ rid, showToast }) {
+export function StaffTab({ rid, showToast, showLogins = true }) {
   const [members, setMembers] = useState(null);
   const [name, setName] = useState("");
   const [role, setRole] = useState("cook");
@@ -60,7 +60,7 @@ export function StaffTab({ rid, showToast }) {
   return (
     <div className="fade-slide-in" data-testid="staff-tab">
       <PageTitle>Staff</PageTitle>
-      {api.currentSession()?.user?.role === "owner" && <LoginsPanel showToast={showToast} />}
+      {showLogins && api.currentSession()?.user?.role === "owner" && <LoginsPanel showToast={showToast} />}
       {api.isPostgres && <StaffSignInPanel rid={rid} showToast={showToast} rosterKey={members} />}
       <div className="font-display font-bold text-slate-100 mb-1">{api.staffPersonalLoginEnabled ? "Roster" : "PIN Roster"}</div>
       <div className="text-xs text-slate-500 -mt-2 mb-5">
@@ -99,7 +99,7 @@ export function StaffTab({ rid, showToast }) {
                 <div className="flex items-center gap-2 flex-1">
                   <Users size={15} className="text-slate-500" />
                   <div className="font-bold text-slate-100 text-sm">{m.name}</div>
-                  {!m.active && <Pill color="#94A3B8" bg="rgba(148,163,184,0.12)">Inactive</Pill>}
+                  {!m.active && <Pill color="var(--jm-mid)" bg="var(--jm-mid-soft)">Inactive</Pill>}
                 </div>
                 <select className={inpCls} style={{ width: 160 }} data-testid={`staff-member-role-${m.id}`}
                   value={m.role} onChange={(e) => changeRole(m, e.target.value)}>

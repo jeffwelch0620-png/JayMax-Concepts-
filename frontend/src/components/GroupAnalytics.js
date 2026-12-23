@@ -6,17 +6,17 @@ import { cardCls, SectionLabel } from "./common";
 // M6 dashboard tiles (Jeff 2026-11-13): the owner's Group Overview shows each store's last 7 full days
 // from the same figures as its Analytics tab. Read-only; nothing here changes food or stock records.
 const RID = { berts: "berts", rudds: "rudds", papa: "papa_leonis" };
-const money = v => `$${Number(v || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
+export const money = v => `$${Number(v || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
 const num = v => Number(v || 0).toLocaleString(undefined, { maximumFractionDigits: 2 });
 const plural = (n, word) => `${num(n)} ${word}${Number(n) === 1 ? "" : "s"}`;
 
-function change(s) {
+export function change(s) {
   if (s.before_net_sales === null || !Number(s.before_net_sales)) return "No complete stretch before to compare";
   const pct = Math.round((Number(s.net_sales) - Number(s.before_net_sales)) / Number(s.before_net_sales) * 100);
   return `${pct > 0 ? "+" : ""}${pct}% against the ${s.compared_days} days before`;
 }
 
-function toast(s) {
+export function toast(s) {
   if (s.stale) return [`Toast sync is behind (newest day ${s.latest_day || "none"})`, true];
   if (s.missing_days) return [`${plural(s.missing_days, "day")} not arrived from Toast`, true];
   if (s.needs_review) return [`${plural(s.needs_review, "day")} need review`, true];

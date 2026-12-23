@@ -244,7 +244,7 @@ export function CostingTab({ items, dishes, revision = 0, loadLatest, persist, s
                     const s = recipeCostSummary(r, items, normalizedRecipes);
                     return (
                       <tr key={r.id} data-testid={`recipe-row-${r.id}`}>
-                        <td>{r.recipeType === "prep" ? <Pill color="#EAB308" bg="rgba(234,179,8,0.12)">PREP</Pill> : <Pill color="#10B981" bg="rgba(16,185,129,0.12)">MENU</Pill>}</td>
+                        <td>{r.recipeType === "prep" ? <Pill color="var(--jm-warn)" bg="var(--jm-warn-soft)">PREP</Pill> : <Pill color="var(--jm-ok)" bg="var(--jm-ok-soft)">MENU</Pill>}</td>
                         <td>{r.menuCode || "—"}</td>
                         <td className="font-semibold text-slate-200">{r.name}</td>
                         <td className="num">{r.recipeType === "prep" ? `${num(r.yieldQty, 2)} ${r.yieldUOM || "Unknown unit"}` : fmtPlanningCost(r.price)}</td>

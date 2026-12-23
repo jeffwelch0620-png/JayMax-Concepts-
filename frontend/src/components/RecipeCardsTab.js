@@ -49,9 +49,9 @@ export function RecipeCardsTab({ items, dishes }) {
           <div className="px-6 py-4 flex justify-between gap-4 flex-wrap print-muted" style={{ background: "var(--jm-accent)" }}>
             <div>
               <div className="font-display text-2xl font-bold text-jm-on-accent">{selected.name}</div>
-              <div className="text-xs mt-1 text-[#0B0F17]/70 font-semibold">{selected.recipeType === "prep" ? "PREP / PRODUCTION RECIPE" : `MENU RECIPE${selected.menuCode ? ` • ${selected.menuCode}` : ""}`}</div>
+              <div className="text-xs mt-1 text-jm-on-accent opacity-80 font-semibold">{selected.recipeType === "prep" ? "PREP / PRODUCTION RECIPE" : `MENU RECIPE${selected.menuCode ? ` • ${selected.menuCode}` : ""}`}</div>
             </div>
-            <div className="text-right"><div className="text-[11px] text-[#0B0F17]/70 font-bold">BATCH SCALE</div><div className="text-[22px] font-extrabold num text-jm-on-accent">{num(safeScale, 2)}×</div></div>
+            <div className="text-right"><div className="text-[11px] text-jm-on-accent opacity-80 font-bold">BATCH SCALE</div><div className="text-[22px] font-extrabold num text-jm-on-accent">{num(safeScale, 2)}×</div></div>
           </div>
           <div className="p-6">
             {!summary.complete && <div role="status" className="text-amber-300 mb-3">Planning cost is incomplete: {summary.issues.join("; ")}</div>}

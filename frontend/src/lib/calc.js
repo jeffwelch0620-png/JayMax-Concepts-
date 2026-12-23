@@ -182,7 +182,7 @@ export function itemDerived(item) {
   return { portionsPerUnit, costPerPortion, mismatch, needsPortion, rangeUnavailable, priceMissing, preferred: pref, price, pack };
 }
 
-export const STATUS_COLORS = { out: "#EF4444", critical: "#EF4444", low: "#F59E0B", ok: "#10B981" };
+export const STATUS_COLORS = { out: "var(--jm-bad)", critical: "var(--jm-bad)", low: "var(--jm-warn)", ok: "var(--jm-ok)" };
 export function statusOf(item) {
   const stock = Number(item.currentStock) || 0, par = Number(item.par) || 0;
   if (stock <= 0) return { key: "out", label: "Out", color: STATUS_COLORS.out };

@@ -30,12 +30,16 @@ import { ManagersPage } from "./components/ManagersPage";
 import { ManagerHandoffTab } from "./components/ManagerHandoffTab";
 import { AnalyticsTab } from "./components/AnalyticsTab";
 import { canSeeAnalytics } from "./lib/positions";
-import { groupTabs, visibleTabs as tabsFor } from "./lib/visibleTabs";
-import { newScreensOn, SCREENS_CHANGED_EVENT } from "./lib/newScreens";
+import { visibleTabs as tabsFor } from "./lib/visibleTabs";
+import { landingPage, menuFor, menuPages } from "./lib/menu";
+import { chooseOldScreens, newScreensOn, SCREENS_CHANGED_EVENT } from "./lib/newScreens";
 import { overviewContext } from "./lib/managerOverview";
 import { SchedulingTab } from "./components/SchedulingTab";
 import { StaffTab } from "./components/StaffTab";
 import { OwnerDashboard } from "./components/OwnerDashboard";
+import { OwnershipHome } from "./components/OwnershipHome";
+import { AppShell } from "./components/AppShell";
+import { LoginsPanel } from "./components/LoginsPanel";
 import { AiAssistant } from "./components/AiAssistant";
 import { StaffSheet } from "./components/StaffSheet";
 import { Login } from "./components/Login";
@@ -74,9 +78,9 @@ export default function App() {
   }, []);
   const [loc, setLoc] = useState(() => api.currentSession()?.user?.role === "owner" ? "owner" : (api.currentSession()?.user?.locations || [])[0] || "berts");
   const [activeTab, setActiveTab] = useState(null);   // null: nothing picked yet, so the login's first tab
-  const [newLook, setNewLook] = useState(newScreensOn), [backOpen, setBackOpen] = useState(false), shownTab = useRef(null);
+  const [newLook, setNewLook] = useState(newScreensOn), shownTab = useRef(null);
   useEffect(() => {
-    // The page on screen stays put; only the row of tabs around it changes.
+    // The page on screen stays put; only the menu around it changes.
     const follow = () => { setNewLook(newScreensOn()); setActiveTab(shownTab.current); };
     window.addEventListener(SCREENS_CHANGED_EVENT, follow);
     return () => window.removeEventListener(SCREENS_CHANGED_EVENT, follow);
@@ -105,9 +109,10 @@ export default function App() {
   const accessibleRestaurants = RESTAURANTS.filter((r) => session?.user?.role === "owner" || session?.user?.locations?.includes(r.id));
   const visibleTabs = tabsFor(TABS, session?.user, { analyticsEnabled: api.analyticsEnabled, managerHandoffEnabled: api.managerHandoffEnabled });
   // A tab this login does not see (the default Dashboard for a General Manager in the trial) opens its first tab instead.
-  const { main: mainTabs, back: backTabs } = groupTabs(visibleTabs, session?.user, newLook);
-  const tab = visibleTabs.some(t => t.id === activeTab) ? activeTab : (mainTabs[0] || visibleTabs[0])?.id;
-  const inBack = backTabs.some(t => t.id === tab), backShown = backOpen || inBack;
+  // The new menu has its own list of pages for each login, and lands on the store dashboard.
+  const pages = newLook ? menuPages(session?.user, visibleTabs) : null;
+  const tab = newLook ? (pages.includes(activeTab) ? activeTab : landingPage(pages))
+    : visibleTabs.some(t => t.id === activeTab) ? activeTab : visibleTabs[0]?.id;
   shownTab.current = tab || null;
 
   useEffect(() => {
@@ -195,6 +200,72 @@ export default function App() {
       ? <StaffSheet drafts={drafts.current} onClose={() => { setLoginNotice(""); setStaffOpen(false); }} onPersonalLogin={() => { setStaffOpen(false); setLoginNotice("Manager and owner access requires your personal account."); }} />
       : <Login onLogin={(sess) => { setLoginNotice(""); setSession(sess); }} onOpenStaff={() => { setLoginNotice(""); setStaffOpen(true); }} notice={loginNotice} />;   // the notice was for the email form; the next person starts fresh
   }
+  const stores = session.user.role === "owner" ? [OWNER, ...RESTAURANTS] : accessibleRestaurants;
+  const openPage = id => { setPrepFocus(null); setHandoffFocus(null); setActiveTab(id); };
+  const content = newLook && tab === "logins" && session.user.role === "owner" ? (
+          <LoginsPanel showToast={showToast} />
+        ) : isOwner ? (
+          newLook ? <OwnershipHome onOpenLocation={(id) => setLoc(id)} onOpenOrder={openOrder} />
+            : <OwnerDashboard onOpenLocation={(id) => setLoc(id)} onOpenOrder={openOrder} />
+        ) : tab === "managerOverview" && ["owner", "manager"].includes(session?.user?.role) ? (
+          <ManagersPage key={`${session.user.id}:${loc}`} rid={loc} user={session.user} framed={newLook}
+            onOpenHandoff={selection => {
+              if (!api.managerHandoffEnabled || selection.rid !== loc || !overviewContext(loc, selection.day, selection.track, session.user)) return;
+              setHandoffFocus(selection); setActiveTab("managerHandoff");
+            }}
+            onOpenCounts={() => { if (api.actualInventoryEnabled) setActiveTab("counts"); }}
+            onOpenPrep={selection => {
+              // Prep progress opens a Prep subtab (list, acceptance queue, Bulk prep sheet), which needs the dated prep workflow.
+              if (!(selection.sub ? api.prepDayTasksEnabled : api.prepExecutionEnabled) || selection.rid !== loc || !overviewContext(loc, selection.day, selection.track, session.user)) return;
+              setPrepFocus(selection); setActiveTab("prep");
+            }}/>
+        ) : tab === "analytics" && api.analyticsEnabled && canSeeAnalytics(session?.user) ? (
+          <AnalyticsTab key={`${session.user.id}:${loc}`} rid={loc} />
+        ) : tab === "managerHandoff" && api.managerHandoffEnabled && ["owner", "manager"].includes(session?.user?.role) ? (
+          <ManagerHandoffTab key={`${session.user.id}:${loc}:${handoffFocus?.day || "default"}:${handoffFocus?.track || "bulk"}`} rid={loc} user={session.user} initialContext={handoffFocus} drafts={drafts.current} showToast={showToast}/>
+        ) : !S ? (
+          <div className="text-slate-500 text-sm p-10 text-center" data-testid="loading-state">
+            {store.loadError ? <>
+              <p role="alert">{store.loadError}</p>
+              <p>Location data could not be loaded. If this test database has native inventory installed, ask the build administrator to check the matching application feature settings.</p>
+              <button className="mt-3 text-slate-200" onClick={store.refresh}>Retry loading location</button>
+            </> : <>Loading {current.name}…</>}
+          </div>
+        ) : (
+          <>
+            {tab === "dashboard" && (api.actualInventoryEnabled ? <ActualInventoryTab key={`${loc}:report`} restaurantId={loc} view="report" /> : nativeSharedState ? <p>Accounting reports are awaiting Actual Inventory setup and explicit physical count values. Purchases are reviewed in Invoice Master.</p> : <DashboardTab rid={loc} items={S.items} purchases={S.purchases} dishes={S.dishes} adjustments={S.adjustments} salesPeriod={S.salesPeriod} reportingPeriods={S.reportingPeriods} onOpenHistory={(cn) => { setHistoryFocusCN(cn); setActiveTab("history"); }} flaggedOnly={dashboardFlaggedOnly} setFlaggedOnly={setDashboardFlaggedOnly} />)}
+            {tab === "prep" && <PrepTab initialContext={prepFocus} showError={showError} drafts={drafts.current} key={`${loc}:${prepFocus?.day || "default"}:${prepFocus?.track || "daily"}:${prepFocus?.sub || "list"}`} rid={loc} items={S.items} dishes={S.dishes} persistDishes={persistDishes} prepStock={S.prepStock} prepLogs={S.prepLogs} prepReadStatus={S.prepReadStatus} prepCapabilities={S.prepCapabilities} applyPrepResult={applyPrepResult} salesPeriod={S.salesPeriod} showToast={showToast} />}
+            {tab === "counts" && (api.actualInventoryEnabled ? <ActualInventoryTab key={`${loc}:counts`} restaurantId={loc} /> : nativeSharedState ? <p>Physical counts are awaiting Actual Inventory setup. Legacy count entry is unavailable.</p> : <CountsTab key={loc} rid={loc} items={S.items} onCountsApplied={(next) => store.apply(p => ({ ...p, items: next }))} showToast={showToast} />)}
+            {tab === "setup" && <SetupTab actorId={session.user.id} revision={S.revision} onCatalogLinked={store.refresh} onVerifySupplier={selection => { setUnitReviewFocus({ ...selection, restaurantId: loc }); setActiveTab("invoices"); }} showError={showError} drafts={drafts.current} key={loc} items={S.items} persistItems={persistItems} areas={S.areas} persistAreas={persistAreas} showToast={showToast} rid={loc} />}
+            {tab === "invoices" && <InvoicesTab actorId={session.user.id} unitReviewFocus={unitReviewFocus?.restaurantId === loc ? unitReviewFocus : null} onUnitReviewSaved={store.refresh} showError={showError} drafts={drafts.current} key={`${session.user.id}:${loc}`} rid={loc} items={S.items} persistItems={persistItems} purchases={S.purchases} persistPurchases={persistPurchases} showToast={showToast} restaurantName={current.name} />}
+            {tab === "order" && <OrderTab key={loc} items={S.items} showToast={showToast} restaurantName={current.name} rid={loc} onCreatedPO={() => setActiveTab("purchaseOrders")} />}
+            {tab === "purchaseOrders" && <PurchaseOrdersTab key={loc} rid={loc} showToast={showToast} focusOrder={focusOrder} onInventoryChange={store.refresh} />}
+            {tab === "menu" && <MenuTab dishes={S.dishes} onAddNew={() => openCosting(null)} onOpenDish={(id) => openCosting(id)} />}
+            {tab === "costing" && <CostingTab revision={S.revision} loadLatest={store.refresh} rid={loc} showError={showError} drafts={drafts.current} key={loc} items={S.items} dishes={S.dishes} persist={persistDishes} showToast={showToast} focusDish={costingFocus} />}
+            {tab === "recipeCards" && <RecipeCardsTab items={S.items} dishes={S.dishes} />}
+            {tab === "sales" && <SalesTrackingTab revision={S.revision} rid={loc} showError={showError} drafts={drafts.current} key={loc} actualMode={nativeSharedState} items={S.items} dishes={S.dishes} purchases={S.purchases} adjustments={S.adjustments} salesPeriod={S.salesPeriod} persist={persistSalesPeriod} loadLatestSales={loadLatestSales} reportingPeriods={S.reportingPeriods} persistReportingPeriods={persistReportingPeriods} showToast={showToast} />}
+            {tab === "adjustments" && <AdjustmentsTab readOnly={retainedAdjustments(S)} rid={loc} showError={showError} drafts={drafts.current} key={loc} items={S.items} adjustments={S.adjustments} persist={persistAdjustments} showToast={showToast} />}
+            {tab === "history" && (api.nativePurchasesEnabled ? <NativePurchaseHistory key={loc} restaurantId={loc} onOpenInvoices={() => setActiveTab("invoices")} /> : nativeSharedState ? <p>Received purchase history is awaiting setup. Review purchases in Invoice Master.</p> : <HistoryTab items={S.items} purchases={S.purchases} focusControlNumber={historyFocusCN} />)}
+            {tab === "scheduling" && <SchedulingTab key={loc} rid={loc} showToast={showToast} />}
+            {tab === "team" && <StaffTab key={loc} rid={loc} showToast={showToast} showLogins={!newLook} />}
+          </>
+        );
+  const overlays = <>
+      {staffOpen && <StaffSheet drafts={drafts.current} onClose={() => setStaffOpen(false)} onPersonalLogin={() => { setStaffOpen(false); setLoginNotice("Manager and owner access requires your personal account."); }} />}
+      <AiAssistant rid={aiRid || (isOwner ? "berts" : loc)} setRid={setAiRid} stores={accessibleRestaurants} open={aiOpen} onClose={() => setAiOpen(false)} />
+  </>;
+  // Logins belong to no one store, so they open from the Ownership dashboard too.
+  if (newLook) return (
+    <div data-jm-theme="light" data-jm-store={current.id} data-jm-page="light">
+      <Toaster position="bottom-center" theme="light" toastOptions={{ style: { background: "var(--jm-surface)", border: "1px solid var(--jm-line-strong)", color: "var(--jm-ink-strong)", fontSize: "16px" } }} />
+      <AppShell title={isOwner ? "All stores" : current.short} stores={stores} loc={loc} onStore={id => id === loc ? openPage(null) : setLoc(id)} email={session.user.email}
+        menu={isOwner ? { tabs: [], setup: menuFor(["logins"]).setup } : menuFor(pages)} home={isOwner ? { id: "home", label: "Ownership dashboard" } : null}
+        page={isOwner && tab !== "logins" ? "home" : tab} onPage={openPage} onRefresh={isOwner ? null : store.refresh}
+        canSetTablet={["owner", "manager"].includes(session.user.role)} onStaff={() => setStaffOpen(true)} onAsk={() => setAiOpen(true)}
+        onOldScreens={() => chooseOldScreens(true)} onSignOut={signOut}>{content}</AppShell>
+      {overlays}
+    </div>
+  );
   return (
     <div className="min-h-screen bg-jm-bg text-slate-100" style={{ "--jm-accent": storeMark(current.id), "--acc": "var(--jm-accent)" }}>
       <Toaster position="bottom-center" theme="dark" toastOptions={{ style: { background: "#161F30", border: "1px solid #28354A", color: "#F8FAFC" } }} />
@@ -264,84 +335,19 @@ export default function App() {
           </div>
           <button onClick={signOut} data-testid="sign-out" className="mt-2 text-xs text-slate-500 hover:text-white">Sign out ({session.user.email})</button>
 
-          {!isOwner && (() => {
-            const cls = active => `flex items-center gap-1.5 whitespace-nowrap px-3 py-2.5 text-xs font-semibold border-b-2 transition ${active ? "text-white" : "text-slate-500 border-transparent hover:text-slate-300"}`;
-            const mark = active => (active ? { borderBottomColor: "var(--jm-accent)" } : {});
-            const tabButton = back => t => {
-              const Icon = t.icon;
-              return (
-                <button
-                  key={t.id}
-                  onClick={() => { setPrepFocus(null); setHandoffFocus(null); setBackOpen(back); setActiveTab(t.id); }}
-                  data-testid={`nav-tab-${t.id}`}
-                  className={cls(tab === t.id)}
-                  style={mark(tab === t.id)}
-                >
-                  <Icon size={13} />{t.label}
-                </button>
-              );
-            };
-            return <>
-              <nav className="flex gap-0.5 mt-2 overflow-x-auto" data-testid="main-nav">
-                {mainTabs.map(tabButton(false))}
-                {!!backTabs.length && <button aria-expanded={backShown} onClick={() => setBackOpen(o => !o)} data-testid="nav-back-office" className={cls(inBack)} style={mark(inBack)}><Building2 size={13} />Back office</button>}
-              </nav>
-              {!!backTabs.length && backShown && <nav aria-label="Back office" className="flex flex-wrap gap-0.5 border-t border-jm-line" data-testid="back-office-nav">{backTabs.map(tabButton(true))}</nav>}
-            </>;
-          })()}
+          {!isOwner && <nav className="flex gap-0.5 mt-2 overflow-x-auto" data-testid="main-nav">
+            {visibleTabs.map(t => { const Icon = t.icon; return (
+              <button key={t.id} onClick={() => openPage(t.id)} data-testid={`nav-tab-${t.id}`} style={tab === t.id ? { borderBottomColor: "var(--jm-accent)" } : {}}
+                className={`flex items-center gap-1.5 whitespace-nowrap px-3 py-2.5 text-xs font-semibold border-b-2 transition ${tab === t.id ? "text-white" : "text-slate-500 border-transparent hover:text-slate-300"}`}>
+                <Icon size={13} />{t.label}
+              </button>); })}
+          </nav>}
         </div>
       </header>
 
-      <main className="max-w-[1280px] mx-auto px-4 sm:px-6 py-6 pb-20">
-        {isOwner ? (
-          <OwnerDashboard onOpenLocation={(id) => setLoc(id)} onOpenOrder={openOrder} />
-        ) : tab === "managerOverview" && ["owner", "manager"].includes(session?.user?.role) ? (
-          <ManagersPage key={`${session.user.id}:${loc}`} rid={loc} user={session.user}
-            onOpenHandoff={selection => {
-              if (!api.managerHandoffEnabled || selection.rid !== loc || !overviewContext(loc, selection.day, selection.track, session.user)) return;
-              setHandoffFocus(selection); setActiveTab("managerHandoff");
-            }}
-            onOpenCounts={() => { if (api.actualInventoryEnabled) setActiveTab("counts"); }}
-            onOpenPrep={selection => {
-              // Prep progress opens a Prep subtab (list, acceptance queue, Bulk prep sheet), which needs the dated prep workflow.
-              if (!(selection.sub ? api.prepDayTasksEnabled : api.prepExecutionEnabled) || selection.rid !== loc || !overviewContext(loc, selection.day, selection.track, session.user)) return;
-              setPrepFocus(selection); setActiveTab("prep");
-            }}/>
-        ) : tab === "analytics" && api.analyticsEnabled && canSeeAnalytics(session?.user) ? (
-          <AnalyticsTab key={`${session.user.id}:${loc}`} rid={loc} />
-        ) : tab === "managerHandoff" && api.managerHandoffEnabled && ["owner", "manager"].includes(session?.user?.role) ? (
-          <ManagerHandoffTab key={`${session.user.id}:${loc}:${handoffFocus?.day || "default"}:${handoffFocus?.track || "bulk"}`} rid={loc} user={session.user} initialContext={handoffFocus} drafts={drafts.current} showToast={showToast}/>
-        ) : !S ? (
-          <div className="text-slate-500 text-sm p-10 text-center" data-testid="loading-state">
-            {store.loadError ? <>
-              <p role="alert">{store.loadError}</p>
-              <p>Location data could not be loaded. If this test database has native inventory installed, ask the build administrator to check the matching application feature settings.</p>
-              <button className="mt-3 text-slate-200" onClick={store.refresh}>Retry loading location</button>
-            </> : <>Loading {current.name}…</>}
-          </div>
-        ) : (
-          <>
-            {tab === "dashboard" && (api.actualInventoryEnabled ? <ActualInventoryTab key={`${loc}:report`} restaurantId={loc} view="report" /> : nativeSharedState ? <p>Accounting reports are awaiting Actual Inventory setup and explicit physical count values. Purchases are reviewed in Invoice Master.</p> : <DashboardTab rid={loc} items={S.items} purchases={S.purchases} dishes={S.dishes} adjustments={S.adjustments} salesPeriod={S.salesPeriod} reportingPeriods={S.reportingPeriods} onOpenHistory={(cn) => { setHistoryFocusCN(cn); setActiveTab("history"); }} flaggedOnly={dashboardFlaggedOnly} setFlaggedOnly={setDashboardFlaggedOnly} />)}
-            {tab === "prep" && <PrepTab initialContext={prepFocus} showError={showError} drafts={drafts.current} key={`${loc}:${prepFocus?.day || "default"}:${prepFocus?.track || "daily"}:${prepFocus?.sub || "list"}`} rid={loc} items={S.items} dishes={S.dishes} persistDishes={persistDishes} prepStock={S.prepStock} prepLogs={S.prepLogs} prepReadStatus={S.prepReadStatus} prepCapabilities={S.prepCapabilities} applyPrepResult={applyPrepResult} salesPeriod={S.salesPeriod} showToast={showToast} />}
-            {tab === "counts" && (api.actualInventoryEnabled ? <ActualInventoryTab key={`${loc}:counts`} restaurantId={loc} /> : nativeSharedState ? <p>Physical counts are awaiting Actual Inventory setup. Legacy count entry is unavailable.</p> : <CountsTab key={loc} rid={loc} items={S.items} onCountsApplied={(next) => store.apply(p => ({ ...p, items: next }))} showToast={showToast} />)}
-            {tab === "setup" && <SetupTab actorId={session.user.id} revision={S.revision} onCatalogLinked={store.refresh} onVerifySupplier={selection => { setUnitReviewFocus({ ...selection, restaurantId: loc }); setActiveTab("invoices"); }} showError={showError} drafts={drafts.current} key={loc} items={S.items} persistItems={persistItems} areas={S.areas} persistAreas={persistAreas} showToast={showToast} rid={loc} />}
-            {tab === "invoices" && <InvoicesTab actorId={session.user.id} unitReviewFocus={unitReviewFocus?.restaurantId === loc ? unitReviewFocus : null} onUnitReviewSaved={store.refresh} showError={showError} drafts={drafts.current} key={`${session.user.id}:${loc}`} rid={loc} items={S.items} persistItems={persistItems} purchases={S.purchases} persistPurchases={persistPurchases} showToast={showToast} restaurantName={current.name} />}
-            {tab === "order" && <OrderTab key={loc} items={S.items} showToast={showToast} restaurantName={current.name} rid={loc} onCreatedPO={() => setActiveTab("purchaseOrders")} />}
-            {tab === "purchaseOrders" && <PurchaseOrdersTab key={loc} rid={loc} showToast={showToast} focusOrder={focusOrder} onInventoryChange={store.refresh} />}
-            {tab === "menu" && <MenuTab dishes={S.dishes} onAddNew={() => openCosting(null)} onOpenDish={(id) => openCosting(id)} />}
-            {tab === "costing" && <CostingTab revision={S.revision} loadLatest={store.refresh} rid={loc} showError={showError} drafts={drafts.current} key={loc} items={S.items} dishes={S.dishes} persist={persistDishes} showToast={showToast} focusDish={costingFocus} />}
-            {tab === "recipeCards" && <RecipeCardsTab items={S.items} dishes={S.dishes} />}
-            {tab === "sales" && <SalesTrackingTab revision={S.revision} rid={loc} showError={showError} drafts={drafts.current} key={loc} actualMode={nativeSharedState} items={S.items} dishes={S.dishes} purchases={S.purchases} adjustments={S.adjustments} salesPeriod={S.salesPeriod} persist={persistSalesPeriod} loadLatestSales={loadLatestSales} reportingPeriods={S.reportingPeriods} persistReportingPeriods={persistReportingPeriods} showToast={showToast} />}
-            {tab === "adjustments" && <AdjustmentsTab readOnly={retainedAdjustments(S)} rid={loc} showError={showError} drafts={drafts.current} key={loc} items={S.items} adjustments={S.adjustments} persist={persistAdjustments} showToast={showToast} />}
-            {tab === "history" && (api.nativePurchasesEnabled ? <NativePurchaseHistory key={loc} restaurantId={loc} onOpenInvoices={() => setActiveTab("invoices")} /> : nativeSharedState ? <p>Received purchase history is awaiting setup. Review purchases in Invoice Master.</p> : <HistoryTab items={S.items} purchases={S.purchases} focusControlNumber={historyFocusCN} />)}
-            {tab === "scheduling" && <SchedulingTab key={loc} rid={loc} showToast={showToast} />}
-            {tab === "team" && <StaffTab key={loc} rid={loc} showToast={showToast} />}
-          </>
-        )}
-      </main>
+      <main className="max-w-[1280px] mx-auto px-4 sm:px-6 py-6 pb-20">{content}</main>
 
-      {staffOpen && <StaffSheet drafts={drafts.current} onClose={() => setStaffOpen(false)} onPersonalLogin={() => { setStaffOpen(false); setLoginNotice("Manager and owner access requires your personal account."); }} />}
-      <AiAssistant rid={aiRid || (isOwner ? "berts" : loc)} setRid={setAiRid} open={aiOpen} onClose={() => setAiOpen(false)} />
+      {overlays}
     </div>
   );
 }

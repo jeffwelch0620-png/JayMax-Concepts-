@@ -918,6 +918,8 @@ def _access_for(position, role, locations):
             raise HTTPException(400, "Unknown position")
         role = positions.role_for(position)
     locations = sorted(RIDS) if role == "owner" else sorted(set(locations) & RIDS)
+    if len(locations) > 1 and not positions.many_stores(position, role):
+        raise HTTPException(400, "This login works at one store. Pick one.")
     return role, locations
 
 @api_router.post("/auth/users")

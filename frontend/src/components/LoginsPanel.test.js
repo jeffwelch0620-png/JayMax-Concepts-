@@ -83,3 +83,23 @@ test("one password reset at a time: the form locks while it saves", async () => 
   expect(byTest("login-reset-form-usr_a")).toBeNull();
   expect(byTest("login-reset-usr_b").disabled).toBe(false);
 });
+
+test("a store login takes one store: picking another replaces it", async () => {
+  api.listLogins.mockResolvedValue([]); api.createLogin.mockResolvedValue({});
+  await render(<LoginsPanel />);
+  await input(byTest("login-add-email"), "gm@example.invalid"); await input(byTest("login-add-password"), "invented-password-123");
+  await choose(byTest("login-add-position"), "GM");
+  expect(byTest("login-add-loc-berts").type).toBe("radio");
+  await click(byTest("login-add-loc-berts")); await click(byTest("login-add-loc-rudds")); await click(byTest("login-add-submit"));
+  expect(api.createLogin).toHaveBeenCalledWith(expect.objectContaining({ position: "GM", locations: ["rudds"] }));
+});
+
+test("a login that held two stores can't be saved as a one-store manager until one is picked", async () => {
+  api.listLogins.mockResolvedValue([{ id: "usr_2", email: "two@example.invalid", role: "manager", locations: ["berts", "rudds"], position: "BPM" }]);
+  api.setLoginAccess.mockResolvedValue({});
+  await render(<LoginsPanel />);
+  await click(byTest("login-edit-usr_2")); await choose(byTest("login-position-usr_2"), "KM"); await click(button("Save"));
+  expect(api.setLoginAccess).not.toHaveBeenCalled(); expect(byTest("login-access-usr_2").textContent).toContain("Pick the one store this login works at");
+  await click(byTest("login-stores-usr_2-berts")); await click(button("Save"));
+  expect(api.setLoginAccess).toHaveBeenCalledWith("usr_2", { position: "KM", locations: ["berts"] });
+});

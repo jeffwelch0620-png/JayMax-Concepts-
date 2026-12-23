@@ -46,11 +46,11 @@
 .ops-table { width: 100%; border-collapse: collapse; }
 .ops-table th {
   text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em;
-  color: #94A3B8; border-bottom: 1px solid #334155; padding: 8px 10px;
-  background: #1A2438; font-weight: 700; white-space: nowrap;
+  color: var(--jm-mid); border-bottom: 1px solid var(--jm-line-strong); padding: 8px 10px;
+  background: var(--jm-surface-2); font-weight: 700; white-space: nowrap;
 }
-.ops-table td { padding: 9px 10px; border-bottom: 1px solid #22304A; font-size: 13.5px; color: #CBD5E1; }
-.ops-table tbody tr:hover td { background: rgba(148, 163, 184, 0.05); }
+.ops-table td { padding: 9px 10px; border-bottom: 1px solid var(--jm-line-soft); font-size: 13.5px; color: var(--jm-ink-2); }
+.ops-table tbody tr:hover td { background: color-mix(in srgb, var(--jm-mid) 5%, transparent); }
 .ops-table tbody tr { transition: background 0.12s ease; }
 
 ::-webkit-scrollbar { width: 10px; height: 10px; }
