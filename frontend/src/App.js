@@ -216,7 +216,7 @@ export default function App() {
     if (selection.page) { openPage(selection.page); return; }
     if (!overviewContext(loc, selection.day, selection.track, session.user)) return;
     setHandoffFocus(null); setPrepFocus({ ...selection, rid: loc });
-    setActiveTab(selection.sub === "accept" ? "approvals" : selection.sub === "count" ? "prepMore" : selection.track === "bulk" ? "bulk" : "prep");
+    setActiveTab(selection.sub === "accept" ? "approvals" : ["count", "list"].includes(selection.sub) ? "prepMore" : selection.track === "bulk" ? "bulk" : "prep");
   };
   const content = newLook && tab === "logins" && session.user.role === "owner" ? (
           <LoginsPanel showToast={showToast} />

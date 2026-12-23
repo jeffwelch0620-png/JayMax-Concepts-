@@ -48,7 +48,7 @@ export function needsAction({ night, supply, progress = {} }) {
   const names = tracks => { const all = tracks.map(([t]) => partName(t)); return all.length > 1 ? `${all.slice(0, -1).join(", ")} and ${all[all.length - 1]}` : all[0]; };
   const noList = dated.filter(e => listed(e) && has(e[1].dated || {}, "no_plan")), held = dated.filter(([, p]) => has(p.dated || {}, "not_released"));
   if (noList.length) items.push({ id: "no_list", kind: "no_list", title: `No prep list yet for ${names(noList)}`, detail: "Make today's list so the kitchen can see it.", action: { type: "prep", track: noList[0][0] } });
-  if (held.length) items.push({ id: "not_released", kind: "not_released", title: `The ${names(held)} list isn't released`, detail: "The kitchen can't see it until you release it.", action: { type: "prep", track: held[0][0] } });
+  if (held.length) items.push({ id: "not_released", kind: "not_released", title: `The ${names(held)} list isn't released`, detail: "The kitchen can't see it until you release it.", action: { type: "prep", track: held[0][0], ...(held[0][0] === "bulk" ? { sub: "list" } : {}) } });
   for (const [track, p] of Object.entries(progress)) {
     const rows = [...(p?.dated?.items || []), ...(track === "bulk" && run?.run_day ? run.own?.lines || [] : [])];
     const wait = rows.filter(r => has(r, "waiting_acceptance"));

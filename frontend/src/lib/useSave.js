@@ -13,11 +13,19 @@ export function useSave(scope, kept) {
   const [busy, setBusy] = useState(""), [error, setError] = useState(null), key = id => `save:${scope}:${id}`;
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   // make: builds { body, ...what send needs }; send(attempt); good(answer, attempt): the server's answer is this save's.
-  async function run(id, make, send, good) {
+  // what: what this press means, for a save the server guards by revision. A kept request that meant something else is
+  // dropped: had it landed, the new one is refused and the page shows what was saved. Without it (recording a batch,
+  // which has no revision) the kept request is always the one sent.
+  async function run(id, make, send, good, what = null) {
     setBusy(id); setError(null);
     try {
       let a = store.get(key(id));
-      if (!a) { a = { key: crypto.randomUUID(), ...await make() }; store.set(key(id), a); }
+      if (a && what !== null && a.what !== what) { store.delete(key(id)); a = null; }
+      if (!a) {
+        const made = await make();
+        if (!live.current) return null;   // the page was left before anything was sent
+        a = { key: crypto.randomUUID(), ...made, what }; store.set(key(id), a);
+      }
       const r = await send(a);
       if (!good(r, a)) throw new Error(UNCONFIRMED);
       store.delete(key(id));
@@ -28,5 +36,5 @@ export function useSave(scope, kept) {
       return null;
     } finally { if (live.current) setBusy(""); }
   }
-  return { run, busy, error, clear: () => setError(null), waiting: id => store.get(key(id)) || null, isLive: () => live.current };
+  return { run, busy, error, clear: () => setError(null), waiting: id => store.get(key(id)) || null, forget: id => store.delete(key(id)), isLive: () => live.current };
 }

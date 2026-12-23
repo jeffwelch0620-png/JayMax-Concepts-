@@ -28,6 +28,8 @@ export const POSITIONS = [
 ];
 export const positionLabel = code => POSITIONS.find(p => p.code === code)?.label || code;
 export const positionRole = code => POSITIONS.find(p => p.code === code)?.role;
+// Preparing more or less than par for a day (positions.py par_exception). The server checks it again.
+export const canChangePar = user => user?.role === "owner" || ["OPS", "GM", "BPM"].includes(user?.position);
 // Who may hold more than one store besides owners (positions.py store_limit): the Prep Manager runs Bulk for both
 // kitchens, and a read-only login reads them all. Every other manager and staff login has one store (Jeff 2026-12-22).
 export const manyStores = (position, role) => position === "BPM" || (POSITIONS.find(p => p.code === position)?.role || role) === "readonly";

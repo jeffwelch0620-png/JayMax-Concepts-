@@ -44,6 +44,7 @@ test("sending a report back needs a reason, and only a login that may sees it", 
 test("an answer that isn't this report's is never taken as saved, and repeats the same request", async () => {
   api.decideStaffProduction.mockResolvedValueOnce({ decision: {} }); await render(); await press("Accept, more to come"); expect(text()).toContain("This wasn't confirmed"); expect(button("Accept, it's finished")).toBeUndefined();
   await press("Send it again"); const [a, b] = api.decideStaffProduction.mock.calls; expect(b[4]).toBe(a[4]); expect(b[3]).toEqual(a[3]);
+  expect(text()).toContain("Sauce: 2 bag accepted."); expect(text()).not.toContain("went back");
 });
 
 test("a delivery, count sheets and an owner's order are on the same list", async () => {

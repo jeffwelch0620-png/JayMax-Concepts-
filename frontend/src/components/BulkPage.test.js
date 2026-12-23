@@ -7,7 +7,7 @@ import { nextRunDate } from "./BulkSupply";
 
 // Invented Bulk for Bert's, made at Rudd's.
 jest.mock("../lib/api", () => ({ __esModule: true, currentSession: jest.fn(), bulkSupply: jest.fn(), prepDayDraft: jest.fn(), previewBulkRequest: jest.fn(), sendBulkRequest: jest.fn(), signBulkStep: jest.fn(), bulkManifestPdf: jest.fn(), prepPlanning: jest.fn() }));
-jest.mock("./BulkPrepSheetNew", () => ({ ...jest.requireActual("./BulkPrepSheetNew"), BulkPrepSheetNew: p => <p>TEST ONLY sheet {p.rid}</p> }));
+jest.mock("./BulkPrepSheetNew", () => ({ ...jest.requireActual("./BulkPrepSheetNew"), BulkPrepSheetNew: p => <p>TEST ONLY sheet {p.rid} {p.initialDay || "next"}</p> }));
 const day = todayISO(), run = nextRunDate(), line = { ordinal: 1, product_id: "p1", name: "Ranch", base_unit: "qt", source_unit: "bucket", factor: "16", target_par: "4", counted_base_quantity: "16", requested_base_quantity: "48", sent_base_quantity: null, held_base_quantity: null, accepted_base_quantity: null };
 const request = (id, status, more = {}) => ({ id, store_id: "berts", maker_store_id: "rudds", run_date: day, kind: "scheduled", status, events: [], lines: [line], ...more });
 const supply = (requests = [], more = {}) => ({ store_id: "berts", maker_store_id: "rudds", makes_for: [], requests, open_shortfalls: [], ...more });
@@ -50,6 +50,11 @@ test("cancelling a request asks once more", async () => {
 test("the Bulk kitchen gets the sheet, extras to make and what it owes", async () => {
   api.bulkSupply.mockResolvedValue({ store_id: "rudds", maker_store_id: null, makes_for: ["berts"], open_shortfalls: [], requests: [request("r4", "requested", { kind: "spot", lines: [{ ...line, factor: null, reason: "Ran out" }] }), request("r5", "accepted")] });
   await render({ rid: "rudds" }); expect(text()).toContain("TEST ONLY sheet rudds"); expect(text()).toContain("Extra for Bert's"); expect(text()).toContain("Ranch: 48 qt. Ran out"); expect(text()).toContain("Last four weeks: 1"); expect(text()).not.toContain("Send the count");
+});
+
+test("the Bulk kitchen's link to a day with no run opens the next one, and the dated list is one press away", async () => {
+  api.bulkSupply.mockResolvedValue({ store_id: "rudds", maker_store_id: null, makes_for: ["berts"], open_shortfalls: [], requests: [] }); await render({ rid: "rudds", initialDay: "2026-12-23" });
+  expect(text()).toContain("TEST ONLY sheet rudds next"); await press("Open the dated Bulk list"); expect(onOpen).toHaveBeenCalledWith({ track: "bulk", day: "2026-12-23", sub: "list" });
 });
 
 test("another store's answer is refused", async () => { api.bulkSupply.mockResolvedValue({ ...supply(), store_id: "rudds" }); await render(); expect(text()).toContain("That answer was for another store."); expect(button("Send to Rudd's")).toBeUndefined(); });

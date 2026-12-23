@@ -38,7 +38,8 @@ export function BulkPage({ rid, user, initialDay, onOpen }) {
   const owedCard = !!owed.length && <section className={card + " p-5"} aria-label="Still owed"><h2 className={h2}>Still owed</h2>{owed.map(s => <p key={`${s.request_id}:${s.product_id}`} className="border-t border-jm-line py-3 text-base"><b className="text-jm-ink-strong">{s.name}</b>{s.store_id !== store ? ` for ${storeName(s.store_id)}` : ""}: {tidy(s.shortfall_base_quantity)} {s.base_unit} short from {dayText(s.run_date)}</p>)}</section>;
   const older = !!rest.length && <details className={card + " p-5"}><summary className="text-lg font-bold text-jm-ink-strong cursor-pointer min-h-[44px]">Last four weeks: {rest.length}</summary>{rest.map(r => <PastRequest key={r.id} rid={rid} request={r} mine={r.store_id === store} onDone={refresh} />)}</details>;
   if (!maker) return <div className="space-y-4" data-testid="bulk-page">
-    <BulkPrepSheetNew key={rid} rid={rid} initialDay={initialDay} />
+    <BulkPrepSheetNew key={rid} rid={rid} initialDay={bulkDayGroup(initialDay || "") ? initialDay : undefined} />
+    {onOpen && <button type="button" className={alt} onClick={() => onOpen({ track: "bulk", day: initialDay || todayISO(), sub: "list" })}>Open the dated Bulk list</button>}
     {failed}
     {toMake.map(r => <section key={r.id} className={card + " p-5 space-y-3 jm-big"} aria-label={`Extra for ${storeName(r.store_id)}`}><h2 className={h2}>Extra for {storeName(r.store_id)}, needed {dayText(r.run_date)}</h2>
       {r.lines.map(l => <p key={l.ordinal} className="text-base"><b className="text-jm-ink-strong">{l.name}</b>: {tidy(l.requested_base_quantity)} {l.base_unit}{l.reason ? `. ${l.reason}` : ""}</p>)}<StepForm rid={rid} request={r} action="fulfill" onDone={refresh} /></section>)}
@@ -71,9 +72,9 @@ function SendCount({ rid, maker, initialDay, requests, onDone, onOpen }) {
     return () => { seq.current += 1; };
   }, [rid, day, group, ident, again]);
   async function send() {
-    const r = await save.run(day, async () => ({ body: { request: plan.body, expected_review_hash: plan.reviewHash, reviewed: true } }), a => api.sendBulkRequest(rid, a.body, a.key), x => !!x?.request?.id);
+    const r = await save.run(day, async () => ({ body: { request: plan.body, expected_review_hash: plan.reviewHash, reviewed: true } }), a => api.sendBulkRequest(rid, a.body, a.key), x => !!x?.request?.id, `${plan.reviewHash}:${plan.body.count_event_id}`);
     if (!save.isLive()) return;
-    if (r) onDone(); else setAgain(n => n + 1);
+    onDone(); if (!r) setAgain(n => n + 1);   // read again either way: a request whose answer was lost may be there
   }
   const lines = plan?.review?.lines || [], ask = lines.filter(l => Number(l.requested_base_quantity) > 0), enough = lines.length - ask.length;
   return <section className={card + " p-5 space-y-3"} aria-label="Send the Bulk count"><div className="flex flex-wrap justify-between items-center gap-3"><h2 className={h2}>Send the count to {storeName(maker)}</h2>
@@ -87,7 +88,7 @@ function SendCount({ rid, maker, initialDay, requests, onDone, onOpen }) {
               {ask.map(l => <div key={l.ordinal} className="border-t border-jm-line pt-3 flex flex-wrap justify-between items-center gap-3 text-base"><span><b className="block text-lg text-jm-ink-strong">{l.name}</b>Par {short(l.target_par)} {l.source_unit}, have {lineAmount(l.counted_base_quantity, l)}</span><b className="text-2xl text-jm-ink-strong">{lineAmount(l.requested_base_quantity, l)}</b></div>)}
               <p className="text-base text-jm-ink-2">{ask.length ? enough ? `${enough} more ${enough === 1 ? "item has" : "items have"} enough on hand.` : "" : "Every item has enough on hand."}</p>
               <button type="button" className={go} disabled={!!save.busy} onClick={send}>{save.busy ? "Sending…" : save.waiting(day) ? "Send the same again" : `Send to ${storeName(maker)}`}</button></>}
-    {save.error && <p role="alert" className={bad}>{save.error.text}</p>}
+    {save.error && !sent && <p role="alert" className={bad}>{save.error.text}</p>}
   </section>;
 }
 
