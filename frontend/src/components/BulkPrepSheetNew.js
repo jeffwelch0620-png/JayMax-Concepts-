@@ -257,7 +257,7 @@ function Sheet({ rid, day, data, progress, onSent, onMoved, onSaved, onBusy, onC
     return isReady(l) ? `Made ${madeText(l, made(l))}${planOf(l) != null && Number(made(l)) < planOf(l) ? ` of ${plain(l.batches)}. ${clean(reason(l))}` : ""}. ${ready[id(l)] == null ? `Entered by ${entry(l).entered_by}. ` : entry(l) && Number(entry(l).made) !== Number(made(l)) ? `${enteredText(l)}. ` : ""}Not sent yet.` : `Nothing needed. ${mathText(l) || ""}`;
   };
 
-  if (page === "send" && sendable) return <section className={`${card} p-5 space-y-4`} aria-label={`Send ${owner}'s share`}>
+  if (page === "send" && sendable) return <section className={`${card} p-5 space-y-4`} aria-label={`Send ${owner} share`}>
     <h4 className="font-display text-2xl font-bold text-jm-ink-strong">Send {owner} their Bulk</h4>
     <p className="text-base text-jm-ink-2">Everything made for {owner} goes, unless some stays at {here} for them. Made = sent + kept here.</p>
     {!!open.length && <p role="alert" className="rounded-xl bg-jm-warn-soft text-jm-warn font-semibold p-3">{open.length} {open.length === 1 ? "line is" : "lines are"} still open: {open.map(l => l.name).join(", ")}. Finish {open.length === 1 ? "it" : "them"} first, or save 0 with a reason.</p>}
@@ -277,7 +277,7 @@ function Sheet({ rid, day, data, progress, onSent, onMoved, onSaved, onBusy, onC
     {progress?.failed && <p role="alert" className="rounded-xl bg-jm-warn-soft text-jm-warn font-semibold p-3">Couldn't check what was already saved for this run. Look in Production before saving a line someone may have saved earlier.</p>}
     {own?.issue && <p role="alert" className="rounded-xl bg-jm-warn-soft text-jm-warn font-semibold p-3">{here}: {own.issue}</p>}
     {share?.issue && <p role="alert" className="rounded-xl bg-jm-warn-soft text-jm-warn font-semibold p-3">{owner}: {share.issue}</p>}
-    {share && !request && !share.issue && <p role="alert" className="rounded-xl bg-jm-warn-soft text-jm-warn font-semibold p-3">{owner} hasn't sent its Bulk request for this run yet, so {owner}'s numbers come from last night's count. {owner} has to send it (Bulk page, Send the count) before these lines can be saved.</p>}
+    {share && !request && !share.issue && <p role="alert" className="rounded-xl bg-jm-warn-soft text-jm-warn font-semibold p-3">{owner} hasn't sent its Bulk request for this run yet, so {owner} numbers come from last night's count. {owner} has to send it (Bulk page, Send the count) before these lines can be saved.</p>}
     {(share?.not_counted || []).map(x => <p key={x.product_id} role="status" className="rounded-xl bg-jm-warn-soft text-jm-warn font-semibold p-3">Check before prep: {x.name} for {owner}. Last night's closer {MISSING[x.reason] || "couldn't count it"}, so no amount was asked for.</p>)}
     <nav className="grid gap-2 grid-cols-3" aria-label="Whose Bulk">{tabs.map(([k, t, all]) => <button type="button" key={k} aria-current={tab === k} onClick={() => setTab(k)} className={`min-h-[60px] rounded-xl px-3 py-2 text-left border-2 ${tab === k ? "border-jm-accent bg-jm-accent-soft" : "border-jm-line bg-jm-surface"}`}>
       <b className="block text-base text-jm-ink-strong">{t}</b><small className="text-sm text-jm-ink-2">{all.filter(done).length} of {all.length} done</small></button>)}</nav>
@@ -292,8 +292,8 @@ function Sheet({ rid, day, data, progress, onSent, onMoved, onSaved, onBusy, onC
     {!!finished.length && <div className={`${card} p-4`} aria-label="Done"><h4 className="font-display text-xl font-bold text-jm-ink-strong mb-2">{finished.length} done</h4>
       {finished.map(l => <div key={id(l)} className="border-t border-jm-line py-3 flex flex-wrap justify-between items-center gap-3"><span className="text-base"><b className="text-jm-ink-strong">{l.name}</b> for {storeName(l.store_id)}<br />{status(l)}</span>
         {canMake(l) && (isOwn(l) || sendable) && <button type="button" className={alt} aria-label={`${isOwn(l) || nothing(l) ? "Made more" : "Fix"} ${l.name} for ${storeName(l.store_id)}`} onClick={() => reopen(l)}>{isOwn(l) || nothing(l) ? "Made more" : "Fix it"}</button>}</div>)}</div>}
-    {share && request && <div className={`${card} p-4 flex flex-wrap justify-between items-center gap-3`} aria-label={`${owner}'s share`}>
-      <span className="text-base"><b className="text-jm-ink-strong">{owner}'s share:</b> {request.status === "requested" ? `${theirs.length - open.length} of ${theirs.length} lines done, not sent yet` : request.status === "sent" ? `sent, waiting for ${owner} to accept` : request.status}</span>
+    {share && request && <div className={`${card} p-4 flex flex-wrap justify-between items-center gap-3`} aria-label={`${owner} share`}>
+      <span className="text-base"><b className="text-jm-ink-strong">{owner} share:</b> {request.status === "requested" ? `${theirs.length - open.length} of ${theirs.length} lines done, not sent yet` : request.status === "sent" ? `sent, waiting for ${owner} to accept` : request.status}</span>
       <span className="flex flex-wrap gap-2">{hasManifest(request) && <ManifestButton rid={rid} request={{ ...request, store_id: share.store_id, run_date: day, kind: "scheduled" }} />}
         {sendable && <button type="button" className={go} onClick={() => { reset(); setPage("send"); }}>Send {owner} their Bulk</button>}</span></div>}
   </>;
