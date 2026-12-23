@@ -2,11 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as api from "./api";
 import { confirmed, saveErrorText } from "./saveIntegrity";
 
+const SKU_TAKEN = "Vendor SKU is already linked to another product";
 const PACK_PRICE_REVIEW = "Clear the planning price when changing a supplier pack, then review its new price and physical conversion";
 function conflictMessage(collection, detail) {
   // Only this known item-policy refusal is actionable here. Other conflicts
   // retain revision recovery, without echoing arbitrary server details.
   if (collection === "items" && detail === PACK_PRICE_REVIEW) return `${PACK_PRICE_REVIEW}. Your draft is retained.`;
+  if (collection === "items" && typeof detail === "string" && detail.startsWith(SKU_TAKEN)) return "That supplier item number already belongs to another item, here or at another store. Check the number. Your draft is retained.";
   return "This data changed elsewhere. Your draft is retained; review the latest data before retrying.";
 }
 

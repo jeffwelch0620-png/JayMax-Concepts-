@@ -45,7 +45,7 @@ export function StaffPage({ rid, user }) {
     setAbout(who); setBusy(true); setError(""); setSaid(""); save.clear(); let done = false;
     try { await send(); done = true; } catch (e) {
       if (!live.current) return false;
-      const no = refused(e), list = no ? null : await load(true); done = !!list && landed(list); if (!no && !list) setStale(true);
+      const no = refused(e) || e.stop, list = no ? null : await load(true); done = !!list && landed(list); if (!no && !list) setStale(true);
       if (!done && live.current) setError(no ? /retained history|assignment history/.test(errorText(e)) ? "They have history here, so they stay on this list." : errorText(e) : list ? "That wasn't saved. Try again." : "No answer came back. Refresh to see whether it was saved before you try again.");
     }
     if (!live.current) return false;
@@ -53,7 +53,12 @@ export function StaffPage({ rid, user }) {
     if (live.current) setBusy(false);
     return done;
   }
-  const put = (m, next, text) => change(m.id, () => api.updateStaffMember(rid, m.id, { name: m.name, role: m.role, active: m.active, ...next }), text, list => list.some(x => x.id === m.id && Object.entries(next).every(([k, v]) => x[k] === v)));
+  // The server takes the whole person, so the list is read first: what someone else changed meanwhile isn't put back.
+  const put = (m, next, text) => change(m.id, async () => {
+    const now = (await api.listStaffMembers(rid)).find(x => x.id === m.id), stop = t => { throw Object.assign(new Error(t), { stop: true }); }; if (!now) stop(`${m.name} isn't on the list any more. Refresh.`);
+    if (Object.keys(next).some(k => now[k] !== m[k] && now[k] !== next[k])) stop(`Someone else changed ${now.name} meanwhile. Refresh and look again.`);
+    return api.updateStaffMember(rid, m.id, { name: now.name, role: now.role, active: now.active, ...next });
+  }, text, list => list.some(x => x.id === m.id && Object.entries(next).every(([k, v]) => x[k] === v)));
   async function add() {
     setAbout("new");
     const name = adding.name.trim(), there = people.find(p => sameName(p.name, name));
@@ -96,7 +101,7 @@ export function StaffPage({ rid, user }) {
       <div className="grid gap-3 md:grid-cols-2"><label className="text-base font-semibold text-jm-ink-strong">Name<input aria-label={`Name for ${m.name}`} className={`${box} w-full min-h-[52px] mt-1 font-normal`} maxLength={80} value={form.name} disabled={working} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} /></label>
         <label className="text-base font-semibold text-jm-ink-strong">Role<select aria-label={`Role for ${m.name}`} className={`${box} w-full min-h-[52px] mt-1 font-normal`} value={form.role} disabled={working} onChange={e => setForm(f => ({ ...f, role: e.target.value }))}>{roles(form.role).map(r => <option key={r.id} value={r.id}>{r.label}{r.does ? `: ${r.does}` : ""}</option>)}</select></label></div>
       {form.role !== m.role && signIn && <p className="text-base text-jm-warn font-semibold">Changing the role signs them out. They sign in again with the same PIN.</p>}
-      <button type="button" className={go} disabled={working || !form.name.trim() || (form.name.trim() === m.name && form.role === m.role)} onClick={() => { const twin = people.find(p => p.id !== m.id && sameName(p.name, form.name)); if (twin) { setAbout(m.id); setSaid(""); setError(`${twin.name} is already on this list.`); return; } put(m, { name: form.name.trim(), role: form.role }, `${form.name.trim()} is saved.`); }}>Save name and role</button>
+      <button type="button" className={go} disabled={working || !form.name.trim() || (form.name.trim() === m.name && form.role === m.role)} onClick={() => { const twin = people.find(p => p.id !== m.id && sameName(p.name, form.name)); if (twin) { setAbout(m.id); setSaid(""); setError(`${twin.name} is already on this list.`); return; } put(m, { ...(form.name.trim() !== m.name ? { name: form.name.trim() } : {}), ...(form.role !== m.role ? { role: form.role } : {}) }, `${form.name.trim()} is saved.`); }}>Save name and role</button>
       {signIn && <div className="border-t border-jm-line pt-4"><label className="text-base font-semibold text-jm-ink-strong">{s?.has_pin ? "Give a new PIN" : "Give a first PIN"}<input aria-label={`New PIN for ${m.name}`} inputMode="numeric" autoComplete="off" maxLength={5} className={`${box} block w-40 min-h-[52px] mt-1 font-normal text-center text-lg`} value={form.pin} disabled={working} onChange={e => setForm(f => ({ ...f, pin: e.target.value.replace(/\D/g, "") }))} /></label>
         <p className="text-base text-jm-ink-2 my-2">4 or 5 digits. {s?.has_pin ? "Their old PIN stops working. " : ""}They pick their own the first time they sign in.</p>
         <button type="button" className={alt} disabled={working || form.pin.length < 4} onClick={() => pin(m)}>{s?.has_pin ? "Replace the PIN" : "Set the PIN"}</button></div>}

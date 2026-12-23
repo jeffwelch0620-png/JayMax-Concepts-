@@ -45,3 +45,8 @@ test("a later lock is a new unlock, a lock that ran out isn't shown, and what ha
   await show(); const id = one("Sample closer").id; server.state.lose.push("unlockStaffSignIn"); await p.press("Unlock Sample closer"); expect(row("Sample closer")[0].textContent).toContain("can't be saved twice"); server.state.pins[id].locked_until = new Date(Date.now() + 9e5).toISOString(); await p.press("Refresh"); await p.press("Unlock Sample closer"); expect(row("Sample closer")[0].textContent).toContain("can sign in again"); expect(server.state.pins[id].locked_until).toBeNull(); expect(new Set(api.unlockStaffSignIn.mock.calls.map(c => c[2])).size).toBe(2);
   server.state.pins[id].locked_until = "2026-12-01T10:00:00Z"; await p.press("Refresh"); expect(row("Sample closer")[0].textContent).toContain("PIN set"); expect(p.button("Unlock Sample closer")).toBeUndefined();
 });
+
+test("a name fixed here keeps the role someone else gave meanwhile; two changes to the role stop", async () => {
+  await show(); one("Sample cook").role = "night_manager"; await p.press("Change Sample cook"); await p.type("Name for Sample cook", "Sample line cook"); await p.press("Save name and role"); expect(one("Sample line cook").role).toBe("night_manager");
+  await p.press("Change Sample helper"); one("Sample helper").role = "night_manager"; await p.type("Role for Sample helper", "prep_tablet"); await p.press("Save name and role"); expect(p.text()).toContain("Someone else changed Sample helper meanwhile."); expect(one("Sample helper").role).toBe("night_manager");
+});

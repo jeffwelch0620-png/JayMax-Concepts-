@@ -70,10 +70,13 @@ export function itemOf(data, id) {
   const recipe = data.recipes.find(r => r.product_id === id) || null, plan = data.plans.find(p => p.product_id === id) || null, planUnit = plan && data.known.get(plan.unit_profile_id);
   const pars = plan && { track: plan.track, schedule: plan.schedule, unit: planUnit?.source_unit || null, weekday: plain(plan.weekday_par), weekend: plain(plan.weekend_par), days: plan.recur_days || [], fixed: plan.fixed_quantity == null ? null : plain(plan.fixed_quantity), daily: plan.daily_pars ? plan.daily_pars.map(plain) : null };
   const batch = recipe && { base: plain(recipe.usable_base_yield), quantity: plain(recipe.entered_yield), unit: recipe.review_snapshot.outputProfile.source_unit };
+  const each = batch && units.batch && oneBatch(batch), left = !!each && !same(each, units.batch.factor);   // a batch size saved halfway
   const stale = !!recipe && (recipe.reviewNeeded || recipe.product_version_id !== version.id), planStale = !!plan?.active && (plan.reviewNeeded || plan.recipe_version_id !== recipe?.id || units[pars.unit]?.id !== plan.unit_profile_id);
-  return { id, version, name: version.name, base: version.base_unit, units, recipe, batch, lines: recipe ? recipe.review_snapshot.lines.map(lineOf) : [], plan, pars, on: !!plan?.active, why: whyLook(data, version, units, recipe), look: stale || planStale,
+  return { id, version, name: version.name, base: version.base_unit, units, recipe, batch, lines: recipe ? recipe.review_snapshot.lines.map(lineOf) : [], plan, pars, on: !!plan?.active, why: [...whyLook(data, version, units, recipe), ...(left ? [`The container called batch holds ${amountText(units.batch.factor, version.base_unit)}, but a batch makes ${amountText(each, version.base_unit)}.`] : [])], look: stale || planStale || left,
     usedBy: data.recipes.filter(r => r.product_id !== id && r.review_snapshot.lines.some(l => l.source_kind === "prepared" && l.source_snapshot.recipe.product_id === id)).map(r => data.products.find(p => p.product_id === r.product_id)?.name).filter(Boolean) };
 }
+// Everything made with an item, directly or further up: none of it can go into the item itself.
+export function madeWith(items, item, seen = new Set()) { for (const i of items) if (!seen.has(i.id) && i.lines.some(l => l.kind === "prepared" && l.code === item.id)) { seen.add(i.id); madeWith(items, i, seen); } return seen; }
 export const prepItems = data => data.products.map(p => itemOf(data, p.product_id)).sort((a, b) => a.name.localeCompare(b.name));
 
 // Why an item needs a look, in plain words. The server's own reasons don't say which ingredient, so each line's saved
@@ -103,30 +106,34 @@ export function parText(p, mode = "window") {
 }
 
 const checks = { name: i => i.name, plan: i => i.on ? planText(i.pars) : "off", batch: i => i.batch && Number(i.batch.base), lines: i => linesText(i.lines) };
-// Only what was touched here is saved. If someone else changed that same part meanwhile, theirs isn't written over.
-// tried: what earlier presses of Save sent from here, so a part that landed without an answer isn't taken for theirs.
-export function clashes(was, now, want, tried = []) {
-  const target = w => ({ name: w.name, plan: w.plan === "off" ? "off" : w.plan && planText(w.plan), batch: w.batch && Number(w.batch.base), lines: w.lines && linesText(w.lines) }), mine = [want, ...tried].map(target), out = [];
-  for (const k of ["name", "batch", "lines", "plan"]) if (want[k] !== undefined && checks[k](now) !== checks[k](was) && !mine.some(m => m[k] !== undefined && m[k] === checks[k](now))) out.push({ name: "the name", batch: "the batch size", lines: "the ingredients", plan: "the pars" }[k]);
-  for (const u of Object.keys(want.units || {})) { const a = was.units[u]?.factor ?? null, b = now.units[u]?.factor ?? null; if (!same(a, b) && ![want, ...tried].some(w => w.units?.[u] && same(b, w.units[u]))) out.push(`the ${u}`); }
+// Only what was touched here is saved. If someone else changed that same part meanwhile, theirs isn't written over. A part
+// that is what this save makes it is this save's own, landed without an answer.
+export function clashes(was, now, want) {
+  const target = w => ({ name: w.name, plan: w.plan === "off" ? "off" : w.plan && planText(w.plan), batch: w.batch && Number(w.batch.base), lines: w.lines && linesText(w.lines) }), mine = target(want), out = [];
+  for (const k of ["name", "batch", "lines", "plan"]) if (want[k] !== undefined && checks[k](now) !== checks[k](was) && mine[k] !== checks[k](now)) out.push({ name: "the name", batch: "the batch size", lines: "the ingredients", plan: "the pars" }[k]);
+  for (const u of Object.keys(want.units || {})) { const a = was.units[u]?.factor ?? null, b = now.units[u]?.factor ?? null; if (!same(a, b) && !same(b, want.units[u])) out.push(`the ${u}`); }
   return out;
 }
 
 const NOTE = "Changed on the Prep items page";
+const oneBatch = b => b.unit === "batch" ? dividedBy(b.base, b.quantity) : b.base;
 const unitSave = (item, unit, factor, note) => ({ part: STANDARD.includes(unit) ? "its measures" : unit === "batch" ? "the batch size" : `the ${unit}`, what: "unit", body: { product_version_id: item.version.id, source_unit: unit, factor: plain(factor), predecessor_id: item.units[unit]?.id || null, note, verified: true } });
 // The next record to save, or null when the server has everything. want: { name, base (a new item), units: {name: size},
 // batch: {base, quantity, unit}, lines, plan ("off" takes it off its list), note }.
 export function nextSave(data, item, want) {
-  const note = want.note?.trim() || NOTE, renamed = want.name && item && want.name.trim() !== item.name;
+  const note = want.note?.trim() || NOTE, version = item?.plan?.revision || 0;
+  if (item?.on && want.plan === "off") return { part: "the pars", what: "plan", version, body: { action: "retire", note } };   // comes off first: that needs nothing else to be right
+  const renamed = want.name && item && want.name.trim() !== item.name;
   if (!item) return { part: "the name", what: "product", body: { name: want.name.trim(), base_unit: want.base, note: NOTE, verified: true } };   // no typed note: a retry sends the same words
   // Containers still sitting on the version before this one are saved again first, or a second rename would lose them.
   const left = renamed && Object.keys(item.units).find(u => item.units[u].old);
   if (left) return unitSave(item, left, item.units[left].factor, note);
   if (renamed) return { part: "the name", what: "product", body: { product_id: item.id, predecessor_id: item.version.id, name: want.name.trim(), base_unit: item.base, note, verified: true } };
+  if (want.plan === "off" && !Object.keys(want).some(k => !["plan", "note"].includes(k))) return null;
   // A unit called "batch" always means one batch, so it follows the batch size.
   const hasBatch = !!item.units.batch, batchMoved = want.batch && hasBatch, sizes = { ...want.units, ...(batchMoved ? { batch: want.batch.base } : {}) };
   // One that was left behind by a save nobody finished goes back to what a batch really makes.
-  if (hasBatch && !want.batch && item.batch?.unit === "batch" && !same(times(item.batch.quantity, item.units.batch.factor), item.batch.base)) { const each = dividedBy(item.batch.base, item.batch.quantity); if (each) sizes.batch = each; }
+  if (hasBatch && !want.batch && item.batch) { const each = oneBatch(item.batch); if (each && !same(each, item.units.batch.factor)) sizes.batch = each; }
   const size = u => sizes[u] ?? item.units[u]?.factor ?? MEASURES[item.base]?.[u] ?? null;
   // A batch keeps its real size when only the container it was written in is resized, so it is written in a plain measure then.
   let batch = want.batch ? (hasBatch ? { quantity: "1", unit: "batch" } : { quantity: plain(want.batch.quantity), unit: want.batch.unit }) : item.batch && { quantity: item.batch.quantity, unit: item.batch.unit };
@@ -143,8 +150,6 @@ export function nextSave(data, item, want) {
     const legacy = item.recipe?.review_snapshot.legacy, source = legacy && data.sources.find(s => s.sourceType === legacy.source_type && s.sourceId === legacy.source_id);
     return { part: "the batch size and ingredients", what: "recipe", body: { product_version_id: item.version.id, output_profile_id: output.id, entered_yield: batch.quantity, predecessor_id: item.recipe?.id || null, method: item.recipe?.method || "See the store's recipe card.", note, lines: lines.map(l => sendLine(data, l)), legacy: source ? { source_type: source.sourceType, source_id: source.sourceId, expected_source_hash: source.hash } : null } };
   }
-  const version = item.plan?.revision || 0;
-  if (want.plan === "off") return item.on ? { part: "the pars", what: "plan", version, body: { action: "retire", note } } : null;
   if (!pars) return null;
   if (!item.recipe) throw new Error("Set the batch size first.");
   const unit = item.units[pars.unit], fresh = item.on && item.plan.recipe_version_id === item.recipe.id && item.plan.unit_profile_id === unit.id && !item.plan.reviewNeeded && planText(item.pars) === planText(pars);
@@ -171,12 +176,13 @@ const send = {
 };
 // Saves everything the change needs, in order. was: the item as it stood when the change was started (null for a new one).
 // newKey: a new item's own request key, so trying again finds the one already made instead of making a second.
-export async function savePrepItem(rid, { id, was, want, tried, newKey }, { onPart = () => {} } = {}) {
+export async function savePrepItem(rid, { id, was, want, newKey }, { onPart = () => {} } = {}) {
   let at = id; const done = [];
   for (let n = 0; n < 60; n += 1) {
-    const data = await readPrepSetup(rid), item = at ? itemOf(data, at) : null;
+    let data; try { data = await readPrepSetup(rid); } catch (e) { throw Object.assign(e, { done }); }
+    const item = at ? itemOf(data, at) : null;
     if (at && !item) throw Object.assign(new Error("This item isn't in the list any more. Refresh."), { done });
-    if (item && was) { const hit = clashes(was, item, want, tried); if (hit.length) throw Object.assign(new Error(`Someone else changed ${hit.join(" and ")} while this was open. Close it, look at what's there now, and change it again if it still needs it.`), { done, stop: true }); }
+    if (item && was) { const hit = clashes(was, item, want); if (hit.length) throw Object.assign(new Error(`Someone else changed ${hit.join(" and ")} while this was open. Look at what's there now, and change it again if it still needs it.`), { done, stop: true }); }
     let step; try { step = nextSave(data, item, want); } catch (e) { throw Object.assign(e, { done }); }
     if (!step) return { data, item, done };
     onPart(step.part, done);

@@ -1,4 +1,4 @@
-import React from "react";
+import React, { act } from "react";
 import * as api from "../lib/api";
 import { page } from "../testFixtures/page";
 import { setupServer } from "../testFixtures/setupServer";
@@ -40,8 +40,9 @@ test.each(["saveNativePrepProduct", "saveNativePrepProfile", "saveNativePrepReci
   await show(); await p.press("Open Sample pizza sauce"); await p.type("Item name", "Sample red sauce"); await p.type("One batch makes", "16"); server.state.lose.push(lost); await p.press("Save"); expect(p.text()).toContain("No answer came back while saving"); expect(p.text()).toContain("Press Save again"); await p.press("Save"); expect(p.text()).toContain("Sample red sauce is saved.");
   expect(wrote()).toEqual(["saveNativePrepProduct", "saveNativePrepProfile", "saveNativePrepProfile", "saveNativePrepProfile", "saveNativePrepRecipe", "savePrepPlan"]); expect(look()).toBe("");
 });
-test("a second new name before the first one finished doesn't lose a container", async () => {
-  await show(); await p.press("Open Sample diced ham"); await p.type("Item name", "Sample ham dice"); server.state.lose.push("saveNativePrepProduct"); await p.press("Save"); await p.type("Item name", "Sample ham cubes"); await p.press("Save"); expect(p.text()).toContain("Sample ham cubes is saved."); expect(server.unitOf("Sample ham cubes", "third pan").base_units_per_source_unit).toBe("5"); expect(p.text()).toContain("Weekday 4, weekend 6 third pan");
+test("after a lost answer the form keeps exactly what was sent; opened again, another new name doesn't lose a container", async () => {
+  await show(); await p.press("Open Sample diced ham"); await p.type("Item name", "Sample ham dice"); server.state.lose.push("saveNativePrepProduct"); await p.press("Save"); expect(p.field("Item name").disabled).toBe(true); await p.press("Back to the list"); expect(p.text()).toContain("What was saved so far stays."); await p.press("Leave it there");
+  await p.press("Open Sample ham dice"); await p.type("Item name", "Sample ham cubes"); await p.press("Save"); expect(p.text()).toContain("Sample ham cubes is saved."); expect(server.unitOf("Sample ham cubes", "third pan").base_units_per_source_unit).toBe("5"); expect(p.text()).toContain("Weekday 4, weekend 6 third pan");
 });
 test("a renamed purchased item puts what's made with it up for a look, and still right clears it", async () => {
   server.bought("Sample ham").name = "Sample smoked ham"; await show(); expect(look()).toContain("Needs a look: 2"); expect(look()).toContain("Sample ham is called Sample smoked ham now."); expect(look()).toContain("Something in one of its ingredients was changed."); await p.press("Sample ham salad is still right"); expect(p.text()).toContain("Sample diced ham goes into this and needs a look first."); await p.press("Sample diced ham is still right"); await p.press("Sample ham salad is still right"); expect(look()).toBe("");
@@ -67,13 +68,13 @@ test("a new item saves its name, measures, container, batch and par; a lost firs
 });
 test.each(["saveNativePrepProfile", "saveNativePrepRecipe", "savePrepPlan"])("a new item whose %s answer is lost keeps what was typed and finishes", async lost => {
   await show(); await p.press("Add a prep item"); await p.type("Item name", "Sample slaw"); await p.type("One batch makes", "12"); await p.press("Add an ingredient"); await p.type("Ingredient 1", `raw:${server.bought("Sample ham").itemCode}`); await p.type("Amount of ingredient 1", "3"); await p.type("Par, Monday to Thursday", "2"); await p.type("Par, Friday to Sunday", "3"); server.state.lose.push(lost); await p.press("Save"); expect(p.field("Par, Friday to Sunday").value).toBe("3"); await p.press("Save");
-  expect(p.text()).toContain("Sample slaw is saved."); expect(server.planOf("Sample slaw")).toMatchObject({ weekday_par: "2", weekend_par: "3" }); expect(new Set(wrote()).size).toBe(wrote().length); expect(drafts.size).toBe(0);
+  expect(p.text()).toContain("Sample slaw is saved."); expect(server.planOf("Sample slaw")).toMatchObject({ weekday_par: "2", weekend_par: "3" }); expect(wrote()).toEqual(["saveNativePrepProduct", "saveNativePrepProfile", "saveNativePrepRecipe", "savePrepPlan"]); expect(drafts.size).toBe(0);
 });
 test("putting a number back after a half-finished save puts the server back too", async () => {
-  await show(); await p.press("Open Sample diced ham"); await p.type("One batch makes", "20"); await p.type("Par, Monday to Thursday", "9"); server.state.lose.push("savePrepPlan"); await p.press("Save"); await p.type("One batch makes", "15"); await p.type("Par, Monday to Thursday", "4"); await p.press("Save"); expect(server.recipeOf("Sample diced ham").usable_base_yield).toBe("15"); expect(server.planOf("Sample diced ham").weekday_par).toBe("4");
+  await show(); await p.press("Open Sample diced ham"); await p.type("One batch makes", "20"); await p.type("Par, Monday to Thursday", "9"); server.state.lose.push("savePrepPlan"); await p.press("Save"); await p.press("Back to the list"); await p.press("Leave it there"); await p.press("Open Sample diced ham"); expect(p.field("One batch makes").value).toBe("20"); await p.type("One batch makes", "15"); await p.type("Par, Monday to Thursday", "4"); await p.press("Save"); expect(server.recipeOf("Sample diced ham").usable_base_yield).toBe("15"); expect(server.planOf("Sample diced ham").weekday_par).toBe("4");
 });
 test("a batch size nobody finished saving goes back to what a batch really makes", async () => {
-  await show(); await p.press("Open Sample pizza sauce"); await p.type("One batch makes", "16"); server.state.lose.push("saveNativePrepProfile"); await p.press("Save"); await p.press("Back to the list"); await p.press("Leave without saving"); await p.press("Refresh"); await p.press("Sample pizza sauce is still right"); expect(server.unitOf("Sample pizza sauce", "batch").base_units_per_source_unit).toBe("640"); expect(server.recipeOf("Sample pizza sauce").usable_base_yield).toBe("640"); expect(look()).toBe("");
+  await show(); await p.press("Open Sample pizza sauce"); await p.type("One batch makes", "16"); server.state.lose.push("saveNativePrepProfile"); await p.press("Save"); await p.press("Back to the list"); await p.press("Leave it there"); expect(look()).toContain("The container called batch holds 16 qt, but a batch makes 20 qt."); await p.press("Sample pizza sauce is still right"); expect(server.unitOf("Sample pizza sauce", "batch").base_units_per_source_unit).toBe("640"); expect(server.recipeOf("Sample pizza sauce").usable_base_yield).toBe("640"); expect(look()).toBe("");
 });
 test("an item off its list, with a container resized since, starts its par empty instead of changing the unit under the number", async () => {
   await show(); await p.press("Open Sample diced ham"); await p.tick("On a prep list"); await p.press("Save"); await p.press("Open Sample diced ham"); await p.type("How much a third pan holds", "6"); await p.press("Save"); await p.press("Open Sample diced ham"); await p.tick("On a prep list"); expect(p.field("Par unit").value).toBe("third pan"); await p.press("Save"); expect(server.planOf("Sample diced ham")).toMatchObject({ weekday_par: "4", unit_profile_id: server.unitOf("Sample diced ham", "third pan").id });
@@ -90,4 +91,21 @@ test("what was typed stays when another page was opened, and leaving asks first"
 });
 test("salad bar is offered only at the store that has it, and another store's answer is never shown", async () => {
   await show(); expect([...p.field("Which list").options].map(o => o.text)).toContain("Salad Bar"); await p.close(); p = page(); await show("rudds"); expect(p.text()).toContain("another store"); expect(p.text()).not.toContain("Sample diced ham");
+});
+
+// A save still going when the person opens another page: answer() lets the held call through.
+const holdNext = name => { let go; const f = server[name]; api[name].mockImplementationOnce(async (...a) => { await new Promise(r => { go = r; }); return f(...a); }); return () => go(); };
+test("a save that ends while another page is open is finished when the page is opened again, and so is one that fails", async () => {
+  await show(); await p.press("Open Sample diced ham"); await p.type("Par, Monday to Thursday", "9"); let answer = holdNext("savePrepPlan"); await p.press("Save"); await p.show(<div />); await show(); expect(p.text()).toContain("Saving"); expect(p.button("Saving…").disabled).toBe(true); expect(p.field("Par, Monday to Thursday").disabled).toBe(true);
+  await act(async () => { answer(); }); expect(drafts.size).toBe(0); expect(p.text()).toContain("Weekday 9, weekend 6 third pans");
+  await p.press("Open Sample diced ham"); await p.type("Par, Monday to Thursday", "5"); server.state.lose.push("savePrepPlan"); answer = holdNext("savePrepPlan"); await p.press("Save"); await p.show(<div />); await show(); await act(async () => { answer(); }); expect(p.text()).toContain("Press Save again to finish it"); await p.press("Save"); expect(p.text()).toContain("Sample diced ham is saved."); expect(drafts.size).toBe(0); expect(server.planOf("Sample diced ham").weekday_par).toBe("5");
+});
+test("a new item whose first answer was lost is finished after another page was opened", async () => {
+  await show(); await p.press("Add a prep item"); await p.type("Item name", "Sample slaw"); await p.tick("On a prep list"); server.state.lose.push("saveNativePrepProduct"); await p.press("Save"); await p.show(<div />); await show(); await p.press("Save"); expect(p.text()).toContain("Sample slaw is saved."); expect(server.state.products.filter(x => x.name === "Sample slaw")).toHaveLength(1);
+});
+test("an item comes off its list even while an ingredient needs a look, and its recipe isn't confirmed by that", async () => {
+  server.bought("Sample ham").name = "Sample smoked ham"; await show(); const recipes = server.state.recipes.length; for (const n of ["Sample ham salad", "Sample diced ham"]) { await p.press(`Open ${n}`); await p.tick("On a prep list"); await p.press("Save"); expect(server.planOf(n).active).toBe(false); } expect(server.state.recipes).toHaveLength(recipes);
+});
+test("nothing made with an item can go into it, however far up", async () => {
+  start({ prep: [...PREP, { name: "Sample plate", units: { lb: "1" }, batch: ["5", "lb"], uses: [["prepared", "Sample ham salad", "1", "lb"]] }] }); await show(); await p.press("Open Sample diced ham"); await p.press("Add an ingredient"); const names = [...p.field("Ingredient 2").options].map(o => o.text).join(); expect(names).toContain("Sample pizza sauce"); expect(names).not.toMatch(/Sample plate|Sample ham salad/);
 });

@@ -52,9 +52,10 @@ export const MISSING = { count: "How it's counted isn't set", par: "No par", sup
 export const FIELDS = ["name", "storageArea", "countActive", "orderEnabled", "salesTracked", "active", "countUnit"], PACK = ["purchaseUnit", "packCount", "unitQty", "unitUOM"], SKU_FIELDS = ["purchaseUnit", "packCount", "unitQty", "unitUOM", "price", "available", "preferred"];
 const WORD = { name: "the name", storageArea: "the storage area", countActive: "whether it's counted", orderEnabled: "whether it's ordered", salesTracked: "whether it's tracked in sales", active: "whether it's used here", countUnit: "what it's counted by", par: "the par", count: "how much one holds" };
 const eq = (a, b) => { const e = v => v == null || v === "" ? null : v; const x = e(a), y = e(b); return x === y || (x !== null && y !== null && typeof x !== "boolean" && typeof y !== "boolean" && !Number.isNaN(Number(x)) && Number(x) === Number(y)); };
+const whose = name => name.endsWith("s") ? `${name}'` : `${name}'s`;
 const packText = v => `${plain(v.packCount)} x ${plain(v.unitQty)} ${v.unitUOM === "fl_oz" ? "fl oz" : v.unitUOM}`;
 // The item with these changes on it, or null when it already has them. want: { fields, skus: { id: {changed} }, added: [sku], count: { size, measure },
-// packs: [id] (a listed pack said to be right), look: true (the mark is dealt with), par: text or null }.
+// packs: [{ id, size, unit }] (said to be right as it stands), look: true (the mark is dealt with), par: text or null }.
 export function withChanges(item, want) {
   let changed = false; const next = { ...item };
   for (const [k, v] of Object.entries(want.fields || {})) if (!eq(item[k], v)) { next[k] = v; changed = true; }
@@ -68,24 +69,31 @@ export function withChanges(item, want) {
   if (want.look && item.needsReview) { next.needsReview = false; changed = true; }
   return changed ? next : null;
 }
-// tried: what earlier presses of Save sent from here, so a part that landed without an answer isn't taken for theirs.
-export function itemClashes(was, now, want, tried = []) {
-  const out = [], w = was.item, n = now.item, all = [want, ...tried];
-  for (const k of Object.keys(want.fields || {})) if (!eq(n[k], w[k]) && !all.some(t => t.fields && k in t.fields && eq(n[k], t.fields[k]))) out.push(WORD[k]);
-  for (const [id, s] of Object.entries(want.skus || {})) { const a = w.vendorSkus.find(x => x.id === id), b = n.vendorSkus.find(x => x.id === id); if (!a) continue; if (!b || Object.keys(s).some(k => !eq(b[k], a[k]) && !all.some(t => t.skus?.[id] && k in t.skus[id] && eq(b[k], t.skus[id][k])) && !(k === "price" && b[k] == null && all.some(t => PACK.some(x => x in (t.skus?.[id] || {})))))) out.push(`${a.vendor}'s line`); }
-  const c = s => s?.profiles.count, x = c(was.setup), y = c(now.setup), pa = parOf(was.setup), pb = parOf(now.setup);
-  if (want.count && !eq(x?.size, y?.size) && !all.some(t => t.count && y && same(y.size, toBase(t.count.size, t.count.measure, y.base)))) out.push(WORD.count);
-  if (want.par !== undefined && !eq(pa?.quantity, pb?.quantity) && !all.some(t => t.par !== undefined && eq(pb?.quantity, t.par))) out.push(WORD.par);
+// What is what this save makes it is this save's own, landed without an answer.
+export function itemClashes(was, now, want) {
+  const out = [], w = was.item, n = now.item;
+  for (const [k, v] of Object.entries(want.fields || {})) if (!eq(n[k], w[k]) && !eq(n[k], v)) out.push(WORD[k]);
+  // A size or a par belongs to the unit it was typed for.
+  if ((want.count || want.par !== undefined) && !eq(n.countUnit, w.countUnit) && !eq(n.countUnit, want.fields?.countUnit)) out.push(WORD.countUnit);
+  for (const [id, s] of Object.entries(want.skus || {})) { const a = w.vendorSkus.find(x => x.id === id), b = n.vendorSkus.find(x => x.id === id), pack = PACK.some(k => k in s); if (!b || Object.keys(s).some(k => !eq(b[k], a[k]) && !eq(b[k], s[k])) || (!pack && "price" in s && PACK.some(k => !eq(b[k], a[k])))) out.push(`${whose(a.vendor)} line`); }
+  // A line put on here that someone else put on too, with another pack or price.
+  for (const a of want.added || []) { const same = v => v.vendor === a.vendor && v.vendorSku === a.vendorSku, b = n.vendorSkus.find(same); if (b && [...PACK, "price"].some(k => !eq(b[k], a[k]))) out.push(`${whose(a.vendor)} line`); }
+  const at = (s, id) => s?.profiles[id], x = at(was.setup, "count"), y = at(now.setup, "count"), pa = parOf(was.setup), pb = parOf(now.setup), landed = (p, size, unit) => !!p && same(p.size, toBase(size, unit, p.base));
+  if (want.count && !eq(x?.size, y?.size) && !landed(y, want.count.size, want.count.measure)) out.push(WORD.count);
+  const packs = [...(want.packs || []), ...w.vendorSkus.filter(v => PACK.some(k => k in (want.skus?.[v.id] || {}))).map(v => ({ id: v.id, ...packGoal({ ...v, ...want.skus[v.id] }, want.skus[v.id], at(was.setup, v.id)) }))];
+  for (const k of packs) { const a = at(was.setup, k.id), b = at(now.setup, k.id); if (!eq(a?.size, b?.size) && !(k.size && landed(b, k.size, k.unit))) out.push(`${whose(w.vendorSkus.find(v => v.id === k.id).vendor)} pack size`); }
+  if (want.par !== undefined && (!eq(pa?.quantity, pb?.quantity) || (pa && pb && pa.unit !== pb.unit)) && !(eq(pb?.quantity, want.par) && (!pb || pb.unit === n.countUnit))) out.push(WORD.par);
   return [...new Set(out)];
 }
 
+// What a changed pack holds. The same numbers sold by the box instead of the case keep the size they were confirmed at.
+const packGoal = (v, diff, had) => had && !had.stale && !["packCount", "unitQty", "unitUOM"].some(k => k in diff) ? { size: had.size, unit: had.base } : { size: packSize(v), unit: v.unitUOM };
 const NOTE = "Set on the Items and pars page";
-const whose = name => name.endsWith("s") ? `${name}'` : `${name}'s`;
 // store: { refresh() gives { items, revision }, save(items, revision) }. code is null for a new item (want.fields has its
 // name). want is always measured from the item as it was opened, so pressing Save again sends the same thing and what
 // already landed is found to be there. Returns { item, setup }; a failure carries what was saved so far, and made or
 // sentAs once a new item may exist.
-export async function saveItem(rid, { code, was, want, tried, sentAs, prefix }, store, { onPart = () => {} } = {}) {
+export async function saveItem(rid, { code, was, want, sentAs, prefix }, store, { onPart = () => {} } = {}) {
   const done = []; let part = "", at = code, sent = sentAs, now;
   const more = () => ({ done, part, ...(at ? { made: at } : {}), ...(sent ? { sentAs: sent } : {}) }), stop = (text, extra) => { throw Object.assign(new Error(text), more(), { part: "" }, extra); };
   const find = items => at ? items.find(i => i.itemCode === at) : sent && items.find(i => i.controlNumber === sent.controlNumber && i.name === sent.name);
@@ -93,7 +101,7 @@ export async function saveItem(rid, { code, was, want, tried, sentAs, prefix }, 
   const send = async (name, act) => { part = name; onPart(name); try { await act(); } catch (e) { throw Object.assign(e, more()); } if (!done.includes(name)) done.push(name); };
   now = await read();
   if (code && !now.item) stop("This item isn't in the list any more. Refresh.");
-  if (was) { const hit = itemClashes(was, { item: now.item, setup: now.setup.by[code] }, want, tried); if (hit.length) stop(`Someone else changed ${hit.join(" and ")} while this was open. Close it, look at what's there now, and change it again if it still needs it.`, { stop: true }); }
+  if (was) { const hit = itemClashes(was, { item: now.item, setup: now.setup.by[code] }, want); if (hit.length) stop(`Someone else changed ${hit.join(" and ")} while this was open. Look at what's there now, and change it again if it still needs it.`, { stop: true }); }
   const twin = want.fields?.name && now.state.items.find(i => i !== now.item && i.name.trim().toLowerCase() === want.fields.name.toLowerCase());
   if (twin) stop(`${twin.name} is already on the list${twin.active ? "" : ", turned off"}.`, { stop: true });
   if (now.item) at = now.item.itemCode;
@@ -120,7 +128,8 @@ export async function saveItem(rid, { code, was, want, tried, sentAs, prefix }, 
   if (want.count) await profile("how much one holds", "count", null, want.count.size, want.count.measure);
   for (const v of now.item.vendorSkus) {
     const name = `${whose(v.vendor)} pack size`, had = now.setup.by[at]?.profiles[v.id], fresh = (want.added || []).some(a => a.vendor === v.vendor && a.vendorSku === v.vendorSku);
-    if (fresh || want.packs?.includes(v.id) || PACK.some(k => k in (want.skus?.[v.id] || {}))) { if (packSize(v)) await profile(name, "purchase", v.id, packSize(v), v.unitUOM); }
+    const said = want.packs?.find(k => k.id === v.id), diff = want.skus?.[v.id], goal = said || (fresh ? { size: packSize(v), unit: v.unitUOM } : diff && PACK.some(k => k in diff) ? packGoal(v, diff, was?.setup?.profiles[v.id]) : null);
+    if (goal) { if (goal.size) await profile(name, "purchase", v.id, goal.size, goal.unit); }
     else if (right.includes(v.id) && had?.stale) await profile(name, "purchase", v.id, had.size, had.base);
   }
   if (want.par !== undefined) {
