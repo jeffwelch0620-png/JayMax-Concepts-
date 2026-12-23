@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from "react";
 import * as api from "../lib/api";
-import { STORE_CODES } from "../lib/bulkCountSheet";
 import { countNight } from "../lib/countDraft";
 import { REASON_TEXT, partName } from "../lib/needsAction";
 import { asDate, clock } from "../lib/prepList";
@@ -8,10 +7,10 @@ import { BULK_MADE_AT } from "../lib/prepTracks";
 import { canonicalStoreId } from "../lib/purchaseContract";
 import { errorText } from "../lib/useSave";
 import { DEFAULT_TIMEZONE, countStamp } from "../lib/zoneCount";
-import { PrintableCountSheet } from "./BulkCountSheet";
 import { alt, card, go } from "./BulkPrepSheetNew";
 import { storeName } from "./BulkSupply";
 import { CountMissed } from "./CountMissed";
+import { CountWalkPaper } from "./CountWalkPaper";
 import { ZoneLayoutForm } from "./EveningZoneCount";
 import { NightCount } from "./NightCount";
 import { StaffPrepCountReview } from "./StaffPrepCounts";
@@ -74,7 +73,7 @@ const Tools = ({ rid }) => <Fold title="Count areas and paper copy"><CountTools 
 
 // The places the count walks through, and the paper backup. Read only when it's opened.
 function CountTools({ rid }) {
-  const [setup, setSetup] = useState(null), [error, setError] = useState(""), [epoch, setEpoch] = useState(0), [said, setSaid] = useState(""), code = STORE_CODES[rid];
+  const [setup, setSetup] = useState(null), [error, setError] = useState(""), [epoch, setEpoch] = useState(0), [said, setSaid] = useState("");
   useEffect(() => {
     let live = true; setError("");
     Promise.resolve().then(() => api.nativePrepObservationSetup(rid)).then(d => live && setSetup(d)).catch(e => live && setError(errorText(e)));
@@ -83,7 +82,7 @@ function CountTools({ rid }) {
   if (error) return <p role="alert" className={bad}>{error}</p>;
   if (!setup) return <p role="status">Loading…</p>;
   const zones = setup.zoneLayout || setup.proposedZoneLayout;
-  return <>{code && <div><button type="button" className={alt} onClick={() => window.print()}>Print a blank Bulk count</button><PrintableCountSheet code={code} setup={setup} /></div>}
+  return <>{!!setup.zoneLayout && <div><button type="button" className={alt} onClick={() => window.print()}>Print a blank count</button><CountWalkPaper rid={rid} setup={setup} /></div>}
     {said && <p role="status" className="font-semibold text-jm-ok">{said}</p>}
     {!!setup.zoneLayout && <p className="text-base">Change these when nobody is counting. An area with a new name starts empty.</p>}
     {!zones ? <p>Count areas aren't available on this server yet.</p> : <ZoneLayoutForm key={setup.zoneLayout?.header.id || "new"} products={setup.products} proposal={{ zones: zones.zones }}

@@ -58,7 +58,7 @@ class NightCountStatusDatabaseTests(day.PrepDayTaskTests):
     async def test_a_whole_store_count_covers_every_flow_and_names_the_night_manager(self):
         member = await self.member('Invented Night Lead')
         empty = await self.read()
-        self.assertEqual({k: v['status'] for k, v in empty.items()}, {'bulk': 'missing', 'daily': 'missing', 'salad': 'missing'})
+        self.assertEqual({k: v['status'] for k, v in empty.items()}, {'bulk': 'missing', 'daily': 'missing'})  # Salad Bar isn't counted yet, so it isn't missing
         self.assertEqual((empty['daily']['count'], empty['daily']['items_in_scope'], empty['bulk']['items_in_scope']), (None, 1, 0))
         walk = await self.count(by=f'member:{member}', lines=1)
         flows = await self.read()
@@ -75,7 +75,7 @@ class NightCountStatusDatabaseTests(day.PrepDayTaskTests):
     async def test_a_flow_count_covers_only_its_flow_and_the_newest_count_wins(self):
         bulk = await self.count(track='bulk', at='21:00', lines=1)
         flows = await self.read()
-        self.assertEqual({k: v['status'] for k, v in flows.items()}, {'bulk': 'submitted', 'daily': 'missing', 'salad': 'missing'})
+        self.assertEqual({k: v['status'] for k, v in flows.items()}, {'bulk': 'submitted', 'daily': 'missing'})
         self.assertEqual((flows['bulk']['count']['whole_store'], flows['bulk']['count']['lines']), (False, 1))
         # A later whole-store walkthrough covers every flow, so it is now the Bulk flow's latest count too.
         walk = await self.count(at='23:00')

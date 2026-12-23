@@ -88,8 +88,10 @@ export function startUnit(profiles, preferred = []) {
 }
 
 // Which sheet column a count zone feeds, from its name; null for any other zone.
+// The cooler is where the paper's bulk backup is kept (Jeff 2026-12-23: the count walks the cooler, then the line).
+export const COOLER = "Walk-in cooler";
 export function sheetColumn(zoneName) {
-  const name = fold(zoneName);
+  const name = fold(zoneName) === fold(COOLER) ? SHEET_ZONES.backup : fold(zoneName);
   return Object.keys(SHEET_ZONES).find(k => SHEET_ZONES[k] === name) || null;
 }
 

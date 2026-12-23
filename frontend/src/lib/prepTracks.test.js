@@ -29,7 +29,7 @@ test("Bert's staff get no Bulk Prep, since Rudd's makes Bert's Bulk; managers ke
   expect(validPrepTrack("berts", "bulk")).toBe(true);
 });
 
-test("the nightly walkthrough counts Bulk first, then Daily, then Salad Bar where it runs", () => {
-  expect(walkthroughFlows("berts")).toEqual(["bulk", "daily", "salad"]);
+test("the nightly walkthrough counts Bulk first, then Daily; Salad Bar waits for its list", () => {
+  expect(walkthroughFlows("berts")).toEqual(["bulk", "daily"]);
   expect(walkthroughFlows("rudds")).toEqual(["bulk", "daily"]);
 });

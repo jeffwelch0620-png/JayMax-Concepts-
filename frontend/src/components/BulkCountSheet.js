@@ -37,7 +37,7 @@ export function BulkCountSheet({ code, setup, onPreview, onSave, now, draft: sco
     const own = profilesFor(p), kept = remembered(p.product_id, zone);
     if (!line && own.some(u => u.id === kept)) return kept;
     const column = sheetColumn(zones[zone]?.name);
-    return startUnit(own, column === "line" ? line?.panUnits : column ? line?.bulkUnits : []);
+    return startUnit(own, column === "line" ? line?.panUnits : line?.bulkUnits);
   };
   const clock = () => now?.() || new Date();
   const [startUnits] = useState(() => Object.fromEntries([...sheetLines.map(l => [l.product, l]), ...others.map(p => [p, null])]
