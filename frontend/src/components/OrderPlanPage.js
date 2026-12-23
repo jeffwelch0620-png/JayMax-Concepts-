@@ -20,7 +20,7 @@ const cost = (sku, qty) => sku?.price == null || !isMoreThanZero(qty) ? null : t
 export const estimate = lines => { const known = lines.map(l => l.cost).filter(c => c !== null); return { total: known.reduce((a, c) => a + Number(c), 0), missing: lines.length - known.length }; };
 
 export function OrderPlanPage({ rid, items, drafts, onMade, showToast }) {
-  const pars = useInventoryPars(rid), [counts, setCounts] = useState(null), [form, setForm, done] = useRetainedDraft(`order-plan:${rid}`, { qty: {}, sku: {}, note: "" }, drafts), [vendor, setVendor] = useState(null), [find, setFind] = useState(""), [only, setOnly] = useState(false), [look, setLook] = useState(null), [error, setError] = useState(""), [countError, setCountError] = useState(""), [epoch, setEpoch] = useState(0);
+  const pars = useInventoryPars(rid), [counts, setCounts] = useState(null), [form, setForm, done, , settle] = useRetainedDraft(`order-plan:${rid}`, { qty: {}, sku: {}, note: "" }, drafts), [vendor, setVendor] = useState(null), [find, setFind] = useState(""), [only, setOnly] = useState(false), [look, setLook] = useState(null), [error, setError] = useState(""), [countError, setCountError] = useState(""), [epoch, setEpoch] = useState(0);
   const save = useSave(`order-plan:${rid}`, drafts), live = useRef(true), top = useRef(null);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   useEffect(() => { let on = true; setCountError(""); api.nativeOperatingSummary(rid).then(r => { if (!on) return; if (!Array.isArray(r?.items)) throw new Error("The answer wasn't complete."); setCounts(r); }).catch(e => on && setCountError(`Couldn't read the last count: ${errorText(e)}`)); return () => { on = false; }; }, [rid, epoch]);
@@ -41,6 +41,8 @@ export function OrderPlanPage({ rid, items, drafts, onMade, showToast }) {
     setError(""); setLook(v);
   }
   async function make(v) {
+    // The one that was waiting has been saved since: pressing again must not start another.
+    if (held && !save.waiting(v)) { setLook(null); setEpoch(n => n + 1); return showToast?.(`The ${v} order was saved. It's under Orders.`); }
     const lines = on(v), first = lines[0]?.sku;
     const r = await save.run(v, () => ({ body: { vendor: v, vendorId: first.vendorId || null, createdBy: api.currentSession()?.user?.email || "", note: form.note.trim(),
       lines: lines.map(x => ({ itemCode: x.item.itemCode, controlNumber: x.item.controlNumber, name: x.item.name, vendorSku: x.sku.vendorSku, qty: x.qty.trim(), purchaseUnit: x.sku.purchaseUnit, unitCost: x.sku.price == null ? null : text(x.sku.price) })) } }),
@@ -48,7 +50,8 @@ export function OrderPlanPage({ rid, items, drafts, onMade, showToast }) {
       && a.body.lines.every(l => o.lines.some(x => x.itemCode === l.itemCode && x.vendorSku === l.vendorSku && x.purchaseUnit === l.purchaseUnit && sameOrderDecimal(x.qty, l.qty) && sameOrderDecimal(x.unitCost, l.unitCost))); });
     if (!r) return;
     const gone = new Set(r.order.lines.map(l => l.itemCode)), qty = Object.fromEntries(Object.entries(form.qty).filter(([c, q]) => !gone.has(c) && q !== ""));
-    if (Object.keys(qty).length) setForm({ ...form, qty, note: "" }); else done(form, { qty: {}, sku: form.sku, note: "" });
+    // settle also tells the page if it was opened again while this was on its way.
+    if (Object.keys(qty).length) settle(() => true, kept => ({ ...kept, qty, note: "" })); else done(form, { qty: {}, sku: form.sku, note: "" });
     showToast?.(`The ${v} order is saved as a draft.`); if (live.current) { setLook(null); onMade?.(r.order.id); }
   }
   const parOf = code => { const p = pars.data?.items.find(x => x.code === code); return !p?.review?.confirmed ? "No par" : `Par ${n3(p.review.quantity)} ${many(p.review.quantity, p.review.source_unit)}${p.status === "confirmed" ? "" : " (needs a look)"}`; };

@@ -270,7 +270,7 @@ export default function App() {
         ) : newOrders && tab === "purchaseOrders" ? (
           <OrdersPage key={`${session.user.id}:${loc}`} rid={loc} user={session.user} focusOrder={focusOrder} drafts={drafts.current} onOpen={openPage} onInventoryChange={store.refresh} showToast={showToast} />
         ) : newBuying && tab === "invoices" ? (
-          <InvoicesPage key={`${session.user.id}:${loc}`} rid={loc} actorId={session.user.id} focus={unitReviewFocus?.restaurantId === loc ? unitReviewFocus : null} onUnitsSaved={store.refresh} onOpen={openPage} />
+          <InvoicesPage key={`${session.user.id}:${loc}`} drafts={drafts.current} rid={loc} actorId={session.user.id} focus={unitReviewFocus?.restaurantId === loc ? unitReviewFocus : null} onUnitsSaved={store.refresh} onOpen={openPage} />
         ) : newBuying && tab === "history" ? (
           <PurchaseHistoryPage key={`${session.user.id}:${loc}`} rid={loc} onOpen={openPage} />
         ) : tab === "analytics" && api.analyticsEnabled && canSeeAnalytics(session?.user) ? (

@@ -1,4 +1,4 @@
-import React from "react";
+import React, { act } from "react";
 import * as api from "../lib/api";
 import { buyingServer } from "../testFixtures/buyingServer";
 import { page } from "../testFixtures/page";
@@ -20,6 +20,10 @@ test("an order is looked over, then saved once as a draft with exactly what was 
 test("a draft whose answer is lost shows what was sent, and sending it again makes no second order", async () => {
   await show(); await p.press("US Foods"); await p.type("How many Sample fries", "2"); server.state.lose.push("createVersionedOrder"); await p.press("Look over the US Foods order"); await p.press("Save this order as a draft"); expect(made).toHaveLength(0); expect(p.text()).toContain("No answer came back for this order"); expect(p.button("Change it")).toBeUndefined();
   await p.close(); p = page(); await show(); expect(p.text()).toContain("No answer came back for this order"); await p.press("Send the same order again"); expect(made).toHaveLength(1); expect(server.state.orders.filter(o => o.status === "draft" && o.vendor === "US Foods")).toHaveLength(1);
+});
+test("an order that lands while the page was left and opened again isn't offered a second time", async () => {
+  let land; const real = api.createVersionedOrder.getMockImplementation(); api.createVersionedOrder.mockImplementation((...a) => new Promise(r => { land = () => r(real(...a)); })); await show(); await p.type("How many Sample fryer oil", "1"); await p.press("US Foods"); await p.type("How many Sample fries", "2"); await p.press("Look over the US Foods order"); await p.press("Save this order as a draft");
+  await p.close(); p = page(); global.crypto.randomUUID = () => "another-key"; await show(); expect(p.text()).toContain("No answer came back for this order"); await act(async () => land()); expect(p.text()).not.toContain("No answer came back"); expect(p.field("How many Sample fryer oil").value).toBe("1"); await p.press("US Foods"); expect(p.field("How many Sample fries").value).toBe(""); expect(server.state.orders.filter(o => o.status === "draft" && o.vendor === "US Foods")).toHaveLength(1);
 });
 test("numbers for another supplier stay when one order is saved, and changing supplier clears that item's number", async () => {
   await show(); await p.press("US Foods"); await p.type("How many Sample fries", "2"); await p.press("PFG"); await p.type("How many Sample fryer oil", "1"); await p.press("Look over the PFG order"); expect(p.text()).toContain("plus 1 item with no price"); await p.press("Save this order as a draft"); await p.press("US Foods (1)"); expect(p.field("How many Sample fries").value).toBe("2");

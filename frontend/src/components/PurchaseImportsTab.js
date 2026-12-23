@@ -35,12 +35,14 @@ export function SavedPurchase({ details }) {
 }
 
 // One invoice's review: what is typed, what is sent and what came back. The page around it decides how it looks.
-export function usePurchaseReview({ document, onPost, onCheckSaved, onInspectSaved, busy, correctionMode = false }) {
+// kept: a store for a review nobody has sent yet, so it is still there after the file is closed and opened again.
+export function usePurchaseReview({ document, onPost, onCheckSaved, onInspectSaved, busy, correctionMode = false, kept = null, keptAs = "" }) {
   const mappings = correctionMode ? document.currentMappings || [] : [];
   const retained = !correctionMode ? document.pendingRequest : null;
-  const [receivedDate, setReceivedDate] = useState(retained?.body.received_date ?? mappings.find(m => m.movement_kind === "receipt")?.inventory_record_date ?? "");
-  const [currencyConfirmed, setCurrencyConfirmed] = useState(retained?.body.confirmed_currency === "USD");
-  const [reviews, setReviews] = useState(() => Object.fromEntries(document.lines.map(line => {
+  const early = !retained && kept?.get(keptAs), begun = early && document.lines.every(l => early.reviews[l.id]) ? early : null;
+  const [receivedDate, setReceivedDate] = useState(retained?.body.received_date ?? begun?.receivedDate ?? mappings.find(m => m.movement_kind === "receipt")?.inventory_record_date ?? "");
+  const [currencyConfirmed, setCurrencyConfirmed] = useState(retained?.body.confirmed_currency === "USD" || !!begun?.currencyConfirmed);
+  const [reviews, setReviews] = useState(() => begun?.reviews || Object.fromEntries(document.lines.map(line => {
     const retainedLine = retained?.body.lines.find(r => r.line_id === line.id);
     if (retainedLine) return [line.id, { ...retainedLine,
       item_code: retainedLine.item_code ?? "", base_unit: retainedLine.base_unit ?? "", received_quantity: retainedLine.received_quantity ?? "",
@@ -54,7 +56,7 @@ export function usePurchaseReview({ document, onPost, onCheckSaved, onInspectSav
       base_units_per_received_unit: m?.base_units_per_received_unit || u?.base_units_per_source_unit || "", movement_date: m?.inventory_record_date || "", original_line_id: m?.credit_original_line_id || "", verified: false, note: "",
     }];
   })));
-  const [error, setError] = useState("");
+  const [error, setError] = useState(""), [refused, setRefused] = useState(false);
   const [savedStatus, setSavedStatus] = useState("");
   const [checkingSaved, setCheckingSaved] = useState(false);
   const [savedDetails, setSavedDetails] = useState(null), [detailsError, setDetailsError] = useState("");
@@ -64,7 +66,7 @@ export function usePurchaseReview({ document, onPost, onCheckSaved, onInspectSav
     setReviews(r => ({ ...r, [id]: { ...r[id], ...patch, verified: patch.verified ?? false } }));
   }
   async function post() {
-    setError("");
+    setError(""); setRefused(false);
     setSavedStatus("");
     if (!request.current) {
       const lines = document.lines.map(line => {
@@ -81,7 +83,7 @@ export function usePurchaseReview({ document, onPost, onCheckSaved, onInspectSav
       request.current = { key: crypto.randomUUID(), body: { confirmed_currency: "USD", received_date: empty(receivedDate), lines } };
     }
     try { await onPost(document.id, request.current.body, request.current.key); }
-    catch (e) { if (correctionMode) request.current = null; setError(errorText(e)); }
+    catch (e) { if (correctionMode) request.current = null; setRefused([400, 403, 404, 409, 422].includes(e?.response?.status)); setError(errorText(e)); }
   }
   async function checkSaved() {
     setCheckingSaved(true); setSavedStatus(""); setError(""); setSavedDetails(null);
@@ -96,13 +98,20 @@ export function usePurchaseReview({ document, onPost, onCheckSaved, onInspectSav
   const posted = document.status === "posted" || corrected;
   const blockedRetry = ["held", "other_request"].includes(recovery?.kind);
   const frozen = posted || busy || !!request.current;
+  const first = useRef(reviews);
+  useEffect(() => {
+    if (!kept) return;
+    if (posted) kept.delete(keptAs);
+    // What was sent and not confirmed is its own record; this copy is for changing it if that one is dropped.
+    else if (retained ? !kept.has(keptAs) : reviews !== first.current || receivedDate || currencyConfirmed) kept.set(keptAs, { reviews, receivedDate, currencyConfirmed });
+  }, [kept, keptAs, posted, retained, reviews, receivedDate, currencyConfirmed]);
   async function inspect() {
     setDetailsError(""); setSavedDetails(null);
     try { setSavedDetails(await onInspectSaved(document.id)); } catch (e) { setDetailsError(errorText(e)); }
   }
   const submit = () => post().catch(e => setError(errorText(e)));
   const canPost = !(busy || checkingSaved || blockedRetry || retained?.needsCheck || !currencyConfirmed || document.status === "held" || document.lines.some(l => !reviews[l.id].verified || !reviews[l.id].note.trim()));
-  return { retained, receivedDate, setReceivedDate, currencyConfirmed, setCurrencyConfirmed, reviews, change, error, savedStatus, checkingSaved, checkSaved, savedDetails, detailsError, inspect, submitted: !!request.current,
+  return { retained, receivedDate, setReceivedDate, currencyConfirmed, setCurrencyConfirmed, reviews, change, error, refused, savedStatus, checkingSaved, checkSaved, savedDetails, detailsError, inspect, submitted: !!request.current,
     recovery, corrected, posted, frozen, submit, canPost };
 }
 
@@ -216,7 +225,7 @@ export function usePurchaseInvoices({ restaurantId, actorId }) {
   const [files, setFiles] = useState([]), [items, setItems] = useState([]), [history, setHistory] = useState([]);
   const [selected, setSelected] = useState(null), [sourceRows, setSourceRows] = useState(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [message, setMessage] = useState("");
-  const [ready, setReady] = useState(false), [more, setMore] = useState(false);
+  const [ready, setReady] = useState(false), [asked, setAsked] = useState(false), [more, setMore] = useState(false);
   const [reportingReady, setReportingReady] = useState(false);
   const [previewEpoch, setPreviewEpoch] = useState(0);
   const [manualReady, setManualReady] = useState(false), [vendors, setVendors] = useState([]);
@@ -330,7 +339,7 @@ export function usePurchaseInvoices({ restaurantId, actorId }) {
   }
   useEffect(() => {
     scope.active = true;
-    setSelected(null); setPendingPurchases([]); setDiscardReview(null); setReady(false); setError(""); setMessage("");
+    setSelected(null); setPendingPurchases([]); setDiscardReview(null); setReady(false); setAsked(false); setError(""); setMessage("");
     setBusy(false); setFiles([]); setItems([]); setHistory([]); setSourceRows(null);
     setPendingCorrections([]); setCorrectionChecks({}); setCorrectionDiscard(null);
     try { setPendingCorrections(correctionJournal.list()); setCorrectionRecoveryUnavailable(false); }
@@ -339,7 +348,7 @@ export function usePurchaseInvoices({ restaurantId, actorId }) {
     catch (e) { setRecoveryUnavailable(true); setError(errorText(e)); }
     Promise.all([api.purchaseCapabilities(restaurantId), api.purchaseItems(restaurantId)]).then(async ([capabilities, list]) => {
       if (!scope.active) return;
-      setReady(capabilities.enabled); setReportingReady(!!capabilities.reportingReady); setItems(list);
+      setReady(capabilities.enabled); setAsked(true); setReportingReady(!!capabilities.reportingReady); setItems(list);
       setManualReady(!!capabilities.manualReady);
       setUnitsReady(!!capabilities.unitsReady);
       if (capabilities.manualReady) {
@@ -588,7 +597,7 @@ export function usePurchaseInvoices({ restaurantId, actorId }) {
   });
   const corrections = id => api.purchaseCorrections(restaurantId, id);
   const showSourceRows = offset => action(() => loadSourceRows(offset));
-  return { files, more, items, history, selected, sourceRows, busy, setBusy, error, message, ready, reportingReady, previewEpoch, manualReady, vendors, unitsReady, pendingCorrections, correctionChecks, correctionRecoveryUnavailable, correctionDiscard, setCorrectionDiscard, pendingPurchases, recoveryUnavailable, discardReview, setDiscardReview, checkCorrection, retryCorrection, prepareCorrectionDiscard, confirmCorrectionDiscard, restorePending, prepareDiscard, confirmDiscard, sourceCaptured, post, checkSaved, inspectSaved, previewCorrection, correct, openFile, closeFile, olderFiles, download, showSourceRows, corrections };
+  return { files, more, items, history, selected, sourceRows, busy, setBusy, error, message, ready, asked, reportingReady, previewEpoch, manualReady, vendors, unitsReady, pendingCorrections, correctionChecks, correctionRecoveryUnavailable, correctionDiscard, setCorrectionDiscard, pendingPurchases, recoveryUnavailable, discardReview, setDiscardReview, checkCorrection, retryCorrection, prepareCorrectionDiscard, confirmCorrectionDiscard, restorePending, prepareDiscard, confirmDiscard, sourceCaptured, post, checkSaved, inspectSaved, previewCorrection, correct, openFile, closeFile, olderFiles, download, showSourceRows, corrections };
 }
 
 // Submitted postings and corrections whose answer never came: check, send again, or let go. Nothing shows when there are none.

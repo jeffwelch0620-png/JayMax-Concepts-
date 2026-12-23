@@ -4,13 +4,13 @@ import { amountText, many } from "../lib/prepSetup";
 import { errorText, useSave } from "../lib/useSave";
 import { alt, box, card, go } from "./BulkPrepSheetNew";
 import { NativeOrderReconciliation } from "./NativeOrderReconciliation";
-import { dayText } from "./OrderCycle";
+import { dayOf, dayText } from "./OrderCycle";
 
 // Checking in a delivery (Jeff 2026-12-23, step 5 of the new screens; layout only). A posted invoice is matched to the
 // order it came from and the two are compared. It never adds stock or cost: the invoice already did. The same review
 // and link as NativeOrderReceiving.js. An invoice that was corrected afterwards is compared again in the older form.
 const h2 = "font-display text-2xl font-bold text-jm-ink-strong", bad = "rounded-xl bg-jm-bad-soft text-jm-bad font-semibold p-3 text-base", warn = "rounded-xl bg-jm-warn-soft text-jm-warn font-semibold p-3 text-base", soft = "text-base text-jm-ink-2";
-const EXTRA = "extra", zero = v => /^[+-]?0*(\.0*)?$/.test(String(v ?? "").trim());
+const EXTRA = "extra", zero = v => Number(v) === 0;
 const receipts = doc => (doc?.currentMappings || []).filter(m => m.classification === "food" && m.movement_kind === "receipt");
 const against = r => zero(r.differenceBase) ? "as ordered" : `${amountText(String(r.differenceBase).replace(/^[+-]/, ""), r.baseUnit)} ${String(r.differenceBase).startsWith("-") ? "short" : "over"}`;
 const Compared = ({ rows }) => rows.map(r => <div key={r.po_line_id} className="border-t border-jm-line mt-2 pt-2 flex flex-wrap justify-between gap-3 text-base"><span><b className="text-jm-ink-strong">{r.name}</b><span className="block text-jm-ink-2">Ordered {amountText(r.orderedBaseQuantity, r.baseUnit)}, received {amountText(r.receivedBase, r.baseUnit)}</span></span><b className={zero(r.differenceBase) ? "text-jm-ok" : "text-jm-warn"}>{against(r)}</b></div>);
@@ -57,8 +57,8 @@ export function DeliveryCheck({ rid, orderRef, drafts, canCheckIn = true, onSave
   if (!data) return error ? <div role="alert" className={`${bad} flex flex-wrap justify-between items-center gap-3`}><span>{error}</span><button type="button" className={alt} onClick={load}>Try again</button></div> : <p role="status" className="text-base">Loading the delivery…</p>;
   const taking = canCheckIn && ["sent", "receiving"].includes(data.order.status), stale = data.history.some(h => h.stale);
   return <section className={`${card} p-5 space-y-3`} aria-label="Delivery"><h2 className={h2}>{taking ? "Check in the delivery" : "What was delivered"}</h2>
-    {data.history.map(h => <div key={h.id} className="border-t border-jm-line pt-3"><b className="text-base text-jm-ink-strong">Checked in {dayText(String(h.confirmed_at).slice(0, 10))}{h.note ? `: ${h.note}` : ""}</b><Compared rows={h.reviewed_plan.comparison} />
-      {!!h.reconciliations?.length && <p className={soft}>Compared again {h.reconciliations.length === 1 ? "once" : `${h.reconciliations.length} times`} after the invoice was corrected.</p>}
+    {data.history.map(h => <div key={h.id} className="border-t border-jm-line pt-3"><b className="text-base text-jm-ink-strong">Checked in {dayOf(h.confirmed_at)}{h.note ? `: ${h.note}` : ""}</b><Compared rows={h.reviewed_plan.comparison} />
+      {(h.reconciliations || []).map(n => <p key={n.id} className={soft}>Compared again {dayOf(n.confirmed_at)}, after the invoice was corrected{n.note ? `: ${n.note}` : ""}. Received then: {n.reviewed_plan.receiptLines.map(l => amountText(l.base_quantity, l.base_unit)).join(", ") || "no food"}.</p>)}
       {h.stale && <div className={`${warn} mt-2 flex flex-wrap justify-between items-center gap-3`}><span>The invoice was corrected after this, so these numbers may be wrong.</span>{canCheckIn && data.reconciliationReady && !again && <button type="button" className={alt} onClick={() => setAgain(h.id)}>Compare again</button>}</div>}</div>)}
     {again && <div className="jm-big"><NativeOrderReconciliation key={again} restaurantId={rid} orderRef={orderRef} receiptId={again} onClose={() => { setAgain(null); load(); }} onSaved={async r => { await load(); onSaved?.(r); }} /></div>}
     {taking && !again && (stale ? <p className="text-base">Compare the corrected invoice first. Then the next delivery can be checked in.</p> : plan ? <div className="space-y-3">

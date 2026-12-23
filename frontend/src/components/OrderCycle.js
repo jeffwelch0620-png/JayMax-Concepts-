@@ -11,6 +11,9 @@ const WORD = { due: "not done yet", overdue: "past due", done: "done", late: "do
 const TONE = { due: "text-jm-warn", overdue: "text-jm-bad", done: "text-jm-ok", late: "text-jm-warn", upcoming: "text-jm-ink-2" };
 export const dayText = d => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric", timeZone: "UTC" });
 
+// A moment, as the day it was here. A date with no time in it is already a day.
+export const dayOf = at => { const d = new Date(at); return !at || Number.isNaN(d.getTime()) ? "" : dayText(d.toLocaleDateString("en-CA")); };
+
 export function OrderCycle({ rid, epoch = 0, onRead }) {
   const [view, setView] = useState(null), [error, setError] = useState(""), [reason, setReason] = useState(""), reads = useRef(0), live = useRef(true), save = useSave(`late-count:${rid}`), tell = useRef(onRead); tell.current = onRead;
   async function load() {
