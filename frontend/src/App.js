@@ -32,7 +32,7 @@ import { AnalyticsTab } from "./components/AnalyticsTab";
 import { canSeeAnalytics } from "./lib/positions";
 import { visibleTabs as tabsFor } from "./lib/visibleTabs";
 import { landingPage, menuFor, menuPages } from "./lib/menu";
-import { chooseOldScreens, newScreensOn, SCREENS_CHANGED_EVENT } from "./lib/newScreens";
+import { chooseOldScreens, newScreensBuilt, newScreensOn, SCREENS_CHANGED_EVENT } from "./lib/newScreens";
 import { overviewContext } from "./lib/managerOverview";
 import { SchedulingTab } from "./components/SchedulingTab";
 import { StaffTab } from "./components/StaffTab";
@@ -66,7 +66,12 @@ const TABS = [
 ];
 
 const DEFAULT_PERIOD = (() => { const w = workweekRange(); return { periodStart: w.start, periodEnd: w.end, dishSales: {}, itemCounts: {} }; })();
+// Pages that show the store's saved lists. The others read for themselves and have their own Refresh.
+const STATE_PAGES = ["prep", "setup", "costing", "menu", "recipeCards", "invoices", "order"];
 const EMPTY_STATE = { items: [], purchases: [], dishes: [], adjustments: [], reportingPeriods: [], prepStock: [], prepLogs: [], salesPeriod: DEFAULT_PERIOD, areas: [] };
+
+// Where a login starts: every store for an owner, else its own store.
+const startAt = user => user?.role === "owner" ? "owner" : (user?.locations || [])[0] || "berts";
 
 export default function App() {
   const [session, setSession] = useState(() => api.currentSession());
@@ -76,7 +81,7 @@ export default function App() {
     window.addEventListener(api.SESSION_EXPIRED_EVENT, onExpired);
     return () => window.removeEventListener(api.SESSION_EXPIRED_EVENT, onExpired);
   }, []);
-  const [loc, setLoc] = useState(() => api.currentSession()?.user?.role === "owner" ? "owner" : (api.currentSession()?.user?.locations || [])[0] || "berts");
+  const [loc, setLoc] = useState(() => startAt(api.currentSession()?.user));
   const [activeTab, setActiveTab] = useState(null);   // null: nothing picked yet, so the login's first tab
   const [newLook, setNewLook] = useState(newScreensOn), shownTab = useRef(null);
   useEffect(() => {
@@ -198,7 +203,7 @@ export default function App() {
   if (!session) {
     return staffOpen
       ? <StaffSheet drafts={drafts.current} onClose={() => { setLoginNotice(""); setStaffOpen(false); }} onPersonalLogin={() => { setStaffOpen(false); setLoginNotice("Manager and owner access requires your personal account."); }} />
-      : <Login onLogin={(sess) => { setLoginNotice(""); setSession(sess); }} onOpenStaff={() => { setLoginNotice(""); setStaffOpen(true); }} notice={loginNotice} />;   // the notice was for the email form; the next person starts fresh
+      : <Login onLogin={(sess) => { setLoginNotice(""); setLoc(startAt(sess?.user)); setAiRid(null); setAiOpen(false); setSession(sess); }} onOpenStaff={() => { setLoginNotice(""); setStaffOpen(true); }} notice={loginNotice} />;   // the notice was for the email form; the next person starts fresh
   }
   const stores = session.user.role === "owner" ? [OWNER, ...RESTAURANTS] : accessibleRestaurants;
   const openPage = id => { setPrepFocus(null); setHandoffFocus(null); setActiveTab(id); };
@@ -251,25 +256,20 @@ export default function App() {
           </>
         );
   const overlays = <>
-      {staffOpen && <StaffSheet drafts={drafts.current} onClose={() => setStaffOpen(false)} onPersonalLogin={() => { setStaffOpen(false); setLoginNotice("Manager and owner access requires your personal account."); }} />}
+      {staffOpen && <StaffSheet stores={accessibleRestaurants} drafts={drafts.current} onClose={() => setStaffOpen(false)} onPersonalLogin={() => { setStaffOpen(false); setLoginNotice("Manager and owner access requires your personal account."); }} />}
       <AiAssistant rid={aiRid || (isOwner ? "berts" : loc)} setRid={setAiRid} stores={accessibleRestaurants} open={aiOpen} onClose={() => setAiOpen(false)} />
   </>;
-  // Logins belong to no one store, so they open from the Ownership dashboard too.
-  if (newLook) return (
-    <div data-jm-theme="light" data-jm-store={current.id} data-jm-page="light">
-      <Toaster position="bottom-center" theme="light" toastOptions={{ style: { background: "var(--jm-surface)", border: "1px solid var(--jm-line-strong)", color: "var(--jm-ink-strong)", fontSize: "16px" } }} />
-      <AppShell title={isOwner ? "All stores" : current.short} stores={stores} loc={loc} onStore={id => id === loc ? openPage(null) : setLoc(id)} email={session.user.email}
-        menu={isOwner ? { tabs: [], setup: menuFor(["logins"]).setup } : menuFor(pages)} home={isOwner ? { id: "home", label: "Ownership dashboard" } : null}
-        page={isOwner && tab !== "logins" ? "home" : tab} onPage={openPage} onRefresh={isOwner ? null : store.refresh}
-        canSetTablet={["owner", "manager"].includes(session.user.role)} onStaff={() => setStaffOpen(true)} onAsk={() => setAiOpen(true)}
-        onOldScreens={() => chooseOldScreens(true)} onSignOut={signOut}>{content}</AppShell>
-      {overlays}
-    </div>
-  );
+  // One frame for both looks, so a change of look keeps an open staff screen and what is typed in it.
+  const look = newLook ? { "data-jm-theme": "light", "data-jm-store": current.id, "data-jm-page": "light" }
+    : { className: "min-h-screen bg-jm-bg text-slate-100", style: { "--jm-accent": storeMark(current.id), "--acc": "var(--jm-accent)" } };
   return (
-    <div className="min-h-screen bg-jm-bg text-slate-100" style={{ "--jm-accent": storeMark(current.id), "--acc": "var(--jm-accent)" }}>
-      <Toaster position="bottom-center" theme="dark" toastOptions={{ style: { background: "#161F30", border: "1px solid #28354A", color: "#F8FAFC" } }} />
-
+    <div {...look}>
+      <Toaster position="bottom-center" theme={newLook ? "light" : "dark"} offset={newLook ? 84 : undefined} toastOptions={{ style: { background: "var(--jm-surface)", border: "1px solid var(--jm-line-strong)", color: "var(--jm-ink-strong)", ...(newLook ? { fontSize: "16px" } : {}) } }} />
+      {newLook ? <AppShell title={isOwner ? "All stores" : current.short} stores={stores} loc={loc} onStore={id => id === loc ? openPage(null) : setLoc(id)} email={session.user.email}
+        menu={isOwner ? { tabs: [], setup: menuFor(["logins"]).setup } : menuFor(pages)} home={isOwner ? { id: "home", label: "Ownership dashboard" } : null}
+        page={isOwner && tab !== "logins" ? "home" : tab} onPage={openPage} onRefresh={STATE_PAGES.includes(tab) && !isOwner ? store.refresh : null}
+        canSetTablet={["owner", "manager"].includes(session.user.role)} onStaff={() => setStaffOpen(true)} onAsk={() => setAiOpen(true)}
+        onOldScreens={() => chooseOldScreens(true)} onSignOut={signOut}>{content}</AppShell> : <>
       <header className="sticky top-0 z-40 bg-[#0B0F17]/90 backdrop-blur-md border-b border-jm-line" data-testid="app-header">
         <div className="max-w-[1280px] mx-auto px-4 sm:px-6 pt-4">
           <div className="flex justify-between items-center flex-wrap gap-3">
@@ -334,6 +334,7 @@ export default function App() {
             ))}
           </div>
           <button onClick={signOut} data-testid="sign-out" className="mt-2 text-xs text-slate-500 hover:text-white">Sign out ({session.user.email})</button>
+          {newScreensBuilt && <button onClick={() => chooseOldScreens(false)} data-testid="use-new-screens" className="mt-2 ml-4 text-xs text-slate-300 underline">Use the new screens</button>}
 
           {!isOwner && <nav className="flex gap-0.5 mt-2 overflow-x-auto" data-testid="main-nav">
             {visibleTabs.map(t => { const Icon = t.icon; return (
@@ -346,6 +347,7 @@ export default function App() {
       </header>
 
       <main className="max-w-[1280px] mx-auto px-4 sm:px-6 py-6 pb-20">{content}</main>
+      </>}
 
       {overlays}
     </div>

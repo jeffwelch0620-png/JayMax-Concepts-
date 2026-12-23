@@ -5,7 +5,7 @@ import * as api from "./lib/api";
 import { chooseOldScreens, newScreensOn } from "./lib/newScreens";
 import { useStoreState } from "./lib/useStoreState";
 import { overviewTestOwner as owner } from "./testFixtures/managerOverview";
-jest.mock("./lib/api", () => ({ currentSession: jest.fn(), authLogout: jest.fn(), actualInventoryEnabled: true, prepExecutionEnabled: true, analyticsEnabled: true, nativePurchasesEnabled: true, SESSION_EXPIRED_EVENT: "test-expired" }));
+jest.mock("./lib/api", () => ({ currentSession: jest.fn(), authLogin: jest.fn(), authLogout: jest.fn(), actualInventoryEnabled: true, prepExecutionEnabled: true, analyticsEnabled: true, nativePurchasesEnabled: true, SESSION_EXPIRED_EVENT: "test-expired" }));
 jest.mock("./lib/newScreens", () => ({ newScreensBuilt: true, newScreensOn: jest.fn(), chooseOldScreens: jest.fn(), oldScreensChosen: () => false, SCREENS_CHANGED_EVENT: "test-screens-changed" }));
 jest.mock("./lib/useStoreState", () => ({ useStoreState: jest.fn() }));
 jest.mock("./components/AiAssistant", () => ({ AiAssistant: props => props.open ? <p data-testid="sous">{props.stores.map(s => s.short).join(",")}</p> : null }));
@@ -17,7 +17,7 @@ jest.mock("./components/ManagersPage", () => ({ ManagersPage: props => <div>TEST
 jest.mock("./components/PrepTab", () => ({ PrepTab: () => <p>TEST ONLY prep</p> }));
 jest.mock("./components/PurchaseOrdersTab", () => ({ PurchaseOrdersTab: props => <p>TEST ONLY orders {props.rid} {props.focusOrder?.id}</p> }));
 jest.mock("./components/OrderTab", () => ({ OrderTab: () => <p>TEST ONLY plan an order</p> }));
-jest.mock("./components/StaffSheet", () => ({ StaffSheet: () => <p>TEST ONLY staff screens</p> }));
+jest.mock("./components/StaffSheet", () => ({ StaffSheet: props => <div data-testid="staff-screens">{props.stores.map(s => s.short).join(",")}<input data-testid="typed" /></div> }));
 
 let root, container;
 const find = id => container.querySelector(`[data-testid="${id}"]`);
@@ -62,6 +62,29 @@ test("a General Manager lands on their store, with no other store on the page", 
   await click("open-ai-assistant"); expect(find("sous").textContent).toBe("Bert's");
   await click("go-prep"); expect(text()).toContain("TEST ONLY prep");
   expect(text()).not.toMatch(/Rudd|Papa/);
+});
+
+async function signIn(user) {
+  api.authLogin.mockResolvedValue({ user: { id: "TEST-ONLY", email: "someone@example.invalid", ...user }, token: "test-only" });
+  await click("sign-in-email");
+  await act(async () => container.querySelector("form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+}
+test("each person who signs in on the same device starts where they belong", async () => {
+  api.currentSession.mockReturnValue(null); await act(async () => root.render(<App />));
+  await signIn({ role: "owner", locations: [] }); expect(text()).toContain("TEST ONLY ownership"); await click("sign-out");
+  await signIn({ role: "manager", position: "GM", locations: ["rudds"] }); expect(text()).toContain("TEST ONLY managers rudds"); expect(find("header-title").textContent).toBe("Rudd's"); await click("sign-out");
+  await signIn({ role: "owner", locations: [] }); expect(text()).toContain("TEST ONLY ownership");
+});
+
+test("the staff screens opened by a manager offer their store only, and stay open when the look changes", async () => {
+  await open({ role: "manager", position: "GM", locations: ["berts"] }); await click("open-staff-sheet"); expect(find("staff-screens").textContent).toBe("Bert's");
+  find("typed").value = "half typed";
+  await act(async () => { newScreensOn.mockReturnValue(false); window.dispatchEvent(new Event("test-screens-changed")); });
+  expect(find("app-shell")).toBeNull(); expect(find("typed").value).toBe("half typed"); expect(find("use-new-screens")).not.toBeNull();
+});
+
+test("Refresh shows only on pages it refreshes", async () => {
+  await open({ role: "owner" }); await click("location-tab-berts"); expect(find("refresh-location-data")).toBeNull(); await click("nav-tab-prep"); expect(find("refresh-location-data")).not.toBeNull();
 });
 
 test("the menu on a phone opens, closes with Escape, and closes when a page is picked", async () => {

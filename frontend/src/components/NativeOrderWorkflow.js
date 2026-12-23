@@ -4,7 +4,7 @@ import { OrderCalendar } from "./OrderCalendar";
 import { NativeOrderReceiving } from "./NativeOrderReceiving";
 import { PageTitle, cardCls, inpCls, btnAcc, btnGhost } from "./common";
 const actions = { draft:["submit","archive"],pending:["approve","reject"],approved:["send"],rejected:["reopen","archive"],sent:[],receiving:[],received:[] };
-export function NativeOrderWorkflow({ rid, showToast, onInventoryChange }) {
+export function NativeOrderWorkflow({ rid, showToast, onInventoryChange, focusOrder }) {
   const [orders,setOrders]=useState([]),[note,setNote]=useState(""),[error,setError]=useState(""),[busy,setBusy]=useState(false),[pending,setPending]=useState(null);
   const alive=useRef(true),reads=useRef(0);
   async function load() {
@@ -18,6 +18,9 @@ export function NativeOrderWorkflow({ rid, showToast, onInventoryChange }) {
     } catch(e) { if (alive.current && read===reads.current) setError(e?.response?.data?.detail || e.message || "Could not load orders."); }
   }
   useEffect(()=>{alive.current=true;load();return()=>{alive.current=false;++reads.current;};},[rid]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Opened from an order waiting on the Ownership dashboard: that order comes first, marked, and in view.
+  const shown=focusOrder?.id ? [...orders].sort((a,b)=>(b.id===focusOrder.id)-(a.id===focusOrder.id)) : orders,found=orders.some(p=>p.id===focusOrder?.id);
+  useEffect(()=>{if(found)document.querySelector('[data-testid="focused-order"]')?.scrollIntoView?.({block:"center"});},[found,focusOrder]);
   async function command(po,action) {
     if (busy || (pending && pending.ref!==po?.id)) return;
     const attempt=pending || {ref:po.id,version:po.orderVersion,key:crypto.randomUUID(),body:{action,note:note.trim()}};
@@ -50,7 +53,7 @@ export function NativeOrderWorkflow({ rid, showToast, onInventoryChange }) {
     {pending && <button className={btnAcc} disabled={busy} onClick={()=>command({id:pending.ref})}>Retry the same order command</button>}
     {pending && <p>Awaiting confirmation. A retry uses the same request and cannot repeat the transition or create another draft.</p>}
     {error && <p role="alert">{error}</p>}
-    {orders.map(po=><div key={po.id} className={`${cardCls} p-4`}>
+    {shown.map(po=><div key={po.id} data-testid={po.id===focusOrder?.id ? "focused-order" : undefined} className={`${cardCls} p-4 ${po.id===focusOrder?.id ? "ring-2 ring-[var(--jm-accent)]" : ""}`}>
       <h2>{po.vendor} · {po.status} · {po.id}</h2><p>Version {po.orderVersion} · Estimate {po.total==null ? "unknown / incomplete" : `$${po.total}`} · Created by {po.creatorActor || "unverified legacy identity"}</p>
       <ul>{po.lines.map((l,i)=><li key={i}>{l.name} · {l.vendorSku} · {l.qty} {l.purchaseUnit} · {l.unitCost==null ? "Price unknown" : `$${l.unitCost} per ${l.purchaseUnit}`}</li>)}</ul>
       <div className="flex gap-2">{(actions[po.status]||[]).map(a=><button key={a} className={btnAcc} disabled={busy || !!pending || (a==="reject" && !note.trim())} onClick={()=>command(po,a)}>{a}</button>)}

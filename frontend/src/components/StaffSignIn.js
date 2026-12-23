@@ -16,8 +16,8 @@ const detail = (e, fallback) => {
 // Employee sign-in: own name and PIN (Jeff 2026-10-30). The name is typed, with matches from 2
 // letters on, so the store's roster is never listed. A first PIN from an owner is replaced here.
 // large: the new screens' big buttons and boxes (Jeff 2026-12-21: "Large and easy to press like all others").
-export function StaffSignIn({ rid, setRid, onSignedIn, large = false }) {
-  const only = tabletStore(), offered = only ? RESTAURANTS.filter((r) => r.id === only) : RESTAURANTS;   // a device set to one store offers no other
+export function StaffSignIn({ rid, setRid, onSignedIn, large = false, stores = RESTAURANTS }) {
+  const only = tabletStore(), offered = only ? RESTAURANTS.filter((r) => r.id === only) : stores;   // a device set to one store offers no other
   const remembered = api.rememberedStaff(rid);
   const [member, setMember] = useState(remembered ? { id: remembered.id, name: remembered.name } : null);
   const [query, setQuery] = useState("");
@@ -110,7 +110,7 @@ export function StaffSignIn({ rid, setRid, onSignedIn, large = false }) {
   return (
     <div className={`${cardCls} p-6`} data-testid="staff-sign-in">
       <div className="flex items-center gap-2 mb-4"><Lock size={16} style={{ color: "var(--jm-brand)" }} /><span className={`font-display font-bold text-slate-100 ${large ? "text-2xl" : ""}`}>Sign in with your name and PIN</span></div>
-      {only && rid === only ? <p className={`mb-4 font-bold text-slate-100 ${large ? "text-xl" : ""}`} data-testid="staff-only-store">{offered[0].short}</p>
+      {offered.length === 1 && rid === offered[0].id ? <p className={`mb-4 font-bold text-slate-100 ${large ? "text-xl" : ""}`} data-testid="staff-only-store">{offered[0].short}</p>
       : <div className={large ? "grid grid-cols-3 gap-2 mb-4" : "flex gap-2 mb-4 flex-wrap"}>
         {offered.map((r) => (
           <button key={r.id} onClick={() => setRid(r.id)} data-testid={`staff-store-${r.id}`}

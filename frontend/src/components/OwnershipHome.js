@@ -34,7 +34,7 @@ function StoreCard({ store, day, round, analytics, summary, onOpen }) {
   const s = useStoreDay(store.id, day, api), { now, actions, failed, waiting, refresh } = s;
   useEffect(() => { if (round) refresh(); }, [round]); // eslint-disable-line react-hooks/exhaustive-deps
   const [night, nightLate] = now.night?.data ? nightText(now.night.data.flows) : [now.night ? "Couldn't read" : "Loading…", !!now.night];
-  const bulk = (now.supply?.data?.requests || []).filter(r => r.store_id === s.store && r.status !== "cancelled").sort((a, b) => b.run_date.localeCompare(a.run_date))[0];
+  const bulk = (now.supply?.data?.requests || []).filter(r => r.store_id === s.store && r.status !== "cancelled").sort((a, b) => (b.status === "sent") - (a.status === "sent") || b.run_date.localeCompare(a.run_date))[0];   // one still to check in comes first
   const read = analytics.data?.stores?.find(x => x.store_id === canonicalStoreId(store.id)), money = summary.data?.stores?.find(x => x.id === store.id);
   const head = waiting.length ? "Checking…" : actions.length ? `${actions.length} ${actions.length === 1 ? "thing needs" : "things need"} a manager` : failed.length ? "Not everything could be checked" : "Nothing needs a manager";
   return <section className={card} style={{ borderTop: `5px solid ${storeMark(store.id)}` }} aria-label={store.short} data-testid={`store-card-${store.id}`}>
@@ -73,7 +73,7 @@ export function OwnershipHome({ onOpenLocation, onOpenOrder }) {
       {orders.error ? <p role="alert" className="text-base text-jm-warn mt-2">Couldn't read the orders waiting for approval: {orders.error}</p>
         : !orders.data ? <p role="status">Loading…</p> : !waiting.length ? <p className="text-base mt-2">No orders are waiting for approval.</p>
           : waiting.map(po => <div key={po.id} className="border-t border-jm-line mt-3 pt-3 flex flex-wrap justify-between items-center gap-3" data-testid={`owner-po-${po.id}`}>
-            <span className="text-base"><b className="block text-lg text-jm-ink-strong">{po.restaurantName}: {po.vendor} order</b>{po.lines?.length || 0} {po.lines?.length === 1 ? "line" : "lines"}, {fmtMoney(po.total)}</span>
+            <span className="text-base"><b className="block text-lg text-jm-ink-strong">{po.restaurantName}: {po.vendor} order</b>{po.lines?.length || 0} {po.lines?.length === 1 ? "line" : "lines"}, {po.total == null ? "a price is missing, so no total" : fmtMoney(po.total)}</span>
             <button type="button" className={go} onClick={() => onOpenOrder(po.restaurantId, po.id)}>Review order</button></div>)}</section>
     <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3 items-start">
       {RESTAURANTS.map(store => <StoreCard key={store.id} store={store} day={day} round={round} analytics={analytics} summary={summary} onOpen={onOpenLocation} />)}</div>

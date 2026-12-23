@@ -31,16 +31,24 @@ function TabletStore({ stores }) {
 }
 
 export function AppShell({ title, stores, loc, onStore, menu, page, onPage, home, email, onRefresh, onStaff, onAsk, onOldScreens, onSignOut, canSetTablet, children }) {
-  const [open, setOpen] = useState(false), opener = useRef(null), closer = useRef(null);
+  const [open, setOpen] = useState(false), opener = useRef(null), closer = useRef(null), dialog = useRef(null);
   const tab = menu.tabs.find(t => t.pages.some(p => p.id === page)), pages = tab?.pages || [];
-  const close = () => { setOpen(false); opener.current?.focus(); };
+  const close = () => setOpen(false);
   const go = id => { setOpen(false); onPage(id); };
   useEffect(() => {
     if (!open) return undefined;
     closer.current?.focus();
-    const key = e => { if (e.key === "Escape") close(); };
+    // Tab stays inside the menu while it is open, and closing it gives focus back to its button.
+    const key = e => {
+      if (e.key === "Escape") return close();
+      if (e.key !== "Tab") return undefined;
+      const all = [...dialog.current.querySelectorAll("button, select")], first = all[0], last = all[all.length - 1], at = document.activeElement;
+      if (!dialog.current.contains(at) || at === (e.shiftKey ? first : last)) { e.preventDefault(); (e.shiftKey ? last : first).focus(); }
+      return undefined;
+    };
+    const button = opener.current;
     window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
+    return () => { window.removeEventListener("keydown", key); button?.focus(); };
   }, [open]);
   const link = p => <button key={p.id} type="button" className={row(p.id === page)} aria-current={p.id === page ? "page" : undefined} onClick={() => go(p.id)} data-testid={`nav-page-${p.id}`}>{p.label}</button>;
   const act = (label, fn, testId) => fn && <button type="button" className={row(false)} onClick={() => { setOpen(false); fn(); }} data-testid={testId}>{label}</button>;
@@ -81,7 +89,7 @@ export function AppShell({ title, stores, loc, onStore, menu, page, onPage, home
         className={`flex-1 min-w-0 min-h-[60px] flex flex-col items-center justify-center gap-0.5 text-sm ${t === tab ? "text-jm-accent font-bold" : "text-jm-ink-2"}`}><Icon size={22} aria-hidden="true" />{t.label}</button>; })}
     </nav>}
     {open && <div className="lg:hidden fixed inset-0 z-50 bg-black/60 no-print" onClick={close}>
-      <div role="dialog" aria-modal="true" aria-label="Menu" data-testid="menu-dialog" onClick={e => e.stopPropagation()} className="ml-auto h-full w-[320px] max-w-[88vw] bg-jm-surface overflow-y-auto p-3 pb-8">
+      <div ref={dialog} role="dialog" aria-modal="true" aria-label="Menu" data-testid="menu-dialog" onClick={e => e.stopPropagation()} className="ml-auto h-full w-[320px] max-w-[88vw] bg-jm-surface overflow-y-auto p-3 pb-8">
         <div className="flex justify-between items-center mb-2"><b className="px-3 text-lg text-jm-ink-strong">Menu</b>
           <button type="button" ref={closer} aria-label="Close menu" onClick={close} className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg border border-jm-line-strong text-jm-ink-strong"><X size={20} aria-hidden="true" /></button></div>
         <StoreRow stores={stores} loc={loc} onStore={id => { setOpen(false); onStore(id); }} className="px-3 mb-2" />

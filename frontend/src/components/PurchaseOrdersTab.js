@@ -11,7 +11,7 @@ const STATUS_META = {
   pending: { label: "Pending Approval", color: "var(--jm-warn)", bg: "var(--jm-warn-soft)" },
   approved: { label: "Approved", color: "var(--jm-ok)", bg: "var(--jm-ok-soft)" },
   sent: { label: "Sent to Supplier", color: "var(--jm-info)", bg: "var(--jm-info-soft)" },
-  received: { label: "Received", color: "var(--jm-info)", bg: "var(--jm-info-soft)" },
+  received: { label: "Received", color: "var(--jm-ok)", bg: "var(--jm-ok-soft)" },
   receiving: { label: "Partially received", color: "var(--jm-info)", bg: "var(--jm-info-soft)" },
   rejected: { label: "Rejected", color: "var(--jm-bad)", bg: "var(--jm-bad-soft)" },
 };
@@ -125,7 +125,7 @@ export function PurchaseOrdersTab({ rid, showToast, onInventoryChange, focusOrde
   function openReceive(po) { const lines = {}; po.lines.forEach((l) => (lines[l.controlNumber] = l.qty)); setReceiving({ oid: po.id, po, lines, invoiceNumber: "" }); }
   function openEmail(po) { setEmailing({ oid: po.id, email: contacts[po.vendor] || "" }); }
 
-  if (api.orderWorkflowEnabled) return <NativeOrderWorkflow key={rid} rid={rid} showToast={showToast} onInventoryChange={onInventoryChange} />;
+  if (api.orderWorkflowEnabled) return <NativeOrderWorkflow key={rid} rid={rid} focusOrder={focusOrder} showToast={showToast} onInventoryChange={onInventoryChange} />;
   return (
     <div className="fade-slide-in" data-testid="purchase-orders-tab">
       <PageTitle right={

@@ -41,7 +41,8 @@ const bulkSheet = (duty, rid, newLook) => duty === api.PREP_TABLET && !!rid && r
 // Where a personal sign-in lands: the nightly count for a night manager, the Bulk prep sheet for a prep tablet, else their shift (Prep).
 const landing = (duty, rid, newLook) => nightCount(duty) ? "night" : bulkSheet(duty, rid, newLook) ? "bulk" : api.staffPrepTasksEnabled ? "prep" : "tasks";
 
-export function StaffSheet({ onClose, onPersonalLogin, drafts }) {
+// stores: the ones this device may sign staff in to; a manager who opens it from the app offers only their own.
+export function StaffSheet({ onClose, onPersonalLogin, drafts, stores = RESTAURANTS }) {
   const privatePrepCountDrafts = useRef(new Map());
   const taskRequests = useRef(0);
   useEffect(() => () => { taskRequests.current += 1; }, []);
@@ -49,7 +50,7 @@ export function StaffSheet({ onClose, onPersonalLogin, drafts }) {
   const personal = api.staffPersonalLoginEnabled;
   // A personal session survives a reload in the same tab, never beyond it.
   const resumed = personal ? api.currentStaffSession() : null;
-  const [rid, setRid] = useState(resumed?.rid || tabletStore());
+  const [rid, setRid] = useState(resumed?.rid || tabletStore() || (stores.length === 1 ? stores[0].id : ""));
   const [duty, setDuty] = useState(resumed?.duty || null);
   // The prep tablet opens on Bulk prep where Bulk is made; at Bert's (Bulk made at Rudd's) it opens on Daily.
   const [chosenTrack, setTrack] = useState(resumed?.duty === api.PREP_TABLET ? "bulk" : "daily");
@@ -274,7 +275,7 @@ export function StaffSheet({ onClose, onPersonalLogin, drafts }) {
         {!unlocked && personal ? (
           <>
             {err && <div role="alert" className="text-red-400 text-sm mb-3" data-testid="staff-signed-out">{err}</div>}
-            <StaffSignIn rid={rid} setRid={setRid} onSignedIn={signedIn} large={newLook} />
+            <StaffSignIn rid={rid} setRid={setRid} onSignedIn={signedIn} large={newLook} stores={stores} />
           </>
         ) : !unlocked && roster ? (
           <div className={`${cardCls} p-6`} data-testid="staff-roster-picker">
@@ -294,7 +295,7 @@ export function StaffSheet({ onClose, onPersonalLogin, drafts }) {
           <div className={`${cardCls} p-6`} data-testid="staff-pin-gate">
             <div className="flex items-center gap-2 mb-4"><Lock size={16} style={{ color: "var(--jm-brand)" }} /><span className="font-display font-bold text-slate-100">Enter your store's staff PIN</span></div>
             <div className="flex gap-2 mb-4 flex-wrap">
-              {RESTAURANTS.filter((r) => !tabletStore() || r.id === tabletStore()).map((r) => (
+              {(tabletStore() ? RESTAURANTS.filter((r) => r.id === tabletStore()) : stores).map((r) => (
                 <button key={r.id} onClick={() => setRid(r.id)} data-testid={`staff-store-${r.id}`}
                   className={`rounded-full px-4 py-2 text-sm font-bold border transition ${rid === r.id ? "text-jm-on-accent" : "text-slate-400 bg-jm-surface border-jm-line"}`}
                   style={rid === r.id ? { background: storeMark(r.id), borderColor: storeMark(r.id) } : {}}>

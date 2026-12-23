@@ -58,6 +58,15 @@ test("a read that failed is named, and never shows as nothing to do", async () =
   expect(card).toContain("Couldn't read sales."); expect(card).toContain("Not everything could be checked"); expect(card).toContain("Last night's countCouldn't read"); expect(card).toContain("Food received, 30 daysCouldn't read");
 });
 
+test("an order with a price missing says so instead of $0.00, and Bulk still to check in shows before a newer run", async () => {
+  api.ownerOrders.mockResolvedValue([{ id: "po-2", restaurantId: "berts", restaurantName: "Bert's", vendor: "Invented Foods", lines: [{}], total: null }]);
+  const run = (id, status, run_date) => ({ id, store_id: "berts", maker_store_id: "rudds", status, run_date, lines: [{ ordinal: 1, name: "Ranch", sent_base_quantity: "1", factor: "1", base_unit: "qt" }] });
+  api.bulkSupply.mockResolvedValue({ store_id: "berts", requests: [run("a", "requested", "2026-12-25"), run("b", "sent", "2026-12-22")] });
+  await render();
+  expect(find("owner-po-po-2").textContent).toContain("a price is missing, so no total"); expect(find("owner-po-po-2").textContent).not.toContain("$0.00");
+  expect(find("store-card-berts").textContent).toMatch(/Bulk from Rudd'sSent, not checked in, .*22/);
+});
+
 test("an order waiting for approval opens, and Refresh reads every store again", async () => {
   api.ownerOrders.mockResolvedValue([{ id: "po-1", restaurantId: "berts", restaurantName: "Bert's", vendor: "Invented Foods", lines: [{}, {}], total: 40 }]);
   const onOpenOrder = jest.fn(); await render({ onOpenOrder });

@@ -70,7 +70,7 @@ export function ManagerToday({ rid, user, onOpenPrep, readApi = api }) {
         <span className="text-base max-w-[640px]"><b className="block text-lg text-jm-ink-strong">{a.title}</b>{a.detail}</span><button type="button" className={go} onClick={() => act(a.action)}>{canCount(a.action) ? "Count it now" : label[a.kind]}</button></div>)}
       {!actions.length && !waiting.length && <p className="text-base mt-2">{failed.length ? "Nothing in what could be read. Refresh to check the rest." : "You're caught up. New things show here first."}</p>}</section>
     <div className="grid gap-4 md:grid-cols-2 items-start">
-      {maker && <section className={card} aria-label="Incoming Bulk" ref={incoming}><h2 className={h2}>Incoming Bulk from {storeName(maker)}</h2>
+      {maker && <section className={`${card} scroll-mt-32`} aria-label="Incoming Bulk" ref={incoming}><h2 className={h2}>Incoming Bulk from {storeName(maker)}</h2>
         {!now.supply ? <p role="status">Loading…</p> : now.supply.error ? null : !deliveries.length ? <p className="text-base mt-2">No Bulk delivery for this day.</p>
           : deliveries.map(r => <div key={r.id} className="mt-2"><p className="text-base mb-1"><b className={r.status === "accepted" ? "text-jm-ok" : "text-jm-warn"}>{{ requested: `${storeName(maker)} is making it`, sent: "Sent, not checked in", accepted: "Checked in" }[r.status]}</b> for {r.run_date}</p>
             {r.status === "sent" ? <Receive key={r.id} rid={rid} request={r} by={user?.name || "the signed-in manager"} onDone={refresh} />

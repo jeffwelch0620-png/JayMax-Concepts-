@@ -10,7 +10,7 @@ export const POSITIONS = [
   { code: "BPM", label: "Prep Manager (Bulk and Daily, both stores)", role: "manager", group: "Managers" },
   { code: "SL-BOH", label: "BOH Shift Leader", role: "manager", group: "Shift leaders" },
   { code: "SL-FOH", label: "FOH Shift Leader", role: "manager", group: "Shift leaders" },
-  { code: "BPC", label: "Bulk Prep Cook (both stores)", role: "staff", group: "Team" },
+  { code: "BPC", label: "Bulk Prep Cook", role: "staff", group: "Team" },
   { code: "LC-GRL", label: "Grill Cook", role: "staff", group: "Team" },
   { code: "LC-PZA", label: "Pizza Cook", role: "staff", group: "Team" },
   { code: "LC-APZ", label: "Assistant Pizza Cook", role: "staff", group: "Team" },
