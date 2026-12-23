@@ -20,6 +20,10 @@ test("staff portal returns to the real personal-login form and accepts its own s
     await act(async () => container.querySelector('[data-testid="staff-personal-login"]').click());
     expect(container.querySelector('[data-testid="staff-sheet"]')).toBeNull();
     expect(container.querySelector('[data-testid="login-notice"]').textContent).toContain("personal account");
+    // Opening the PIN screen again clears the notice, so the next person isn't sent back to the email form.
+    const pin = () => [...container.querySelectorAll("button")].find(b => b.textContent === "Staff sign-in with PIN");
+    await act(async () => pin().click()); await act(async () => container.querySelector('[data-testid="staff-sheet-close"]').click());
+    expect(container.querySelector('[data-testid="login-notice"]')).toBeNull();
     for (const [type, value] of [["email", "owner@example.test"], ["password", "fictional-personal-password-only"]]) {
       const input = container.querySelector(`input[type="${type}"]`);
       await act(async () => {
