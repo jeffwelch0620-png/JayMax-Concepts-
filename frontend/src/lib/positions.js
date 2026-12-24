@@ -53,3 +53,9 @@ export const canSeeAnalytics = user => {
   const own = POSITIONS.find(p => p.code === user?.position);
   return own && own.role === user?.role ? ["OWN", "OPS", "GM", "AUD"].includes(own.code) : user?.role === "owner";
 };
+// Waste reports from the Companion are reviewed by a Kitchen or Prep Manager and above (positions.py
+// review_waste). A manager or owner with no position keeps it, as the server allows.
+export const canReviewWaste = user => {
+  const own = POSITIONS.find(p => p.code === user?.position);
+  return own && own.role === user?.role ? ["OWN", "OPS", "GM", "KM", "BPM"].includes(own.code) : ["owner", "manager"].includes(user?.role);
+};
