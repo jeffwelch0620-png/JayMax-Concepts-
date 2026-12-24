@@ -173,12 +173,12 @@ async def hold_entry(conn, entry_id):
 
 async def receive(pool, entry):
     """Keep one entry, or fill in what an entry already kept still has blank. A resend with nothing new
-    answers with the one already kept, however late it comes."""
+    answers with the one already kept, however late it comes. Returns (whether it is new, the answer)."""
     async with pool.acquire() as conn, conn.transaction():
         await ready(conn)
         await hold_entry(conn, entry.entry_id)
         row = await conn.fetchrow(f'SELECT r.id, r.entry_id, r.store_id, r.logged_at, r.logged_by, r.received_at, {NOW} FROM {REPORT} WHERE r.source=$1 AND r.entry_id=$2', SOURCE, entry.entry_id)
-        added, replayed = [], row is not None
+        added, created = [], row is None
         if row:
             sent = {name: getattr(entry, name) for name in DETAILS if getattr(entry, name) is not None}
             differs = [name for name, same in (('store', row['store_id'] == entry.store), ('logged_at', row['logged_at'] == entry.logged_at),
@@ -195,7 +195,7 @@ async def receive(pool, entry):
                     item,amount,unit,reason,note,photo_ref) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *''',
                 SOURCE, entry.entry_id, entry.store, entry.logged_at, entry.logged_at.astimezone(ZoneInfo(zone)).date(), zone, entry.logged_by,
                 entry.item, entry.amount, entry.unit, entry.reason, entry.note, entry.photo_ref)
-    return {'entry_id': row['entry_id'], 'store': row['store_id'], 'received_at': serial(row['received_at']), 'replayed': replayed, 'added': added}
+    return created, {'entry_id': row['entry_id'], 'store': row['store_id'], 'received_at': serial(row['received_at']), 'replayed': not created and not added, 'added': added}
 
 
 def photo_url(ref):
@@ -312,8 +312,8 @@ def create_router(pool_factory, store_check, authorize):
         if not key_accepted(request.headers.get('authorization'), os.getenv('WASTE_INTAKE_KEY_SHA256', '')):
             raise HTTPException(401, 'A valid intake key is required')
         if not within_rate(): raise HTTPException(429, 'Too many waste entries at once. Send this one again in a minute.', headers={'Retry-After': '60'})
-        result = await receive(pool_factory(), await read_entry(request))
-        return JSONResponse(result, status_code=200 if result['replayed'] else 201)
+        created, result = await receive(pool_factory(), await read_entry(request))
+        return JSONResponse(result, status_code=201 if created else 200)
 
     def reviewer(request, store, write):
         store_check(store)

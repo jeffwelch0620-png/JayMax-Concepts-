@@ -94,7 +94,7 @@ class WasteIntakeModelTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_the_key_and_size_are_checked_before_anything_is_kept(self):
         kept = []
-        async def receive(pool, body): kept.append(body); return {'entry_id': body.entry_id, 'replayed': False}
+        async def receive(pool, body): kept.append(body); return True, {'entry_id': body.entry_id}
         app = FastAPI(); app.include_router(intake.create_router(lambda: None, lambda s: None, authorize))
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
             post = lambda key=KEY, **kw: client.post(intake.PATH, headers={'Authorization': 'Bearer ' + key}, **kw)
