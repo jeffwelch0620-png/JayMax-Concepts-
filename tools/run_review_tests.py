@@ -237,6 +237,11 @@ DATABASE_CASES = (
  ('actual_inventory','ActualInventoryTests','test_prepared_items_excluded_and_fixed_unit_conflict_rolls_back'),
  ('actual_inventory','ActualInventoryTests','test_a_counted_boundary_takes_a_recount_not_a_second_count'),
  ('actual_inventory','ActualInventoryTests','test_only_credits_and_returns_link_to_a_matching_receipt'))
+DATABASE_CASES += tuple(('usf_store_cost', 'UsfStoreCostTests', name) for name in (
+    'test_charge_not_on_lines_posts_as_separate_store_cost',
+    'test_database_refuses_a_gap_without_the_store_cost_policy',
+    'test_large_gaps_totals_below_lines_and_credits_stay_held',
+    'test_correction_of_a_store_cost_invoice_keeps_the_store_cost'))
 DATABASE_CASES += tuple(('apply_additive_migration', 'AdditiveDatabaseTests', name) for name in (
  'test_readonly_nested_failure_rolls_back_savepoint_and_keeps_outer_transaction',
  'test_dry_run_is_readonly_and_success_is_durable_without_business_changes',

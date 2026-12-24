@@ -171,6 +171,13 @@ def normalize(result, names):
     return result
 
 
+# Separate store cost policy for supplier totals above the invoice lines. The database
+# functions purchasing.post_document and purchasing.validate_review repeat these limits.
+STORE_COST_POLICY = 'unlisted-charges-separate-store-cost-v1'
+STORE_COST_LIMIT = Decimal('50')
+STORE_COST_SHARE = Decimal('0.10')
+
+
 def document_totals(header, lines):
     # Never round an imbalance into a balanced invoice.
     try:
@@ -185,6 +192,7 @@ def document_totals(header, lines):
 
 def _document_totals(header, lines):
     errors = []
+    store_cost = None
     amounts = [line.get('extended_amount_source') for line in lines]
     if any(a is None for a in amounts):
         return {'status': 'held', 'errors': ['Missing line amounts'], 'lineTotal': None,
@@ -208,11 +216,40 @@ def _document_totals(header, lines):
             errors.append('Delivery adjustment needs a verified interpretation')
         if header.get('net_before_adjustment_source') != stated:
             errors.append('Before/after adjustment totals need review')
+        if stated is not None and not errors and stated > line_total:
+            store_cost = unlisted_store_cost(stated - line_total, line_total)
+            if store_cost is None:
+                errors.append('Charges not on the lines are over the separate store cost limit')
+            else:
+                expected = line_total + store_cost
     if stated is None:
         errors.append('Missing supplier document total')
     difference = None if stated is None or expected is None else stated - expected
     if difference != 0:
         errors.append('Supplier total has an unexplained difference')
-    return {'status': 'held' if errors else 'balanced', 'errors': errors,
-            'lineTotal': line_total, 'expectedTotal': expected,
-            'statedTotal': stated, 'difference': difference}
+    result = {'status': 'held' if errors else 'balanced', 'errors': errors,
+              'lineTotal': line_total, 'expectedTotal': expected,
+              'statedTotal': stated, 'difference': difference}
+    if store_cost is not None:
+        result['storeCost'] = store_cost
+        result['storeCostPolicy'] = STORE_COST_POLICY
+    return result
+
+
+def store_cost_explanation(totals):
+    """Reconciliation keys the database checks before posting a separate store cost."""
+    if totals.get('storeCost') is None:
+        return {}
+    return {'unlistedStoreCost': str(totals['storeCost']), 'storeCostPolicy': totals['storeCostPolicy']}
+
+
+def unlisted_store_cost(gap, line_total):
+    """US Foods totals can include charges that are on no line (a delivery charge,
+    sales tax on supplies). Jeff 2026-12-23: book them as a separate store cost, never
+    spread onto item cost. Only a small charge on a positive invoice qualifies; a credit,
+    a larger gap or a total below the lines stays held, since that can be a missing line."""
+    if line_total <= 0 or gap <= 0:
+        return None
+    if gap > STORE_COST_LIMIT or gap > line_total * STORE_COST_SHARE:
+        return None
+    return gap
