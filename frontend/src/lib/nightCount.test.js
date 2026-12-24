@@ -1,0 +1,107 @@
+import { amount, amountText, answered, baseTotal, buildCount, lineState, needsCheck, overPar, question, savedTonight, startContainer, toBody, unitKeys } from "./nightCount";
+
+// Invented counts on staging item names and containers.
+const product = (id, name, base_unit = "lb") => ({ id: `v-${id}`, product_id: id, name, base_unit });
+const unit = (id, source_unit, size) => ({ id: `u-${id}-${source_unit}`, product_version_id: `v-${id}`, source_unit, base_units_per_source_unit: size });
+const setup = {
+  products: [product("gp", "Chopped green pepper"), product("rib", "Ribeye 14 oz", "each"), product("soup", "Invented soup", "qt"), product("cuc", "Sliced cucumbers")],
+  profiles: [unit("gp", "bucket", "17.5"), unit("gp", "third pan", "2.5"), unit("gp", "lb", "1"), unit("rib", "each", "1"), unit("soup", "quart", "1"), unit("cuc", "quarter pan", "2")],
+  tracks: { gp: "bulk", rib: "bulk", soup: "bulk", cuc: "salad" },
+  zoneLayout: { header: { id: "layout-1" }, zones: [
+    { zone_code: "backup", name: "Backup", walk_position: 1, product_ids: ["gp"] }, { zone_code: "line", name: "Line", walk_position: 2, product_ids: ["gp", "rib"] },
+    { zone_code: "walk-in", name: "Walk-in", walk_position: 3, product_ids: ["cuc"] }, { zone_code: "station", name: "Salad station", walk_position: 4, product_ids: ["cuc"] }] },
+};
+const none = { values: {}, fracs: {}, units: {}, cant: {} };
+const bulk = buildCount({ code: "BRT", flow: "bulk", setup }), pepper = bulk.lines.find(l => l.id === "gp");
+
+test("needsCheck and overPar: under half or over double the last count, or over double par", () => {
+  expect([[30, 2], [0, 1], [1, 2], [4, 2], [5, 0], [5, NaN]].map(([v, last]) => needsCheck(v, last))).toEqual([true, true, false, false, false, false]);
+  expect([[56, 10.5], [17.5, 10.5], [5, 0], [5, NaN]].map(([v, par]) => overPar(v, par))).toEqual([true, false, false, false]);
+});
+
+test("Bulk follows the paper's order and boxes, and an item with no place is still listed", () => {
+  expect(bulk.areas).toEqual(["Vegetables", "Steaks and chops", "No place set"]);
+  expect(pepper.boxes.map(b => [b.label, b.start])).toEqual([["Backup", "u-gp-bucket"], ["On the line", "u-gp-third pan"]]);
+  expect(bulk.lines.map(l => l.id)).toEqual(["gp", "rib", "soup"]);
+  expect(bulk.rows.find(r => r.line.id === "soup")).toMatchObject({ area: "No place set", boxes: [] });
+});
+
+test("other flows are walked zone by zone, with a box in each place the item is kept", () => {
+  const salad = buildCount({ code: "BRT", flow: "salad", setup });
+  expect(salad.rows.map(r => [r.area, r.line.id, r.boxes.length])).toEqual([["Walk-in", "cuc", 1], ["Salad station", "cuc", 1]]);
+  expect(lineState(salad.lines[0], { ...none, values: { "cuc|walk-in": "1" }, units: { "cuc|walk-in": "u-cuc-quarter pan" } })).toBe("open");
+});
+
+test("a full bucket count of 2 plus the half key is 2.5, exactly", () => {
+  const e = { ...none, values: { "gp|backup": "2", "gp|line": "0", x: "3." }, fracs: { "gp|backup": "0.5", "gp|line": "0.25" } };
+  expect([amount(e, "gp|backup"), amount(e, "gp|line"), amount(e, "x"), amount(e, "empty")]).toEqual(["2.5", "0.25", "3", null]);
+  expect([amountText(e, "gp|backup"), amountText(e, "gp|line")]).toEqual(["2½", "¼"]);
+  expect(["bucket", "third pan", "lb", "qt", "each", "portion", "2-lb bag"].map(unitKeys)).toEqual(["fraction", "fraction", "decimal", "decimal", "whole", "whole", "whole"]);
+});
+
+test("a second look adds the boxes up in one unit, asks once, and asks again when the number changes", () => {
+  const known = { ...setup, lastCounts: { gp: { business_date: "2026-12-20", base_quantity: "20" } }, pars: { gp: "10" } };
+  const e = { ...none, values: { "gp|backup": "3", "gp|line": "1" } };
+  expect(baseTotal(pepper, e)).toBe(55);
+  const q = question(pepper, e, known);
+  expect(q).toMatchObject({ kind: "last", total: 55, compare: 20 });
+  expect(question(pepper, e, known, { [q.id]: true })).toBeNull();
+  expect(question(pepper, { ...e, values: { "gp|backup": "4", "gp|line": "1" } }, known, { [q.id]: true })).toMatchObject({ total: 72.5 });
+  expect(question(pepper, e, { ...setup, pars: { gp: "10" } })).toMatchObject({ kind: "par", compare: 10 });
+  expect(question(pepper, e, setup)).toBeNull();
+  expect(question(pepper, { ...e, values: { "gp|backup": "3" } }, known)).toBeNull();   // not finished yet
+});
+
+test("full buckets on the line are asked about; pans, and buckets in the back, are not", () => {
+  const e = { ...none, values: { "gp|backup": "1", "gp|line": "1" }, units: { "gp|line": "u-gp-bucket" } };
+  const q = question(pepper, e, setup);
+  expect(q).toMatchObject({ kind: "unit", unit: "bucket" });
+  expect(question(pepper, e, setup, { [q.id]: true })).toBeNull();
+  expect(question(pepper, { ...e, units: {} }, setup)).toBeNull();
+  expect(question(pepper, { ...e, values: { "gp|backup": "1", "gp|line": "0" } }, setup)).toBeNull();
+});
+
+test("what is sent: counted lines, reasons for the rest, and no number for them", () => {
+  const e = { values: { "gp|backup": "2", "gp|line": "1", "rib|line": "24" }, fracs: { "gp|backup": "0.5" }, units: {}, cant: { rib: "not_found", soup: "not_carried" } };
+  const body = toBody({ count: bulk, entries: e, timezone: "America/New_York", now: new Date("2026-12-22T03:30:00Z"), by: "Invented closer",
+    extras: { oldest: { gp: "12/19" }, low: { gp: true }, thrown: " ranch, 1 pan ", notes: "" } });
+  expect(body).toEqual({ performed_at: "2026-12-21T22:30:00-05:00", business_date: "2026-12-21", timezone_name: "America/New_York", calendar_date_confirmed: true, complete_scope_confirmed: true,
+    note: "Nightly count by Invented closer · Thrown out: ranch, 1 pan", zone_layout_id: "layout-1", track: "bulk",
+    lines: [{ product_version_id: "v-gp", profile_id: "u-gp-lb", evidence: "Nightly count: Invented closer (oldest made 12/19; low before the next delivery)",
+      zones: [{ zone_code: "backup", quantity: "2.5", profile_id: "u-gp-bucket" }, { zone_code: "line", quantity: "1", profile_id: "u-gp-third pan" }] }],
+    not_counted: [{ product_version_id: "v-rib", reason: "not_found" }, { product_version_id: "v-soup", reason: "not_carried" }] });
+  expect(toBody({ count: bulk, entries: { ...e, cant: { soup: "not_carried" } }, timezone: "America/New_York", now: new Date(), by: "x" }).lines).toHaveLength(2);
+});
+
+test("a part is already saved only when its last count was taken this evening", () => {
+  const at = taken => ({ ...setup, lastCounts: { gp: { business_date: "any", performed_at: taken, base_quantity: "1" } } });
+  const evening = new Date("2026-12-22T02:30:00Z"), afterMidnight = new Date("2026-12-22T05:20:00Z"), nextEvening = new Date("2026-12-23T02:30:00Z");
+  const saved = (taken, now) => savedTonight(at(taken), bulk, "America/New_York", now);
+  expect([evening, afterMidnight, nextEvening].map(now => saved("2026-12-22 01:59:00.123456+00:00", now))).toEqual([true, true, false]);   // 8:59 PM
+  // Saved at 12:30 AM: still that night until morning, never the next evening's count, though it has that date.
+  expect([new Date("2026-12-22T06:00:00Z"), nextEvening].map(now => saved("2026-12-22 05:30:00+00:00", now))).toEqual([true, false]);
+  // A manager's count at 10 AM is not the closer's.
+  expect(saved("2026-12-21 15:00:00+00:00", evening)).toBe(false);
+  expect(savedTonight(setup, bulk, "America/New_York", evening)).toBe(false);
+});
+
+test("an item off the paper sheet starts in the container this tablet last used, when it still exists", () => {
+  const more = { ...setup, profiles: [...setup.profiles, unit("cuc", "lb", "1")] }, starts = () => buildCount({ code: "BRT", flow: "salad", setup: more }).lines[0].boxes.map(b => b.start);
+  window.localStorage.clear(); expect(starts()).toEqual(["", ""]);   // never picked: the closer picks
+  window.localStorage.setItem("jm.zoneUnit.cuc.walk-in", "u-cuc-quarter pan"); window.localStorage.setItem("jm.zoneUnit.cuc.station", "gone"); window.localStorage.setItem("jm.zoneUnit.gp.backup", "u-gp-lb");
+  expect(starts()).toEqual(["u-cuc-quarter pan", ""]);
+  expect(buildCount({ code: "BRT", flow: "bulk", setup: more }).lines[0].boxes[0].start).toBe("u-gp-bucket");   // the paper sheet decides
+  window.localStorage.clear();
+});
+
+test("line and backup have their own container, and an unknown one is never filled in", () => {
+  // Bert's Dec 21: ranch had only a bucket set up, so its line pans were saved as buckets.
+  const items = [product("ranch", "Ranch (Bert's)", "fl_oz"), product("onion", "Chopped white onion")];
+  const ranch = { products: items, tracks: { ranch: "bulk", onion: "bulk" }, profiles: [unit("ranch", "bucket", "512"), unit("onion", "bucket", "20"), unit("onion", "lb", "1"), unit("onion", "third pan", "2.5")],
+    zoneLayout: { header: { id: "l" }, zones: [{ zone_code: "backup", name: "Backup", product_ids: ["ranch", "onion"] }, { zone_code: "line", name: "Line", product_ids: ["ranch", "onion"] }] } };
+  const lines = buildCount({ code: "BRT", flow: "bulk", setup: ranch }).lines, starts = id => lines.find(l => l.id === id).boxes.map(b => b.start);
+  expect(starts("ranch")).toEqual(["u-ranch-bucket", ""]); expect(starts("onion")).toEqual(["u-onion-bucket", "u-onion-third pan"]);
+  const line = lines.find(l => l.id === "ranch"), typed = { ...none, values: { "ranch|backup": "1", "ranch|line": "3" } };
+  expect([answered(line, typed, line.boxes[1]), lineState(line, typed)]).toEqual([false, "open"]);   // a number with no container isn't counted
+  expect([startContainer([unit("x", "each", "1")]), startContainer([unit("x", "bucket", "20")]), startContainer([unit("x", "lb", "1"), unit("x", "bucket", "20")])]).toEqual(["u-x-each", "", ""]);
+});

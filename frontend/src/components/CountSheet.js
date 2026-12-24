@@ -19,8 +19,8 @@ function isoDaysAgo(n) {
 // A count is digits with at most one decimal point; any other keystroke is ignored.
 const COUNT_TEXT = /^\d*\.?\d*$/;
 
-const UNSAVED = { borderColor: "rgba(239,68,68,0.75)", background: "rgba(239,68,68,0.12)", color: "#FCA5A5" };
-const SAVED = { color: "#FFFFFF" };
+const UNSAVED = { borderColor: "var(--jm-bad-line)", background: "var(--jm-bad-soft)", color: "var(--jm-bad-ink)" };
+const SAVED = { color: "var(--jm-saved)" };
 
 // items: [{ controlNumber, name, storageArea, unit, par?, currentStock, lastCounted }]
 // onSave(entries: [{controlNumber, onHand}], countDate) -> Promise<{ notApplied?: string[] }>, throws on failure

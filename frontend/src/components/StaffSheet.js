@@ -9,6 +9,8 @@ import { StaffPrepTaskPlan } from "./StaffPrepTasks";
 import { StaffSignIn } from "./StaffSignIn";
 import { MyShift } from "./MyShift";
 import { EveningZoneCount } from "./EveningZoneCount";
+import { NightCount } from "./NightCount";
+import { newScreensBuilt, newScreensOn, chooseOldScreens } from "../lib/newScreens";
 import { enablePushNotifications, disablePushNotifications, pushSupported } from "../lib/push";
 import { inpCls, btnAcc, btnGhost, cardCls, Pill } from "./common";
 import { useCountSheet, CountSheetControls, CountSheetBanner, CountSheetList, SaveAllCountsButton } from "./CountSheet";
@@ -88,6 +90,10 @@ export function StaffSheet({ onClose, onPersonalLogin, drafts }) {
 
   const restaurant = RESTAURANTS.find((r) => r.id === rid);
 
+  // The new look, when this build has it and this tablet hasn't gone back to the old screens.
+  const [newLook, setNewLook] = useState(newScreensOn);
+  const switchLook = () => { chooseOldScreens(newLook); setNewLook(!newLook); };
+
   useEffect(() => {
     if (!unlocked || !pushSupported()) return;
     navigator.serviceWorker.ready
@@ -124,7 +130,7 @@ export function StaffSheet({ onClose, onPersonalLogin, drafts }) {
     setStaffId(session.staff_member_id); setStaffName(session.name); setTaskName(session.name); setCountsName(session.name);
     setDuty(session.duty || null);
     if (session.duty === api.PREP_TABLET) setTrack("bulk");
-    setPin(""); setUnlocked(true); setView(landing(session.duty));
+    setPin(""); setErr(""); setUnlocked(true); setView(landing(session.duty));
     await refreshTasks();
   }
 
@@ -241,11 +247,12 @@ export function StaffSheet({ onClose, onPersonalLogin, drafts }) {
   }
 
   return (
-    <div className="fixed inset-0 z-[60] bg-jm-bg overflow-y-auto" data-testid="staff-sheet">
-      <div className="max-w-[640px] mx-auto px-4 py-6 pb-24">
+    <div className="fixed inset-0 z-[60] bg-jm-bg overflow-y-auto" data-testid="staff-sheet"
+      {...(newLook ? { "data-jm-theme": "light", "data-jm-store": rid || "owner" } : {})}>
+      <div className={`${newLook && unlocked && view === "night" ? "max-w-[1100px]" : "max-w-[640px]"} mx-auto px-4 py-6 pb-24`}>
         <div className="flex justify-between items-center mb-6">
           <div className="flex items-center gap-2.5">
-            <span className="w-9 h-9 rounded-xl flex items-center justify-center bg-[#F97316]"><ChefHat size={18} className="text-jm-on-accent" /></span>
+            <span className="w-9 h-9 rounded-xl flex items-center justify-center bg-[var(--jm-brand)]"><ChefHat size={18} className="text-jm-on-accent" /></span>
             <div>
               <div className="font-display font-bold text-slate-100">Employee Tasks</div>
               <div className="text-[10px] uppercase tracking-[0.14em] text-slate-500 font-bold">Staff View — Tasks Only</div>
@@ -258,10 +265,13 @@ export function StaffSheet({ onClose, onPersonalLogin, drafts }) {
           onClick={() => { lock(); onPersonalLogin(); }}>Manager / owner sign in</button>}
         <p className="text-xs text-slate-400 mb-4">{personal ? "Sign in with your own name and PIN. Manager and owner access requires a manager login." : "Choosing a roster name labels staff work. Manager and owner access requires personal sign-in."}</p>
         {!unlocked && personal ? (
-          <StaffSignIn rid={rid} setRid={setRid} onSignedIn={signedIn} />
+          <>
+            {err && <div role="alert" className="text-red-400 text-sm mb-3" data-testid="staff-signed-out">{err}</div>}
+            <StaffSignIn rid={rid} setRid={setRid} onSignedIn={signedIn} large={newLook} />
+          </>
         ) : !unlocked && roster ? (
           <div className={`${cardCls} p-6`} data-testid="staff-roster-picker">
-            <div className="flex items-center gap-2 mb-4"><Lock size={16} style={{ color: "#F97316" }} /><span className="font-display font-bold text-slate-100">Who are you?</span></div>
+            <div className="flex items-center gap-2 mb-4"><Lock size={16} style={{ color: "var(--jm-brand)" }} /><span className="font-display font-bold text-slate-100">Who are you?</span></div>
             <div className="flex flex-col gap-2">
               {roster.map((m) => (
                 <button key={m.id} onClick={() => identify(m.id)} disabled={identifying} data-testid={`staff-roster-pick-${m.id}`}
@@ -275,7 +285,7 @@ export function StaffSheet({ onClose, onPersonalLogin, drafts }) {
           </div>
         ) : !unlocked ? (
           <div className={`${cardCls} p-6`} data-testid="staff-pin-gate">
-            <div className="flex items-center gap-2 mb-4"><Lock size={16} style={{ color: "#F97316" }} /><span className="font-display font-bold text-slate-100">Enter your store's staff PIN</span></div>
+            <div className="flex items-center gap-2 mb-4"><Lock size={16} style={{ color: "var(--jm-brand)" }} /><span className="font-display font-bold text-slate-100">Enter your store's staff PIN</span></div>
             <div className="flex gap-2 mb-4 flex-wrap">
               {RESTAURANTS.map((r) => (
                 <button key={r.id} onClick={() => setRid(r.id)} data-testid={`staff-store-${r.id}`}
@@ -324,7 +334,8 @@ export function StaffSheet({ onClose, onPersonalLogin, drafts }) {
               <p className="text-sm">Give all supplier invoices, receipts and credits to your manager for Invoice Master. Your manager retains the complete source, verifies what arrived and the date received, then posts the purchase. Prep and task completion do not record a purchase.</p>
             </div>}
 
-            {view === "night" && nightCount(duty) && <EveningZoneCount key={`night:${rid}`} rid={rid} track={NIGHTLY_WALKTHROUGH} staff />}
+            {view === "night" && nightCount(duty) && newLook && <NightCount key={`new-night:${rid}`} rid={rid} />}
+            {view === "night" && nightCount(duty) && !newLook && <EveningZoneCount key={`night:${rid}`} rid={rid} track={NIGHTLY_WALKTHROUGH} staff />}
 
             {view === "tasks" && (
               <TasksView restaurant={restaurant} tasks={tasks} onRefresh={refreshTasks}
@@ -347,6 +358,8 @@ export function StaffSheet({ onClose, onPersonalLogin, drafts }) {
             )}
           </>
         )}
+        {newScreensBuilt && <button type="button" className={`${btnGhost} mt-8 min-h-[48px]`} onClick={switchLook} data-testid="staff-switch-look">
+          {newLook ? "Use the old screen" : "Use the new screen"}</button>}
       </div>
 
       {completing && (
@@ -418,7 +431,7 @@ function TasksView({ restaurant, tasks, onRefresh, onOpenPrep, onOpenCounts, onC
                 <div className="flex-1">
                   <div className="font-bold text-slate-100 text-base">{t.title}</div>
                   <div className="text-sm text-slate-400 mt-0.5">
-                    <Pill color={t.taskType === "count" ? "#3B82F6" : "#F97316"} bg={t.taskType === "count" ? "rgba(59,130,246,0.12)" : "rgba(249,115,22,0.12)"}>
+                    <Pill color={t.taskType === "count" ? "var(--jm-count)" : "var(--jm-brand)"} bg={t.taskType === "count" ? "var(--jm-count-soft)" : "var(--jm-brand-soft)"}>
                       {t.taskType === "count" ? "Count" : "Prep"}
                     </Pill>
                     <span className="ml-2">Due {fmtDate(t.dueDate)}</span>
@@ -479,7 +492,7 @@ function PrepView({ restaurant, track, setTrack, sheet, onRefresh, expanded, set
                         {t.doneBy && <div className="text-[11px] text-slate-500 mt-1">Last prepped by {t.doneBy}</div>}
                       </div>
                       {done
-                        ? <Pill color="#10B981" bg="rgba(16,185,129,0.12)" testId={`staff-done-${t.id}`}><Check size={11} className="inline -mt-0.5" /> Done</Pill>
+                        ? <Pill color="var(--jm-ok)" bg="var(--jm-ok-soft)" testId={`staff-done-${t.id}`}><Check size={11} className="inline -mt-0.5" /> Done</Pill>
                         : <button className={btnAcc} onClick={() => onComplete(t)} data-testid={`staff-mark-done-${t.id}`}>Mark Prepped</button>}
                     </div>
                     {(t.card.procedure || t.card.equipment || t.card.shelfLife) && (

@@ -96,6 +96,8 @@ export const bulkPrepSheet = (rid, day) => axios.get(`${purchaseUrl(rid)}/bulk-p
 export const previewBulkSheetSignOff = (rid, day, body) => axios.post(`${purchaseUrl(rid)}/bulk-prep-sheet/${encodeURIComponent(day)}/sign-off-preview`, body).then(r => r.data);
 // Prep progress for the Prep Manager and store managers (backend/prep_progress.py): read only.
 export const prepProgress = (rid, day, track) => axios.get(`${purchaseUrl(rid)}/prep-progress/${encodeURIComponent(day)}`, { params: { track } }).then(r => r.data);
+// Which prep flows were counted on a night and by whom, read only (backend/night_count_status.py, Jeff 2026-12-21).
+export const nightCountStatus = (rid, night) => axios.get(`${purchaseUrl(rid)}/night-count-status/${encodeURIComponent(night)}`).then(r => r.data);
 export const acceptanceQueue = (rid, day) => axios.get(`${purchaseUrl(rid)}/acceptance-queue/${day}`).then(r => r.data);
 export const stationBoard = (rid, day) => axios.get(`${purchaseUrl(rid)}/stations/board/${day}`).then(r => r.data);
 export const moveStation = (rid, day, body, key) => axios.post(`${purchaseUrl(rid)}/stations/board/${day}/moves`, body, { headers: { "Idempotency-Key": key } }).then(r => r.data);
@@ -182,6 +184,10 @@ export const previewNativePrepObservation = (rid, purpose, body) => axios.post(`
 export const saveNativePrepZones = (rid, body, key) => axios.post(`${purchaseUrl(rid)}/prep-count-zones`, body, { headers: { "Idempotency-Key": key } }).then(r => r.data);
 export const saveNativePrepObservation = (rid, purpose, body, key) => axios.post(`${purchaseUrl(rid)}/prep-observations/${encodeURIComponent(purpose)}`, body, { headers: { "Idempotency-Key": key } }).then(r => r.data);
 export const previewNativePrepObservationChange = (rid, purpose, id, body) => axios.post(`${purchaseUrl(rid)}/prep-observations/${encodeURIComponent(purpose)}/${encodeURIComponent(id)}/change-preview`, body).then(r => r.data);
+// The items a saved count names as not counted, and their numbers taken later; the server adds them to that count.
+export const missedCount = (rid, id) => axios.get(`${purchaseUrl(rid)}/prep-observations/count/${encodeURIComponent(id)}/missed`).then(r => r.data);
+export const previewMissedCount = (rid, id, body) => axios.post(`${purchaseUrl(rid)}/prep-observations/count/${encodeURIComponent(id)}/missed/preview`, body).then(r => r.data);
+export const saveMissedCount = (rid, id, body, key) => axios.post(`${purchaseUrl(rid)}/prep-observations/count/${encodeURIComponent(id)}/missed`, body, { headers: { "Idempotency-Key": key } }).then(r => r.data);
 export const saveNativePrepObservationChange = (rid, purpose, id, body, key) => axios.post(`${purchaseUrl(rid)}/prep-observations/${encodeURIComponent(purpose)}/${encodeURIComponent(id)}/changes`, body, { headers: { "Idempotency-Key": key } }).then(r => r.data);
 export const nativePrepBatchHistory = (rid, root) => axios.get(`${purchaseUrl(rid)}/prep-batches/${encodeURIComponent(root)}/history`).then(r => r.data);
 export const nativePrepCorrectionReview = (rid, id) => axios.get(`${purchaseUrl(rid)}/prep-batches/${encodeURIComponent(id)}/correction-review`).then(r => r.data);

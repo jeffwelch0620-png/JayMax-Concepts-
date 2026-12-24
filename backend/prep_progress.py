@@ -246,7 +246,9 @@ def own_line(l, recorded):
     made = total(dec(b['output'] or 0) for b in recorded)
     line = {'product_id': l['product_id'], 'name': l['name'], 'par': show(dec(l.get('par_base_quantity'))), 'on_hand': show(dec(l.get('on_hand_base_quantity'))),
             'need': show(need), 'batches': l.get('batches'), 'plan': show(plan), 'made': show(made), 'exceptions': [], 'comments': production_comments(recorded)}
-    if l.get('issue'):
+    if l.get('issue') and l.get('not_counted_reason') and made > 0:
+        line['state'] = 'made'  # it was checked and made; without a count there is no need to compare it with
+    elif l.get('issue'):
         line['state'] = 'review_required'; line['exceptions'].append(exception('review_required', l['issue']))
     elif made == 0:
         line['state'] = 'open' if need else 'nothing_needed'

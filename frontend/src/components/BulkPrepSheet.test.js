@@ -212,3 +212,13 @@ test("opened from the manager overview, the sheet shows the run the overview was
   expect(api.bulkPrepSheet).toHaveBeenCalledWith("rudds", "2026-12-18");
   expect(q("Bulk run date").value).toBe("2026-12-18");
 });
+
+test("items the closer couldn't count are named on the screen and on the paper backup", async () => {
+  const data = sheet(); data.sections[1].not_counted = [{ product_id: "tartar-b", name: "Tartar sauce", reason: "not_reached" }];
+  data.sections[0].lines.push({ ...own, product_id: "pork-r", name: "Pork, pulled", issue: "Check before prep: last night's closer couldn't find it.", not_counted_reason: "not_found" });
+  api.bulkPrepSheet.mockResolvedValue(data);
+  await render(<BulkPrepSheet rid="rudds" />);
+  const paper = container.querySelector(".count-print-sheet").textContent;
+  expect(q("Bert's Bulk made at Rudd's").textContent).toContain("Check before prep: Tartar sauce for Bert's. Last night's closer couldn't get to it");
+  expect(paper).toContain("Check before prep: Tartar sauce."); expect(paper).toContain("Pork, pulledCheck before prep: last night's closer couldn't find it.");
+});
