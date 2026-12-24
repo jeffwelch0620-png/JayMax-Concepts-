@@ -2,11 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as api from "./api";
 import { confirmed, saveErrorText } from "./saveIntegrity";
 
+const SKU_TAKEN = "Vendor SKU is already linked to another product";
 const PACK_PRICE_REVIEW = "Clear the planning price when changing a supplier pack, then review its new price and physical conversion";
 function conflictMessage(collection, detail) {
   // Only this known item-policy refusal is actionable here. Other conflicts
   // retain revision recovery, without echoing arbitrary server details.
   if (collection === "items" && detail === PACK_PRICE_REVIEW) return `${PACK_PRICE_REVIEW}. Your draft is retained.`;
+  if (collection === "items" && typeof detail === "string" && detail.startsWith(SKU_TAKEN)) return "That supplier item number already belongs to another item, here or at another store. Check the number. Your draft is retained.";
   return "This data changed elsewhere. Your draft is retained; review the latest data before retrying.";
 }
 
@@ -68,9 +70,10 @@ export function useStoreState(rid, session, empty, onError) {
 
   const save = useCallback(async (name, next, expectedRevision) => {
     if (!isCurrent()) return null;
-    const refuse = message => {
+    // maybeSaved: no clear answer came back, so the save may have landed.
+    const refuse = (message, maybeSaved = false) => {
       errors.current(message);
-      return { ok: false, errorMessage: message };
+      return { ok: false, errorMessage: message, ...(maybeSaved ? { maybeSaved } : {}) };
     };
     if (!scope.loaded || pending.current.has(rid)) {
       return refuse("Another save or location load is pending. Your draft is retained; try again when it finishes.");
@@ -97,7 +100,7 @@ export function useStoreState(rid, session, empty, onError) {
     } catch (error) {
       if (isCurrent()) return refuse(error?.response?.status === 409
         ? conflictMessage(name, error?.response?.data?.detail)
-        : saveErrorText(error, "Save failed. Your draft is retained."));
+        : saveErrorText(error, "Save failed. Your draft is retained."), !(error?.response?.status < 500));
       return null;
     } finally {
       pending.current.delete(rid); writes.current.set(rid, (writes.current.get(rid) || 0) + 1);

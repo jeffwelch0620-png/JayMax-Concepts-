@@ -181,7 +181,7 @@ export function SalesTrackingTab({ rid, revision = 0, drafts, showError = () => 
         <div className="flex gap-2 flex-wrap mb-3 items-center" data-testid="period-presets">
           <button className={onThisWW ? btnAcc : btnGhost} disabled={periodChanging} onClick={() => applyRange(thisWW)} data-testid="preset-this-workweek">This Workweek (Wed–Tue)</button>
           <button className={onLastWW ? btnAcc : btnGhost} disabled={periodChanging} onClick={() => applyRange(lastWW)} data-testid="preset-last-workweek">Last Workweek</button>
-          {!onThisWW && !onLastWW && <Pill testId="custom-range-pill" color="#06B6D4" bg="rgba(6,182,212,0.12)">Custom range</Pill>}
+          {!onThisWW && !onLastWW && <Pill testId="custom-range-pill" color="var(--jm-info)" bg="var(--jm-info-soft)">Custom range</Pill>}
           <span className="text-xs text-slate-500" data-testid="period-range-label">{fmtDate(local.periodStart)} – {fmtDate(local.periodEnd)}{dayCount ? ` · ${dayCount} days` : ""}</span>
         </div>
         <div className="flex gap-3 flex-wrap mb-1">
@@ -267,7 +267,7 @@ export function SalesTrackingTab({ rid, revision = 0, drafts, showError = () => 
                   <td className="num font-bold">{r.unexplainedDelta !== null ? num(r.unexplainedDelta, 1) : "—"}</td>
                   <td>
                     {r.unexplainedPct !== null ? (
-                      <span className="num font-bold" style={{ color: Math.abs(r.unexplainedPct) < 10 ? "#10B981" : (r.unexplainedPct > 0 ? "#EF4444" : "#F59E0B") }}>
+                      <span className="num font-bold" style={{ color: Math.abs(r.unexplainedPct) < 10 ? "var(--jm-ok)" : (r.unexplainedPct > 0 ? "var(--jm-bad)" : "var(--jm-warn)") }}>
                         {r.unexplainedPct > 0 ? "+" : ""}{num(r.unexplainedPct, 1)}%
                       </span>
                     ) : "—"}

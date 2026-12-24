@@ -1,12 +1,11 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useRef, useState } from "react";
 import * as api from "../lib/api";
 import { RESTAURANTS, todayISO } from "../lib/calc";
-import { canonicalStoreId } from "../lib/purchaseContract";
-import { BULK_MADE_AT, prepTracks } from "../lib/prepTracks";
-import { REASON_TEXT, needsAction, partFailed, partName, prepDone, receiveUnit, receivedBase } from "../lib/needsAction";
+import { REASON_TEXT, partName, prepDone, receiveUnit, receivedBase } from "../lib/needsAction";
+import { detail, useStoreDay } from "../lib/useStoreDay";
 import { ManifestButton, storeName } from "./BulkSupply";
 import { CountMissed } from "./CountMissed";
-import { previousDay } from "./NightCountStatus";
+import { StoreSales } from "./StoreSales";
 
 // The new Managers page (Jeff 2026-12-21, his Managers mockup): what needs a manager first, then Bulk to check
 // in, last night's count and today's prep. It makes the same reads as the old page (ManagerOverviewTab.js)
@@ -16,13 +15,10 @@ const card = "bg-jm-surface border border-jm-line rounded-2xl p-5";
 const go = "min-h-[60px] rounded-xl px-5 text-lg font-bold bg-jm-accent text-jm-on-accent disabled:opacity-40";
 const alt = "min-h-[52px] rounded-xl px-4 text-base font-semibold bg-jm-surface text-jm-ink-strong border-2 border-jm-line-strong disabled:opacity-40";
 const h2 = "font-display text-2xl font-bold text-jm-ink-strong";
-const detail = e => { const d = e?.response?.data?.detail; return typeof d === "string" ? d : Array.isArray(d) ? d.map(x => x.msg).join("; ") : e?.message || "Request failed"; };
 const time = at => { const d = new Date(String(at || "").replace(" ", "T").replace(/(\.\d{3})\d+/, "$1")); return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); };
-const weekBefore = iso => { const d = new Date(`${iso}T12:00:00Z`); d.setUTCDate(d.getUTCDate() - 7); return d.toISOString().slice(0, 10); };
-
 const tidy = n => String(Math.round(n * 100) / 100);
 
-function Receive({ rid, request, by, onDone }) {
+export function Receive({ rid, request, by, onDone }) {
   const lines = request.lines.filter(l => Number(l.sent_base_quantity) > 0);
   const [typed, setTyped] = useState(() => Object.fromEntries(lines.map(l => [l.ordinal, receiveUnit(l).sent]))), [note, setNote] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const attempt = useRef(null);
@@ -54,25 +50,8 @@ function Receive({ rid, request, by, onDone }) {
 }
 
 export function ManagerToday({ rid, user, onOpenPrep, readApi = api }) {
-  const [day, setDay] = useState(todayISO()), [epoch, setEpoch] = useState(0), [view, setView] = useState({}), [counting, setCounting] = useState(null), incoming = useRef(null);
-  const store = canonicalStoreId(rid), maker = BULK_MADE_AT[rid], tracks = prepTracks(rid).map(t => t.id), key = `${rid}|${day}|${epoch}`;
-  useEffect(() => {
-    let live = true;
-    const put = (name, value) => live && setView(v => ({ ...(v.key === key ? v : { key }), [name]: value }));
-    // Each read is checked to be this store's and this day's before it shows.
-    const read = (name, go, mine) => Promise.resolve().then(go).then(data => { if (!mine(data)) throw new Error("That answer was for another store or day."); put(name, { data }); }).catch(e => put(name, { error: detail(e) }));
-    setView({ key });
-    read("night", () => readApi.nightCountStatus(rid, previousDay(day)), d => d?.store_id === store && Array.isArray(d.flows));
-    if (maker) read("supply", () => readApi.bulkSupply(rid, weekBefore(day)), d => d?.store_id === store && Array.isArray(d.requests));
-    tracks.forEach(t => read(`prep:${t}`, () => readApi.prepProgress(rid, day, t), d => d?.store_id === store && d.prep_date === day && d.track === t));
-    return () => { live = false; };
-  }, [key, readApi]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const now = view.key === key ? view : {}, parts = { night: "last night's count", ...(maker ? { supply: "Bulk deliveries" } : {}), ...Object.fromEntries(tracks.map(t => [`prep:${t}`, `${partName(t)} prep`])) };
-  const problem = k => now[k]?.error || (k.startsWith("prep:") ? partFailed(now[k]?.data) : null);
-  const failed = Object.keys(parts).filter(problem), waiting = Object.keys(parts).filter(k => !now[k]);
-  const progress = Object.fromEntries(tracks.filter(t => now[`prep:${t}`]?.data).map(t => [t, now[`prep:${t}`].data]));
-  const actions = needsAction({ night: now.night?.data, supply: now.supply?.data, progress }), refresh = () => setEpoch(n => n + 1);
+  const [day, setDay] = useState(todayISO()), [counting, setCounting] = useState(null), incoming = useRef(null);
+  const { store, maker, tracks, now, parts, problem, failed, waiting, actions, epoch, refresh } = useStoreDay(rid, day, readApi);
   const deliveries = (now.supply?.data?.requests || []).filter(r => r.store_id === store && r.status !== "cancelled" && (r.status === "sent" || r.run_date === day));
   // Last night's count can be added to this morning; an older one is only looked at.
   const canCount = a => a.type === "count_missed" && day === todayISO();
@@ -91,7 +70,7 @@ export function ManagerToday({ rid, user, onOpenPrep, readApi = api }) {
         <span className="text-base max-w-[640px]"><b className="block text-lg text-jm-ink-strong">{a.title}</b>{a.detail}</span><button type="button" className={go} onClick={() => act(a.action)}>{canCount(a.action) ? "Count it now" : label[a.kind]}</button></div>)}
       {!actions.length && !waiting.length && <p className="text-base mt-2">{failed.length ? "Nothing in what could be read. Refresh to check the rest." : "You're caught up. New things show here first."}</p>}</section>
     <div className="grid gap-4 md:grid-cols-2 items-start">
-      {maker && <section className={card} aria-label="Incoming Bulk" ref={incoming}><h2 className={h2}>Incoming Bulk from {storeName(maker)}</h2>
+      {maker && <section className={`${card} scroll-mt-32`} aria-label="Incoming Bulk" ref={incoming}><h2 className={h2}>Incoming Bulk from {storeName(maker)}</h2>
         {!now.supply ? <p role="status">Loading…</p> : now.supply.error ? null : !deliveries.length ? <p className="text-base mt-2">No Bulk delivery for this day.</p>
           : deliveries.map(r => <div key={r.id} className="mt-2"><p className="text-base mb-1"><b className={r.status === "accepted" ? "text-jm-ok" : "text-jm-warn"}>{{ requested: `${storeName(maker)} is making it`, sent: "Sent, not checked in", accepted: "Checked in" }[r.status]}</b> for {r.run_date}</p>
             {r.status === "sent" ? <Receive key={r.id} rid={rid} request={r} by={user?.name || "the signed-in manager"} onDone={refresh} />
@@ -108,6 +87,7 @@ export function ManagerToday({ rid, user, onOpenPrep, readApi = api }) {
             {d && <span className="block h-2 rounded-full bg-jm-line my-2 overflow-hidden" aria-hidden="true"><span className="block h-full bg-jm-ok" style={{ width: `${Math.round(d.done / d.total * 100)}%` }} /></span>}
             {d && !!d.left.length && <p className="text-jm-ink-2">Left: {d.left.join(", ")}.</p>}
             <button type="button" className={`${alt} mt-2`} aria-label={`Open ${partName(t)} prep`} onClick={() => onOpenPrep?.({ rid, day, track: t })}>Open</button></div>; })}</section>
+      <StoreSales rid={rid} user={user} round={epoch} className={card} />
     </div>
   </div>;
 }

@@ -1,7 +1,7 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import * as api from "../lib/api";
 import { partName } from "../lib/needsAction";
-import { NightCountPart } from "./NightCount";
+import { NightCountWalk } from "./NightCount";
 
 // Count, the next morning, an item last night's closer couldn't count (Jeff 2026-12-22: without a whole new
 // count). It is the night count's own screen with only the missed items on it. The server adds their numbers
@@ -21,6 +21,7 @@ export function CountMissed({ rid, eventId, maker, onClose, now }) {
     Promise.resolve().then(() => api.missedCount(rid, eventId)).then(d => { if (d?.event_id !== eventId) throw new Error("That answer was for another count. Go back and refresh."); if (live) setData(d); }).catch(e => live && setError(detail(e)));
     return () => { live = false; };
   }, [rid, eventId]);
+  const flows = useMemo(() => [data?.track || null], [data]);
   const problem = error || (data && data.products.length && !data.zoneLayout ? "The count zones aren't set up yet." : data && !data.products.length ? "Nothing that was missed can be added to last night's count." : "");
   return <div className="space-y-4" data-testid="count-missed">
     <div className={`${card} flex flex-wrap justify-between items-center gap-3`}><div><h2 className="font-display text-2xl font-bold text-jm-ink-strong">Count what was missed</h2>
@@ -29,7 +30,7 @@ export function CountMissed({ rid, eventId, maker, onClose, now }) {
     {!saved && (data?.items || []).filter(i => i.blocked).map(i => <p key={i.product_id} role="status" className={warn}>{i.name}: {i.blocked}. Count it tonight.</p>)}
     {!saved && (data?.items || []).filter(i => i.note && !i.blocked).map(i => <p key={i.product_id} role="status" className={warn}>{i.name}: {i.note}</p>)}
     {problem ? <p role="alert" className={warn}>{problem}</p> : !data ? <p role="status">Loading what was missed…</p>
-      : <NightCountPart key={eventId} rid={rid} setup={data} flow={data.track} by={by} scope={null} active later now={now} nextLabel="Done" onNext={() => onClose(true)}
+      : <NightCountWalk key={eventId} rid={rid} setup={data} flows={flows} by={by} scope={null} later now={now} nextLabel="Done" onNext={() => onClose(true)}
         onPreview={async b => { const p = await api.previewMissedCount(rid, eventId, missedBody(b)); setBulk(p.bulkRequest || null); return p; }}
         onSave={async (b, k) => { const r = await api.saveMissedCount(rid, eventId, { missed: missedBody(b.body), expected_review_hash: b.expected_review_hash, reviewed: true }, k); if (r?.event?.id) setSaved(true); return r; }} />}
     {saved && bulk && <p role="alert" className={warn}>The Bulk count already went to {maker || "the Bulk kitchen"} without this. If you need some made, send a spot request for it: Prep, Bulk, Spot request.</p>}

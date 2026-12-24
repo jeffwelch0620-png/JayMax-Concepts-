@@ -6,11 +6,12 @@ import * as api from "../lib/api";
 // The light look on the employee screens: off unless the build has it, per tablet once it does.
 // Invented people and sessions only.
 jest.mock("../lib/api", () => ({ __esModule: true, staffPersonalLoginEnabled: true, staffPrepTasksEnabled: true, prepObservationsEnabled: true,
-  actualInventoryEnabled: false, staffPrepCountsEnabled: false, nativePurchasesEnabled: false, NIGHT_MANAGER: "night_manager", PREP_TABLET: "prep_tablet",
+  actualInventoryEnabled: false, staffPrepCountsEnabled: false, nativePurchasesEnabled: false, prepDayTasksEnabled: true, NIGHT_MANAGER: "night_manager", PREP_TABLET: "prep_tablet",
   currentStaffSession: jest.fn(), staffTaskInbox: jest.fn(), staffSignOut: jest.fn(), STAFF_SIGNED_OUT_EVENT: "test-only-staff-signed-out" }));
 jest.mock("../lib/push", () => ({ pushSupported: () => false }));
 jest.mock("./EveningZoneCount", () => ({ EveningZoneCount: () => <p data-testid="old-count" /> }));
 jest.mock("./NightCount", () => ({ NightCount: ({ rid }) => <p data-testid="new-count">{rid}</p> }));
+jest.mock("./BulkPrepSheetStaff", () => ({ BulkPrepSheetStaff: ({ rid }) => <p data-testid="bulk-sheet">{rid}</p> }));
 jest.mock("./MyShift", () => {
   const { useState } = jest.requireActual("react");
   return { MyShift: () => { const [n, setN] = useState(0); return <button data-testid="typed" onClick={() => setN(n + 1)}>{n}</button>; } };
@@ -68,4 +69,18 @@ test("one tablet can go back to the old screen, stays there, and keeps what was 
 test("the switch is off in a normal build", () => {
   const { newScreensBuilt, newScreensOn } = jest.requireActual("../lib/newScreens");
   expect([newScreensBuilt, newScreensOn()]).toEqual([false, false]);
+});
+
+test("a prep tablet's PIN opens the Bulk prep sheet at the kitchen that makes Bulk, and nowhere else", async () => {
+  global.testNewScreens = true;
+  const as = (duty, rid) => api.currentStaffSession.mockReturnValue({ token: "t", rid, staff_member_id: "m-b", name: "Invented prep lead", duty });
+  as("prep_tablet", "rudds"); await render();
+  expect(q("bulk-sheet").textContent).toBe("rudds"); expect(q("staff-view-bulk").textContent).toContain("Bulk prep sheet");
+  await act(async () => q("staff-switch-look").click());     // back to the old screens: their shift
+  expect(q("bulk-sheet")).toBeNull(); expect(q("staff-view-bulk")).toBeNull(); expect(q("typed")).not.toBeNull();
+  localStorage.clear();
+  for (const [duty, rid] of [["prep_tablet", "berts"], ["cook", "rudds"]]) {
+    await act(async () => root.render(<div />)); as(duty, rid); await render();
+    expect(q("bulk-sheet")).toBeNull(); expect(q("staff-view-bulk")).toBeNull();
+  }
 });

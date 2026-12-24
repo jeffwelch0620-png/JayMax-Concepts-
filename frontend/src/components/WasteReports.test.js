@@ -154,4 +154,8 @@ test("the Prep tab offers waste reports only to the positions that review them",
   api.currentSession.mockReturnValue({ user: { role: "manager", position: "KM" } });
   await tab(); await click("prep-subtab-waste");
   expect(q("waste-reports")).not.toBeNull();
+  // In the new menu the same list is under Prep, More prep.
+  await act(async () => root.render(<PrepTab key="more" tools rid="berts" items={[]} dishes={[]} prepStock={[]} prepLogs={[]} drafts={new Map()} />));
+  await click("prep-subtab-waste");
+  expect(q("waste-reports")).not.toBeNull();
 });

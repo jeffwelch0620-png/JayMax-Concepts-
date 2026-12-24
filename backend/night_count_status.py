@@ -16,6 +16,9 @@ from purchase_api import serial
 
 # The order of the one nightly walkthrough (frontend lib/prepTracks.js walkthroughFlows): Bulk first.
 FLOWS = ('bulk', 'daily', 'salad')
+# Not on the walk yet (Jeff 2026-12-23: Salad Bar waits for its item list and storage areas), so a night without its
+# count isn't missing one. Empty this together with NOT_COUNTED_YET in frontend lib/prepTracks.js.
+NOT_COUNTED_YET = ('salad',)
 NAME_COLUMNS = ('display_name', 'full_name', 'name')
 
 
@@ -68,6 +71,7 @@ async def read(conn, store, night):
     out = []
     for flow in flows(store):
         row = next((r for r in rows if r['track'] in (None, flow)), None)
+        if row is None and flow in NOT_COUNTED_YET: continue
         count = row and {'event_id': row['id'], 'performed_at': row['performed_at'], 'recorded_at': row['recorded_at'], 'whole_store': row['track'] is None,
                          'lines': row['lines'], 'corrected': row['revision'] > 1, 'counted_by': who[str(row['recorded_by'])],
                          # Items the closer marked "can't count", with the reason (prep_observations.NotCounted); none on older counts.

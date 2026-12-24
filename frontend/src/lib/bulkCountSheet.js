@@ -88,10 +88,18 @@ export function startUnit(profiles, preferred = []) {
 }
 
 // Which sheet column a count zone feeds, from its name; null for any other zone.
+// The cooler is where the paper's bulk backup is kept (Jeff 2026-12-23: the count walks the cooler, then the line).
+export const COOLER = "Walk-in cooler";
+// Area names are typed by a manager, so "Walk In Cooler" and "Walk-in cooler" are the same place.
+export const areaKey = name => fold(name).replace(/[-\s]+/g, " ");
 export function sheetColumn(zoneName) {
-  const name = fold(zoneName);
-  return Object.keys(SHEET_ZONES).find(k => SHEET_ZONES[k] === name) || null;
+  const name = areaKey(zoneName) === areaKey(COOLER) ? SHEET_ZONES.backup : areaKey(zoneName);
+  return Object.keys(SHEET_ZONES).find(k => areaKey(SHEET_ZONES[k]) === name) || null;
 }
+// Whether stock is kept in an area in the paper's backup containers. Anywhere else (a station, a shelf below the bar)
+// nobody has said what it's kept in, so the app doesn't guess a full bucket.
+const STORAGE = ["walk in", "walk in freezer", "freezer", "dry stock", "dry storage"];
+export const isStorage = zoneName => { const column = sheetColumn(zoneName); return column ? column !== "line" : STORAGE.includes(areaKey(zoneName)); };
 
 // Whether an item has a container the paper names for a column. When it has none, the app counts
 // that column in another unit, so the paper must name that unit too (or the numbers copied from

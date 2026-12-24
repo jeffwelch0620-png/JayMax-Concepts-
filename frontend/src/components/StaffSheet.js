@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { storeMark } from "../theme/storeMark";
-import { Lock, X, Check, ChevronDown, ChevronUp, ChefHat, ClipboardList, ClipboardCheck, Inbox, Bell, BellOff } from "lucide-react";
+import { Lock, X, Check, ChevronDown, ChevronUp, ChefHat, ClipboardList, ClipboardCheck, Inbox, Bell, BellOff, Package } from "lucide-react";
 import { RESTAURANTS, num, fmtDate, isCountActive, todayISO } from "../lib/calc";
 import * as api from "../lib/api";
 import { StaffCountDrafts } from "./StaffCountDrafts";
@@ -10,7 +10,9 @@ import { StaffSignIn } from "./StaffSignIn";
 import { MyShift } from "./MyShift";
 import { EveningZoneCount } from "./EveningZoneCount";
 import { NightCount } from "./NightCount";
+import { BulkPrepSheetStaff } from "./BulkPrepSheetStaff";
 import { newScreensBuilt, newScreensOn, chooseOldScreens } from "../lib/newScreens";
+import { offeredStores } from "../lib/tabletStore";
 import { enablePushNotifications, disablePushNotifications, pushSupported } from "../lib/push";
 import { inpCls, btnAcc, btnGhost, cardCls, Pill } from "./common";
 import { useCountSheet, CountSheetControls, CountSheetBanner, CountSheetList, SaveAllCountsButton } from "./CountSheet";
@@ -33,18 +35,22 @@ const VIEWS = [
 // one walkthrough of every flow, counted every night for now (Jeff 2026-12-21).
 const NIGHT_VIEW = { id: "night", label: "Nightly count", icon: ClipboardCheck };
 const nightCount = duty => duty === api.NIGHT_MANAGER && api.prepObservationsEnabled;
-// Where a personal sign-in lands: the nightly count for a night manager, else their shift (Prep).
-const landing = duty => nightCount(duty) ? "night" : api.staffPrepTasksEnabled ? "prep" : "tasks";
+// The prep tablet's Bulk prep sheet (Jeff 2026-12-22), at a kitchen that makes Bulk (Rudd's makes Bert's too). New screens only.
+const BULK_VIEW = { id: "bulk", label: "Bulk prep sheet", icon: Package };
+const bulkSheet = (duty, rid, newLook) => duty === api.PREP_TABLET && !!rid && rid !== "berts" && newLook && !!api.prepDayTasksEnabled;
+// Where a personal sign-in lands: the nightly count for a night manager, the Bulk prep sheet for a prep tablet, else their shift (Prep).
+const landing = (duty, rid, newLook) => nightCount(duty) ? "night" : bulkSheet(duty, rid, newLook) ? "bulk" : api.staffPrepTasksEnabled ? "prep" : "tasks";
 
-export function StaffSheet({ onClose, onPersonalLogin, drafts }) {
+// stores: the ones this device may sign staff in to; a manager who opens it from the app offers only their own.
+export function StaffSheet({ onClose, onPersonalLogin, drafts, stores = RESTAURANTS }) {
   const privatePrepCountDrafts = useRef(new Map());
   const taskRequests = useRef(0);
   useEffect(() => () => { taskRequests.current += 1; }, []);
   const prepCountDrafts = drafts || privatePrepCountDrafts.current;
   const personal = api.staffPersonalLoginEnabled;
   // A personal session survives a reload in the same tab, never beyond it.
-  const resumed = personal ? api.currentStaffSession() : null;
-  const [rid, setRid] = useState(resumed?.rid || "");
+  const kept = personal ? api.currentStaffSession() : null, resumed = kept && stores.some((s) => s.id === kept.rid) ? kept : null;
+  const [rid, setRid] = useState(resumed?.rid || (offeredStores(stores).length === 1 ? offeredStores(stores)[0].id : ""));
   const [duty, setDuty] = useState(resumed?.duty || null);
   // The prep tablet opens on Bulk prep where Bulk is made; at Bert's (Bulk made at Rudd's) it opens on Daily.
   const [chosenTrack, setTrack] = useState(resumed?.duty === api.PREP_TABLET ? "bulk" : "daily");
@@ -55,8 +61,7 @@ export function StaffSheet({ onClose, onPersonalLogin, drafts }) {
   const [unlocked, setUnlocked] = useState(!!resumed);
   const [unlocking, setUnlocking] = useState(false);
   // A signed-in cook lands on their own shift (Prep); the shared-PIN portal lands on the task inbox.
-  const [view, setView] = useState(resumed ? landing(resumed.duty) : "tasks");
-  const views = personal && nightCount(duty) ? [NIGHT_VIEW, ...VIEWS] : VIEWS;
+  const [view, setView] = useState(resumed ? landing(resumed.duty, resumed.rid, newScreensOn()) : "tasks");
 
   // Roster picker — shown between PIN entry and the main portal when this
   // restaurant has named staff set up (Staff tab); identifies who is tapping
@@ -92,7 +97,10 @@ export function StaffSheet({ onClose, onPersonalLogin, drafts }) {
 
   // The new look, when this build has it and this tablet hasn't gone back to the old screens.
   const [newLook, setNewLook] = useState(newScreensOn);
-  const switchLook = () => { chooseOldScreens(newLook); setNewLook(!newLook); };
+  // The Bulk prep sheet is a new screen only, so going back leaves a prep tablet on its shift.
+  const switchLook = () => { chooseOldScreens(newLook); if (view === "bulk") setView("prep"); setNewLook(!newLook); };
+  const showBulk = personal && bulkSheet(duty, rid, newLook);
+  const views = personal && nightCount(duty) ? [NIGHT_VIEW, ...VIEWS] : showBulk ? [BULK_VIEW, ...VIEWS] : VIEWS;
 
   useEffect(() => {
     if (!unlocked || !pushSupported()) return;
@@ -130,7 +138,7 @@ export function StaffSheet({ onClose, onPersonalLogin, drafts }) {
     setStaffId(session.staff_member_id); setStaffName(session.name); setTaskName(session.name); setCountsName(session.name);
     setDuty(session.duty || null);
     if (session.duty === api.PREP_TABLET) setTrack("bulk");
-    setPin(""); setErr(""); setUnlocked(true); setView(landing(session.duty));
+    setPin(""); setErr(""); setUnlocked(true); setView(landing(session.duty, session.rid || rid, newLook));
     await refreshTasks();
   }
 
@@ -249,7 +257,7 @@ export function StaffSheet({ onClose, onPersonalLogin, drafts }) {
   return (
     <div className="fixed inset-0 z-[60] bg-jm-bg overflow-y-auto" data-testid="staff-sheet"
       {...(newLook ? { "data-jm-theme": "light", "data-jm-store": rid || "owner" } : {})}>
-      <div className={`${newLook && unlocked && view === "night" ? "max-w-[1100px]" : "max-w-[640px]"} mx-auto px-4 py-6 pb-24`}>
+      <div className={`${newLook && unlocked && ["night", "bulk"].includes(view) ? "max-w-[1100px]" : "max-w-[640px]"} mx-auto px-4 py-6 pb-24`}>
         <div className="flex justify-between items-center mb-6">
           <div className="flex items-center gap-2.5">
             <span className="w-9 h-9 rounded-xl flex items-center justify-center bg-[var(--jm-brand)]"><ChefHat size={18} className="text-jm-on-accent" /></span>
@@ -267,7 +275,7 @@ export function StaffSheet({ onClose, onPersonalLogin, drafts }) {
         {!unlocked && personal ? (
           <>
             {err && <div role="alert" className="text-red-400 text-sm mb-3" data-testid="staff-signed-out">{err}</div>}
-            <StaffSignIn rid={rid} setRid={setRid} onSignedIn={signedIn} large={newLook} />
+            <StaffSignIn rid={rid} setRid={setRid} onSignedIn={signedIn} large={newLook} stores={stores} />
           </>
         ) : !unlocked && roster ? (
           <div className={`${cardCls} p-6`} data-testid="staff-roster-picker">
@@ -287,7 +295,7 @@ export function StaffSheet({ onClose, onPersonalLogin, drafts }) {
           <div className={`${cardCls} p-6`} data-testid="staff-pin-gate">
             <div className="flex items-center gap-2 mb-4"><Lock size={16} style={{ color: "var(--jm-brand)" }} /><span className="font-display font-bold text-slate-100">Enter your store's staff PIN</span></div>
             <div className="flex gap-2 mb-4 flex-wrap">
-              {RESTAURANTS.map((r) => (
+              {offeredStores(stores).map((r) => (
                 <button key={r.id} onClick={() => setRid(r.id)} data-testid={`staff-store-${r.id}`}
                   className={`rounded-full px-4 py-2 text-sm font-bold border transition ${rid === r.id ? "text-jm-on-accent" : "text-slate-400 bg-jm-surface border-jm-line"}`}
                   style={rid === r.id ? { background: storeMark(r.id), borderColor: storeMark(r.id) } : {}}>
@@ -336,6 +344,8 @@ export function StaffSheet({ onClose, onPersonalLogin, drafts }) {
 
             {view === "night" && nightCount(duty) && newLook && <NightCount key={`new-night:${rid}`} rid={rid} />}
             {view === "night" && nightCount(duty) && !newLook && <EveningZoneCount key={`night:${rid}`} rid={rid} track={NIGHTLY_WALKTHROUGH} staff />}
+
+            {view === "bulk" && showBulk && <BulkPrepSheetStaff key={`bulk:${rid}`} rid={rid} />}
 
             {view === "tasks" && (
               <TasksView restaurant={restaurant} tasks={tasks} onRefresh={refreshTasks}

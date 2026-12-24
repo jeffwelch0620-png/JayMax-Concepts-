@@ -149,7 +149,7 @@ export function CountLayoutForm({ scope, layout, proposal, onSave }) {
   </section>;
 }
 
-function ScopeForm({ setup, onSave }) {
+export function ScopeForm({ setup, onSave }) {
   const [rows, setRows] = useState(() => Object.fromEntries(setup.items.map(i => {
     const old = setup.scope?.items.find(s => s.item_code === i.code);
     return [i.code, { selected: !!old, item_code: i.code, base_unit: old?.base_unit || i.base_unit || "", location_notes: old?.location_notes || "" }];
@@ -383,7 +383,7 @@ export function ActualInventoryTab({ restaurantId, view = "counts" }) {
       {view === "counts" && <div className={`${cardCls} p-4`}><StoreTransfers key={restaurantId} rid={restaurantId} /></div>}
       {view === "report" && <>
         <section className={`${cardCls} p-4 space-y-3`}><h3 className="font-semibold">Change the purchased-item list</h3>
-          <p className="text-sm">After closing the old list, create the new list in Enter Counts and record its opening count at the same physical boundary. Carry retained balances exactly; confirm zero for added items and remove only zero-balance items. Existing stock needs reconciliation before changing lists.</p>
+          <p className="text-sm">After closing the old list, create the new list on the item count page and record its opening count at the same physical boundary. Carry retained balances exactly; confirm zero for added items and remove only zero-balance items. Existing stock needs reconciliation before changing lists.</p>
           {latestActive ? <><p className="text-sm">Handoff starts from the active period ending before {latestActive.period_end_exclusive}.</p>
             <Field label="New list opening count"><select aria-label="Handoff opening count" className={inpCls} disabled={busy} value={handoffTarget} onChange={e => { setHandoffTarget(e.target.value); setHandoffPlan(null); }}><option value="">Choose the new opening count</option>{counts.filter(c => c.status === "complete" && !supersededCounts.has(c.id)).map(c => <option key={c.id} value={c.id}>{c.count_date} · {timingLabel(c.timing)} · List version {c.scope_revision}</option>)}</select></Field>
             <button className={btnGhost} disabled={busy || !handoffTarget} onClick={loadHandoff}>Preview / refresh item-list handoff</button></> : <p className="text-sm">Close the first actual-inventory period before creating a list handoff.</p>}

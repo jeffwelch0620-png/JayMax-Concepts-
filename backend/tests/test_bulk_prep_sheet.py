@@ -1,12 +1,15 @@
 """Tablet Bulk Prep Sheet: both stores' Bulk for one run, need and whole batches, and the made sign-off."""
 import os
 import unittest
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal as D
+from unittest.mock import patch
 from uuid import uuid4
 
 from pydantic import ValidationError
 
 import bulk_prep_sheet as sheet
+import bulk_sheet_entries as entries
 import prep_observations as observations
 
 
@@ -50,6 +53,14 @@ class SheetModelTests(unittest.TestCase):
             with self.assertRaises(ValidationError): sheet.MadeLine(ordinal=1, **bad)
         self.assertIsNone(sheet.exact12(D('1e-13')))
         self.assertEqual(sheet.exact12(D('1.5')), D('1.500000000000'))
+
+
+    def test_entries(self):
+        base = dict(line_store_id='berts', product_id=str(uuid4()), batch_base_yield='48', made='1')
+        self.assertIsNone(entries.EntryIn(**base).reason)
+        entries.EntryIn(line_store_id='berts', product_id=str(uuid4()), made_in='par_unit', made='12')
+        for bad in (dict(made='-1'), dict(batch_base_yield=None), dict(reason='  '), dict(made='NaN'), dict(extra='x')):
+            with self.assertRaises(ValidationError): entries.EntryIn(**(base | bad))
 
 
 import test_bulk_supply as supply
@@ -160,3 +171,99 @@ class BulkPrepSheetDatabaseTests(supply.BulkSupplyDatabaseTests):
         own, other = (await self.sheet()).json()['sections']
         self.assertEqual(own['lines'], [])
         self.assertEqual([D(other['lines'][0][k]) for k in ('par', 'need_base_quantity')], [D(30), D(18)])
+
+
+@unittest.skipUnless(os.getenv('NATIVE_PURCHASE_TEST_DSN'), 'Disposable PostgreSQL required')
+class BulkSheetEntryDatabaseTests(supply.BulkSupplyDatabaseTests):
+    """A prep tablet's name and PIN enters what was made; the manager's sheet shows it and nothing else changes."""
+    for _name in [n for n in dir(supply.BulkSupplyDatabaseTests) if n.startswith('test_')]:
+        locals()[_name] = None
+    del _name
+
+    TABLE = '20261224_bulk_sheet_entries.sql'
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        flag = patch.dict(os.environ, {'STAFF_PERSONAL_LOGIN_ENABLED': 'true'}); flag.start(); self.addCleanup(flag.stop)
+        root = supply.day.recovery.counts.native.ROOT / 'migrations'
+        self.apply = lambda c, name: c.execute((root / name).read_text(encoding='utf-8'))
+        self.member = uuid4()
+        async with self.pool.acquire() as c:
+            await c.execute('ALTER TABLE public.staff_members ADD CONSTRAINT staff_assignment_scope UNIQUE(id,store_id)')   # 20261007_staff_prep_tasks.sql
+            for name in ('20261101_staff_personal_login.sql', '20261221_staff_roster_roles.sql'): await self.apply(c, name)
+            await c.execute("INSERT INTO public.staff_members(id,store_id,name,role,active) VALUES($1,'berts','Invented prep lead','prep_tablet',true)", self.member)
+
+    async def token(self, duty='prep_tablet', store='berts'):
+        async with self.pool.acquire() as c:
+            sid = await c.fetchval("INSERT INTO prep_inventory.staff_sessions(store_id,staff_member_id,expires_at) VALUES('berts',$1,clock_timestamp()+interval '1 hour') RETURNING id", self.member)
+        import server
+        return {'Authorization': 'Bearer ' + server._staff_token({'sub': f'member:{self.member}', 'email': f'member:{self.member}', 'role': 'staff', 'kind': 'staff',
+            'sid': str(sid), 'store': store, 'duty': duty, 'exp': int((datetime.now(timezone.utc) + timedelta(hours=1)).timestamp())})}
+
+    async def read(self, auth=None):
+        return await self.catalog.get(f'/api/pg/purchases/berts/bulk-prep-sheet/{RUN}', headers=auth or {})
+
+    async def enter(self, auth, key=None, **body):
+        return await self.catalog.post(f'/api/pg/purchases/berts/bulk-prep-sheet/{RUN}/entries', headers=auth | {'Idempotency-Key': key or str(uuid4())}, json=body)
+
+    async def test_entries_reach_the_managers_sheet_and_change_nothing_else(self):
+        auth = await self.token()
+        await self.prep_count('2'); sent = await self.scheduled(await self.rudds_count('12'))
+        before = await self.read(auth); self.assertEqual(before.status_code, 200, before.text)
+        self.assertEqual((before.json()['entries_ready'], before.json()['saved_products']), (False, []))
+        own, theirs = (s['lines'][0] for s in before.json()['sections'])
+        mine = dict(line_store_id='berts', product_id=own['product_id'], batch_base_yield='48', made='1')
+        other = dict(line_store_id='rudds', product_id=theirs['product_id'], batch_base_yield='48', made='0.5', reason='Ran out of time')
+        self.assertEqual((await self.enter(auth, **mine)).status_code, 503)     # awaiting the migration
+        async with self.pool.acquire() as c: await self.apply(c, self.TABLE)
+        counts = lambda c: c.fetchrow("SELECT (SELECT count(*) FROM prep_inventory.batch_events) b, (SELECT count(*) FROM prep_inventory.bulk_events) e, (SELECT count(*) FROM prep_inventory.observations) o")
+        async with self.pool.acquire() as c: start = await counts(c)
+        key = str(uuid4())
+        first = await self.enter(auth, key, **mine); self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual((await self.enter(auth, key, **mine)).json(), {'id': first.json()['id'], 'replayed': True})
+        self.assertEqual((await self.enter(auth, key, **(mine | {'made': '2'}))).status_code, 409)
+        self.assertEqual((await self.enter(auth, **(other | {'reason': None}))).status_code, 422)     # short: say why
+        self.assertEqual((await self.enter(auth, **(other | {'batch_base_yield': '40'}))).status_code, 409)
+        self.assertEqual((await self.enter(auth, **(other | {'product_id': str(uuid4())}))).status_code, 404)
+        self.assertEqual((await self.enter(auth, **other)).status_code, 200)
+        self.assertEqual((await self.enter(auth, **(other | {'made': '1', 'reason': None}))).status_code, 200)     # a correction: the newest shows
+        shown = (await self.read()).json()     # the manager's sheet
+        self.assertNotIn('saved_products', shown)
+        a, b = (s['lines'][0]['entry'] for s in shown['sections'])
+        self.assertEqual((D(a['made']), a['made_in'], a['reason'], a['entered_by']), (D(1), 'batches', None, 'Invented prep lead'))
+        self.assertEqual((D(b['made']), b['reason'], D(b['planned'])), (D(1), None, D(1)))
+        async with self.pool.acquire() as c:
+            self.assertEqual(await counts(c), start)     # no production, sign-off or count
+            with self.assertRaises(Exception): await c.execute("UPDATE prep_inventory.bulk_sheet_entries SET made=9")
+        # Once the manager signed it off the line is closed to the tablet.
+        step = (await self.catalog.post(f'/api/pg/purchases/berts/bulk-prep-sheet/{RUN}/sign-off-preview', json=dict(request_id=sent['id'], handoff='delivery', note='Invented',
+            lines=[dict(ordinal=1, made='1', batch_base_yield='48', packaging='1 bucket')]))).json()['step']
+        done = await self.catalog.post(f"/api/pg/purchases/berts/bulk-requests/{sent['id']}/steps", json=step, headers={'Idempotency-Key': str(uuid4())})
+        self.assertEqual(done.status_code, 200, done.text)
+        self.assertEqual((await self.enter(auth, **other)).status_code, 409)
+
+    async def test_only_a_prep_tablet_at_its_own_kitchen_enters(self):
+        async with self.pool.acquire() as c: await self.apply(c, self.TABLE)
+        await self.prep_count('2')
+        auth = await self.token()
+        line = (await self.read(auth)).json()['sections'][0]['lines'][0]
+        body = dict(line_store_id='berts', product_id=line['product_id'], batch_base_yield='48', made='1')
+        self.assertEqual((await self.enter({}, **body)).status_code, 403)     # a manager saves production itself
+        self.assertIn((await self.enter(await self.token(duty='cook'), **body)).status_code, (401, 403))
+        for path in ('prep-batches/setup', f'prep-progress/{RUN}', 'prep-observations/setup'):
+            self.assertEqual((await self.catalog.get('/api/pg/purchases/berts/' + path, headers=auth)).status_code, 403, path)
+        # Not before the run day, and not for an item a manager already saved.
+        with patch.object(entries, 'datetime') as clock:
+            clock.now.return_value = datetime(2026, 10, 8, 12, tzinfo=timezone.utc)
+            self.assertEqual((await self.enter(auth, **body)).status_code, 422)
+        with patch.object(entries, 'saved_products', return_value=[line['product_id']]):
+            self.assertEqual((await self.enter(auth, **body)).status_code, 409)
+
+    async def test_an_entry_for_a_request_that_was_sent_again_stays_off(self):
+        async with self.pool.acquire() as c: await self.apply(c, self.TABLE)
+        auth = await self.token(); await self.scheduled(await self.rudds_count('12'))
+        data = (await self.read()).json(); line = data['sections'][1]['lines'][0]
+        self.assertEqual((await self.enter(auth, line_store_id='rudds', product_id=line['product_id'], batch_base_yield='48', made='1')).status_code, 200)
+        async with self.pool.acquire() as c:
+            sheet_now = {'sections': [data['sections'][1] | {'request': {'id': str(uuid4())}, 'lines': [{k: v for k, v in line.items() if k != 'entry'}]}]}
+            self.assertNotIn('entry', (await entries.attach(c, 'berts', supply.date.fromisoformat(RUN), sheet_now))['sections'][0]['lines'][0])

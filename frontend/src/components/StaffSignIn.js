@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { storeMark } from "../theme/storeMark";
 import { Lock } from "lucide-react";
 import { RESTAURANTS } from "../lib/calc";
+import { offeredStores } from "../lib/tabletStore";
 import * as api from "../lib/api";
 import { inpCls, btnAcc, btnGhost, cardCls } from "./common";
 
@@ -15,7 +16,8 @@ const detail = (e, fallback) => {
 // Employee sign-in: own name and PIN (Jeff 2026-10-30). The name is typed, with matches from 2
 // letters on, so the store's roster is never listed. A first PIN from an owner is replaced here.
 // large: the new screens' big buttons and boxes (Jeff 2026-12-21: "Large and easy to press like all others").
-export function StaffSignIn({ rid, setRid, onSignedIn, large = false }) {
+export function StaffSignIn({ rid, setRid, onSignedIn, large = false, stores = RESTAURANTS }) {
+  const offered = offeredStores(stores);
   const remembered = api.rememberedStaff(rid);
   const [member, setMember] = useState(remembered ? { id: remembered.id, name: remembered.name } : null);
   const [query, setQuery] = useState("");
@@ -108,8 +110,9 @@ export function StaffSignIn({ rid, setRid, onSignedIn, large = false }) {
   return (
     <div className={`${cardCls} p-6`} data-testid="staff-sign-in">
       <div className="flex items-center gap-2 mb-4"><Lock size={16} style={{ color: "var(--jm-brand)" }} /><span className={`font-display font-bold text-slate-100 ${large ? "text-2xl" : ""}`}>Sign in with your name and PIN</span></div>
-      <div className={large ? "grid grid-cols-3 gap-2 mb-4" : "flex gap-2 mb-4 flex-wrap"}>
-        {RESTAURANTS.map((r) => (
+      {offered.length === 1 && rid === offered[0].id ? <p className={`mb-4 font-bold text-slate-100 ${large ? "text-xl" : ""}`} data-testid="staff-only-store">{offered[0].short}</p>
+      : <div className={large ? "grid grid-cols-3 gap-2 mb-4" : "flex gap-2 mb-4 flex-wrap"}>
+        {offered.map((r) => (
           <button key={r.id} onClick={() => setRid(r.id)} data-testid={`staff-store-${r.id}`}
             aria-pressed={rid === r.id}
             className={`${large ? "rounded-xl min-h-[72px] px-2 text-lg border-2" : "rounded-full px-4 py-2 text-sm border"} font-bold transition ${rid === r.id ? "text-jm-on-accent" : `bg-jm-surface ${large ? "text-jm-ink-strong border-jm-line-strong" : "text-slate-400 border-jm-line"}`}`}
@@ -117,7 +120,7 @@ export function StaffSignIn({ rid, setRid, onSignedIn, large = false }) {
             {r.short}
           </button>
         ))}
-      </div>
+      </div>}
       {member ? (
         <div className="flex items-center gap-3 mb-3" data-testid="staff-sign-in-name">
           <span className={`font-bold text-slate-100 ${large ? "text-xl" : ""}`}>{member.name}</span>

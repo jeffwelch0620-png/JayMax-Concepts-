@@ -29,15 +29,15 @@ export function EmptyState({ text, good }) {
 }
 
 const TONES = {
-  normal: { border: "#28354A", color: "#F8FAFC" },
-  warn: { border: "#F59E0B", color: "#F59E0B" },
-  good: { border: "#10B981", color: "#10B981" },
-  bad: { border: "#EF4444", color: "#EF4444" },
+  normal: { border: "var(--jm-line)", color: "var(--jm-ink-strong)" },
+  warn: { border: "var(--jm-warn)", color: "var(--jm-warn)" },
+  good: { border: "var(--jm-ok)", color: "var(--jm-ok)" },
+  bad: { border: "var(--jm-bad)", color: "var(--jm-bad)" },
 };
 export function MetricCard({ label, value, sub, tone = "normal", testId }) {
   const t = TONES[tone] || TONES.normal;
   return (
-    <div data-testid={testId} className={`${cardCls} p-4 border-t-2`} style={{ borderTopColor: t.border }}>
+    <div data-testid={testId} data-tone={tone} className={`${cardCls} p-4 border-t-2`} style={{ borderTopColor: t.border }}>
       <div className="text-[10.5px] uppercase tracking-[0.06em] font-bold text-slate-500">{label}</div>
       <div className="text-[22px] font-extrabold mt-1 num" style={{ color: t.color }}>{value}</div>
       {sub && <div className="text-[11.5px] text-slate-500 mt-0.5">{sub}</div>}
@@ -66,7 +66,7 @@ export function Banner({ title, right }) {
   );
 }
 
-export function Pill({ children, color = "#94A3B8", bg = "rgba(148,163,184,0.12)", testId }) {
+export function Pill({ children, color = "var(--jm-mid)", bg = "var(--jm-mid-soft)", testId }) {
   return (
     <span data-testid={testId} className="text-[11px] px-2 py-0.5 rounded-full font-bold inline-block" style={{ color, background: bg }}>
       {children}
