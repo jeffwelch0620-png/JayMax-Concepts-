@@ -9,6 +9,10 @@ The Companion holds an intake key, never a staff or manager login. The key opens
 (it is not a session token, so every other route refuses it), and it can only add entries: it reads
 nothing back and changes nothing. The server keeps the key's SHA-256, not the key.
 
+Most entries start as a photo, with the item and amount blank until somebody fills them in (Jay 2026-12-23).
+So an entry may arrive with no details, and sending it again with the same ID fills in what was still blank.
+A detail that already has a value is never changed.
+
 migrations/20261222_waste_reports.sql holds the tables; docs/WASTE_INTAKE.md is the sender's contract.
 """
 import hashlib
@@ -43,6 +47,7 @@ PER_MINUTE = 120
 EARLY = timedelta(minutes=15)        # a sender's clock may run a little ahead
 OLDEST = timedelta(days=90)
 WAITING_LIMIT = 200
+DETAILS = ('item', 'amount', 'unit', 'reason', 'note', 'photo_ref')   # what an entry may leave blank and fill in later
 KEY = re.compile(r'[A-Za-z0-9_-]{40,200}')
 DIGEST = re.compile(r'[0-9a-f]{64}')
 _recent = deque()
@@ -61,11 +66,16 @@ class EntryIn(mapping.Strict):
     note: str | None = Field(None, max_length=2000)
     photo_ref: str | None = Field(None, max_length=500)
 
+    @field_validator(*DETAILS, mode='before')
+    @classmethod
+    def blank(cls, value):
+        return None if isinstance(value, str) and not value.strip() else value
+
     @field_validator('logged_by', 'item', 'unit', 'reason', 'note')
     @classmethod
     def plain(cls, value):
         if value and any(ord(c) < 32 and c not in '\n\r\t' for c in value): raise ValueError('Use plain text')
-        return value or None
+        return value
 
     @field_validator('photo_ref')
     @classmethod
@@ -85,25 +95,24 @@ class EntryIn(mapping.Strict):
         if value < now - OLDEST: raise ValueError('The logged time is more than 90 days ago')
         return value.astimezone(timezone.utc)
 
-    @model_validator(mode='after')
-    def something_to_review(self):
-        if not (self.item or self.note or self.photo_ref): raise ValueError('Send at least an item, a note or a photo reference')
-        return self
+
+class ReviewIn(mapping.Strict):
+    """The report as the reviewer saw it: its latest review, and how many times details were added."""
+    expected_revision: int = Field(ge=0)
+    expected_details: int = Field(ge=0)
 
 
-class RecordIn(mapping.Strict):
+class RecordIn(ReviewIn):
     """The reviewer's match: the same measured waste form and review hash the waste journal uses."""
     body: observations.WasteIn
     expected_review_hash: str = Field(pattern=r'^[0-9a-f]{64}$')
     reviewed: Literal[True]
-    expected_revision: int = Field(ge=0)
 
 
-class DecisionIn(mapping.Strict):
+class DecisionIn(ReviewIn):
     decision: Literal['closed', 'reopened']
     close_reason: Literal['duplicate', 'already_recorded', 'not_waste', 'not_enough_detail'] | None = None
     note: str = Field(min_length=1, max_length=2000)
-    expected_revision: int = Field(ge=0)
 
     @model_validator(mode='after')
     def reason_when_closing(self):
@@ -157,23 +166,36 @@ async def store_zone(conn, store):
     return await conn.fetchval('SELECT timezone_name FROM prep_inventory.batch_policies WHERE store_id=$1', store) or DEFAULT_ZONE
 
 
+async def hold_entry(conn, entry_id):
+    """One step at a time on an entry: details never arrive in the middle of its review."""
+    await conn.execute('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', f'waste-intake:{SOURCE}:{entry_id}')
+
+
 async def receive(pool, entry):
-    """Keep one entry. A resend of the same entry answers with the one already kept."""
-    digest = fingerprint(entry.model_dump(mode='json'))
+    """Keep one entry, or fill in what an entry already kept still has blank. A resend with nothing new
+    answers with the one already kept, however late it comes."""
     async with pool.acquire() as conn, conn.transaction():
         await ready(conn)
-        await conn.execute('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', f'waste-intake:{SOURCE}:{entry.entry_id}')
-        row = await conn.fetchrow('SELECT * FROM prep_inventory.waste_reports WHERE source=$1 AND entry_id=$2', SOURCE, entry.entry_id)
-        if row and row['request_fingerprint'] != digest:
-            raise HTTPException(409, 'This entry ID was already received with different details; the first one is kept')
-        replayed = row is not None
-        if not row:
+        await hold_entry(conn, entry.entry_id)
+        row = await conn.fetchrow(f'SELECT r.id, r.entry_id, r.store_id, r.logged_at, r.logged_by, r.received_at, {NOW} FROM {REPORT} WHERE r.source=$1 AND r.entry_id=$2', SOURCE, entry.entry_id)
+        added, replayed = [], row is not None
+        if row:
+            sent = {name: getattr(entry, name) for name in DETAILS if getattr(entry, name) is not None}
+            differs = [name for name, same in (('store', row['store_id'] == entry.store), ('logged_at', row['logged_at'] == entry.logged_at),
+                                               ('logged_by', row['logged_by'] == entry.logged_by)) if not same]
+            differs += [name for name, value in sent.items() if row[name] is not None and row[name] != value]
+            if differs: raise HTTPException(409, f"This entry ID was already received with a different {', '.join(differs)}; what was sent first is kept")
+            added = [name for name in sent if row[name] is None]
+            if added:
+                await conn.execute('''INSERT INTO prep_inventory.waste_report_details(report_id,revision,item,amount,unit,reason,note,photo_ref)
+                    VALUES($1,$2,$3,$4,$5,$6,$7,$8)''', row['id'], row['details'] + 1, *(sent[name] if name in added else None for name in DETAILS))
+        else:
             zone = await store_zone(conn, entry.store)
             row = await conn.fetchrow('''INSERT INTO prep_inventory.waste_reports(source,entry_id,store_id,logged_at,business_date,timezone_name,logged_by,
-                    item,amount,unit,reason,note,photo_ref,request_fingerprint) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *''',
+                    item,amount,unit,reason,note,photo_ref) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *''',
                 SOURCE, entry.entry_id, entry.store, entry.logged_at, entry.logged_at.astimezone(ZoneInfo(zone)).date(), zone, entry.logged_by,
-                entry.item, entry.amount, entry.unit, entry.reason, entry.note, entry.photo_ref, digest)
-    return {'entry_id': row['entry_id'], 'store': row['store_id'], 'received_at': serial(row['received_at']), 'replayed': replayed}
+                entry.item, entry.amount, entry.unit, entry.reason, entry.note, entry.photo_ref)
+    return {'entry_id': row['entry_id'], 'store': row['store_id'], 'received_at': serial(row['received_at']), 'replayed': replayed, 'added': added}
 
 
 def photo_url(ref):
@@ -184,24 +206,32 @@ def photo_url(ref):
     return ref if urlsplit(ref).netloc.lower() == host else None
 
 
+# A report's details as they stand now. Each one is filled once (the database refuses a second value), so
+# max() over the later rows is simply the row that filled it.
+REPORT = f'''prep_inventory.waste_reports r
+    CROSS JOIN LATERAL (SELECT count(*)::int AS details, {', '.join(f'max({name}) AS {name}' for name in DETAILS)}
+        FROM prep_inventory.waste_report_details x WHERE x.report_id=r.id) d'''
+NOW = 'd.details, ' + ', '.join(f'coalesce(r.{name}, d.{name}) AS {name}' for name in DETAILS)
+# Not reviewed, reopened, its record voided, or closed for too little detail and more has come since.
+IS_WAITING = '''(v.decision IS NULL OR v.decision='reopened' OR (v.decision='recorded' AND o.kind='void')
+    OR (v.close_reason='not_enough_detail' AND d.details > v.details_seen))'''
 # Each report with its latest review and the waste record that review saved, as it stands now.
-REPORTS = '''SELECT r.id, r.entry_id, r.store_id, r.logged_at, r.business_date, r.timezone_name, r.logged_by, r.item, r.amount, r.unit, r.reason, r.note,
-        r.photo_ref, r.received_at, coalesce(v.revision, 0) AS revision, v.decision, v.close_reason, v.note AS review_note, v.reviewed_by, v.reviewed_at,
-        v.observation_id, o.kind AS record_kind, o.base_unit AS record_unit, o.review_snapshot AS record
-    FROM prep_inventory.waste_reports r
+REPORTS = f'''SELECT r.id, r.entry_id, r.store_id, r.logged_at, r.business_date, r.timezone_name, r.logged_by, r.received_at, {NOW},
+        coalesce(v.revision, 0) AS revision, v.decision, v.close_reason, v.note AS review_note, v.reviewed_by, v.reviewed_at,
+        v.observation_id, {IS_WAITING} AS waiting, coalesce(d.details > v.details_seen, false) AS details_after_review,
+        o.kind AS record_kind, o.base_unit AS record_unit, o.review_snapshot AS record
+    FROM {REPORT}
     LEFT JOIN LATERAL (SELECT * FROM prep_inventory.waste_report_reviews x WHERE x.report_id=r.id ORDER BY x.revision DESC LIMIT 1) v ON true
     LEFT JOIN LATERAL (SELECT * FROM prep_inventory.observations x WHERE x.root_id=v.observation_id ORDER BY x.revision DESC LIMIT 1) o ON true
     WHERE r.store_id=$1'''
-IS_WAITING = "(v.decision IS NULL OR v.decision='reopened' OR (v.decision='recorded' AND o.kind='void'))"
 
 
 def shown(row):
     r = dict(row)
     kind, saved = r.pop('record_kind'), r.pop('record') or {}
     unit = r.pop('record_unit')
-    voided = kind == 'void'
-    r['state'] = 'waiting' if r['decision'] in (None, 'reopened') or voided else r['decision']
-    r['record_voided'] = voided
+    r['state'] = 'waiting' if r.pop('waiting') else r['decision']
+    r['record_voided'] = kind == 'void'
     source = saved.get('source') or {}
     r['recorded'] = {'name': (source.get('raw') or source.get('product') or {}).get('name'), 'quantity': saved.get('baseQuantity'),
                      'unit': unit, 'category': (saved.get('body') or {}).get('category')} if r['state'] == 'recorded' else None
@@ -225,7 +255,7 @@ async def listing(conn, store, day=None):
     return {'store': store, 'day': day.isoformat() if day else None, 'waiting': waiting, 'reports': [shown(r) for r in rows]}
 
 
-async def begin(conn, store, report_id, key, digest, expected_revision, needs):
+async def begin(conn, store, report_id, key, digest, seen, needs):
     """Locks and checks every review step shares. Returns (earlier answer to this same request, report)."""
     await ready(conn)
     await conn.execute('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', str(key))
@@ -234,23 +264,24 @@ async def begin(conn, store, report_id, key, digest, expected_revision, needs):
     if prior:
         if prior['request_fingerprint'] != digest: raise HTTPException(409, 'Request key belongs to another review')
         return True, await report(conn, store, prior['report_id'])
+    await hold_entry(conn, (await report(conn, store, report_id))['entry_id'])
     current = await report(conn, store, report_id)
-    if current['revision'] != expected_revision or current['state'] != needs:
+    if (current['revision'], current['details'], current['state']) != (seen.expected_revision, seen.expected_details, needs):
         raise HTTPException(409, 'This waste report changed since you opened it. Refresh and look again.')
     return False, current
 
 
 async def add_review(conn, current, decision, note, actor, key, digest, observation=None, close_reason=None):
-    await conn.execute('''INSERT INTO prep_inventory.waste_report_reviews(report_id,store_id,revision,decision,observation_id,close_reason,note,
-            reviewed_by,request_key,request_fingerprint) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)''', UUID(current['id']), current['store_id'],
-        current['revision'] + 1, decision, observation, close_reason, note, actor, key, digest)
+    await conn.execute('''INSERT INTO prep_inventory.waste_report_reviews(report_id,store_id,revision,details_seen,decision,observation_id,close_reason,note,
+            reviewed_by,request_key,request_fingerprint) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)''', UUID(current['id']), current['store_id'],
+        current['revision'] + 1, current['details'], decision, observation, close_reason, note, actor, key, digest)
 
 
 async def record(pool, store, report_id, body, actor, key):
     """Match a waiting report to an item and a measured amount: one transaction saves the waste record and the review."""
     digest = fingerprint({'waste_report': str(report_id), 'actor': actor, 'body': body.model_dump(mode='json')})
     async with pool.acquire() as conn, conn.transaction():
-        replayed, current = await begin(conn, store, report_id, key, digest, body.expected_revision, 'waiting')
+        replayed, current = await begin(conn, store, report_id, key, digest, body, 'waiting')
         if replayed: return {'report': current, 'replayed': True}
         if body.body.business_date.isoformat() != current['business_date']:
             raise HTTPException(422, 'Keep the day this waste was logged on, so the daily log stays right')
@@ -266,7 +297,7 @@ async def record(pool, store, report_id, body, actor, key):
 async def decide(pool, store, report_id, body, actor, key):
     digest = fingerprint({'waste_report': str(report_id), 'actor': actor, 'body': body.model_dump(mode='json')})
     async with pool.acquire() as conn, conn.transaction():
-        replayed, current = await begin(conn, store, report_id, key, digest, body.expected_revision, 'waiting' if body.decision == 'closed' else 'closed')
+        replayed, current = await begin(conn, store, report_id, key, digest, body, 'waiting' if body.decision == 'closed' else 'closed')
         if replayed: return {'report': current, 'replayed': True}
         await add_review(conn, current, body.decision, body.note, actor, key, digest, close_reason=body.close_reason)
         return {'report': await report(conn, store, report_id), 'replayed': False}

@@ -391,6 +391,9 @@ DATABASE_CASES += tuple(('night_count_status','NightCountStatusDatabaseTests',na
 OFFLINE_CLASSES += ['waste_intake::WasteIntakeModelTests']
 DATABASE_CASES += tuple(('waste_intake','WasteIntakeDatabaseTests',name) for name in (
  'test_an_entry_lands_once_and_changes_nothing_in_inventory',
+ 'test_an_entry_with_nothing_filled_in_waits_and_can_be_recorded',
+ 'test_details_sent_later_fill_the_blanks_and_change_nothing_else',
+ 'test_details_during_and_after_a_review',
  'test_resends_at_the_same_moment_keep_one_entry',
  'test_each_store_sees_only_its_own_and_late_night_counts_on_its_own_day',
  'test_a_review_records_the_measured_waste_once',

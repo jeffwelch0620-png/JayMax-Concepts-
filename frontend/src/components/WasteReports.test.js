@@ -10,7 +10,7 @@ jest.mock("../lib/api", () => ({ __esModule: true, wasteReports: jest.fn(), reco
   prepDayTasksEnabled: true, wasteIntakeEnabled: true, currentSession: jest.fn() }));
 
 const report = changes => ({ id: "r1", entry_id: "invented-1", store_id: "berts", logged_at_local: "2026-12-20T21:15:30-05:00", business_date: "2026-12-20", timezone_name: "America/New_York",
-  logged_by: "Invented Cook", item: "chkn tenders", amount: "2.5", unit: "pans", reason: "dropped", note: null, photo_ref: null, photo_url: null, revision: 0, state: "waiting",
+  logged_by: "Invented Cook", item: "chkn tenders", amount: "2.5", unit: "pans", reason: "dropped", note: null, photo_ref: null, photo_url: null, revision: 0, details: 0, details_after_review: false, state: "waiting",
   decision: null, close_reason: null, review_note: null, record_voided: false, recorded: null, ...changes });
 const list = (...reports) => ({ store: "berts", day: null, waiting: reports.filter(r => r.state === "waiting").length, reports });
 const setup = { policy: { timezone_name: "America/New_York" }, rawItems: [{ code: "tenders", name: "Invented tenders", base_unit: "lb" }, { code: "x", name: "Invented unverified", base_unit: null }],
@@ -61,7 +61,7 @@ test("an entry shows as typed, and matching it saves the measured amount once ev
   api.wasteReports.mockResolvedValue(list());
   await click("match-save");
   const [first, second] = api.recordWasteReport.mock.calls;
-  expect(first[2]).toEqual({ body, expected_review_hash: "h".repeat(64), reviewed: true, expected_revision: 0 });
+  expect(first[2]).toEqual({ body, expected_review_hash: "h".repeat(64), reviewed: true, expected_revision: 0, expected_details: 0 });
   expect(second).toEqual(first);
   expect(container.textContent).toContain("Recorded as waste in Inventory.");
   expect(container.textContent).toContain("No waste reports are waiting.");
@@ -89,7 +89,7 @@ test("a report someone else reviewed says so and leaves the list", async () => {
   api.wasteReports.mockResolvedValueOnce(list(report())).mockResolvedValue(list());
   api.decideWasteReport.mockRejectedValue({ response: { status: 409, data: { detail: "This waste report changed since you opened it. Refresh and look again." } } });
   await open(); await click("waste-close-r1"); await type("close-reason", "duplicate"); await type("decide-note", "Same tray"); await click("decide-save");
-  expect(api.decideWasteReport.mock.calls[0][2]).toEqual({ decision: "closed", close_reason: "duplicate", note: "Same tray", expected_revision: 0 });
+  expect(api.decideWasteReport.mock.calls[0][2]).toEqual({ decision: "closed", close_reason: "duplicate", note: "Same tray", expected_revision: 0, expected_details: 0 });
   expect(container.querySelector('[role="status"]').textContent).toContain("changed since you opened it");
   expect(q("waste-report-r1")).toBeNull();
 });
@@ -108,6 +108,34 @@ test("the daily log shows each outcome, and only a trusted photo address is a li
   expect(q("waste-report-r2").querySelector("a")).toBeNull();
   expect(q("waste-reopen-r2")).not.toBeNull();
   expect(q("waste-report-r3").textContent).toContain("Photo only");
+});
+
+test("an entry with nothing filled in can still be matched, and details that arrive meanwhile start the form again", async () => {
+  const blank = { item: null, amount: null, unit: null, reason: null };
+  api.wasteReports.mockResolvedValueOnce(list(report(blank))).mockResolvedValue(list(report({ ...blank, item: "tendrs", details: 1 })));
+  api.previewNativePrepObservation.mockResolvedValue({ reviewHash: "h".repeat(64), review: { baseQuantity: "4.5", base_unit: "lb", business_date: "2026-12-20" } });
+  api.recordWasteReport.mockRejectedValue({ response: { status: 409, data: { detail: "This waste report changed since you opened it. Refresh and look again." } } });
+  await open();
+  expect(q("waste-report-r1").textContent).toContain("No details sent yet");
+  await fill(); await click("match-separate"); await click("match-preview");
+  expect(api.previewNativePrepObservation.mock.calls[0][2]).toMatchObject({ raw_item_code: "tenders", quantity: "4.5", source_unit: "lb" });
+  await click("match-save");
+  expect(api.recordWasteReport.mock.calls[0][2]).toMatchObject({ expected_revision: 0, expected_details: 0 });
+  expect(container.querySelector('[role="status"]').textContent).toContain("changed since you opened it");
+  expect(q("waste-report-r1").textContent).toContain("tendrs");
+  expect(q("match-quantity").value).toBe("");
+});
+
+test("details that came after a review are pointed out", async () => {
+  api.wasteReports.mockResolvedValue(list(
+    report({ revision: 1, details: 1, decision: "closed", close_reason: "not_enough_detail", review_note: "Dark photo", details_after_review: true }),
+    report({ id: "r2", state: "recorded", revision: 1, details: 1, decision: "recorded", recorded: { name: "Invented tenders", quantity: "4.5", unit: "lb", category: "other" }, details_after_review: true }),
+    report({ id: "r3", details: 1 })));
+  await open(); await click("waste-view-day");
+  expect(q("waste-report-r1").textContent).toContain("closed for too little detail. The Companion has since sent more.");
+  expect(q("waste-match-r1")).not.toBeNull();
+  expect(q("waste-report-r2").textContent).toContain("sent more detail after this was reviewed");
+  expect(q("waste-report-r3").textContent).not.toContain("sent more");
 });
 
 test("a slow reply for one view never replaces a newer one", async () => {

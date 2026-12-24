@@ -32,11 +32,13 @@ function Entry({ report: r, children }) {
   return (
     <article className={`${cardCls} p-4 mb-3`} data-testid={`waste-report-${r.id}`}>
       <p className="text-xs text-slate-500">{when(r)} · logged by {r.logged_by}</p>
-      <p className="text-sm font-semibold text-slate-200 whitespace-pre-wrap break-words">{typed(r) || "Photo only"}</p>
+      <p className="text-sm font-semibold text-slate-200 whitespace-pre-wrap break-words">{typed(r) || (r.photo_ref ? "Photo only" : "No details sent yet")}</p>
       {r.photo_ref && (r.photo_url
         ? <a className="text-sm underline text-slate-300" href={r.photo_url} target="_blank" rel="noopener noreferrer">Open photo in the Companion</a>
         : <p className="text-xs text-slate-500 break-all">Photo reference: {r.photo_ref}</p>)}
       {r.record_voided && <p className="text-xs text-jm-warn mt-1">It was recorded before, and that record was voided.</p>}
+      {r.details_after_review && r.decision !== "reopened" && <p className="text-xs text-jm-warn mt-1">{r.state === "waiting" && r.decision === "closed"
+        ? "It was closed for too little detail. The Companion has since sent more." : "The Companion sent more detail after this was reviewed."}</p>}
       {children}
     </article>
   );
@@ -82,7 +84,7 @@ function Match({ rid, report, onDone, onStale, onCancel }) {
   };
   const save = () => {
     // A retry after a lost reply sends the same request with the same key, so it saves once.
-    if (!attempt.current) attempt.current = { key: crypto.randomUUID(), body: { body: review.payload, expected_review_hash: review.reviewHash, reviewed: true, expected_revision: report.revision } };
+    if (!attempt.current) attempt.current = { key: crypto.randomUUID(), body: { body: review.payload, expected_review_hash: review.reviewHash, reviewed: true, expected_revision: report.revision, expected_details: report.details } };
     setBusy(true); setError("");
     api.recordWasteReport(rid, report.id, attempt.current.body, attempt.current.key)
       .then(() => alive.current && onDone("Recorded as waste in Inventory."))
@@ -134,7 +136,7 @@ function Decide({ rid, report, reopen, onDone, onStale, onCancel }) {
   const [reason, setReason] = useState(""), [note, setNote] = useState(""), [error, setError] = useState(""), [busy, setBusy] = useState(false);
   const attempt = useRef(null), alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-  const body = { decision: reopen ? "reopened" : "closed", close_reason: reopen ? null : reason, note: note.trim(), expected_revision: report.revision };
+  const body = { decision: reopen ? "reopened" : "closed", close_reason: reopen ? null : reason, note: note.trim(), expected_revision: report.revision, expected_details: report.details };
   const save = () => {
     if (!body.note || (!reopen && !reason)) { setError(reopen ? "Say why it is being reopened." : "Choose a reason and add a short note."); return; }
     const signature = JSON.stringify(body);
@@ -211,10 +213,10 @@ export function WasteReports({ rid }) {
               <button className={btnGhost} onClick={() => show(r.id, "close")} data-testid={`waste-close-${r.id}`}>Close without recording</button>
             </div>}
             {!action && r.state === "closed" && <button className={`${btnGhost} mt-3`} onClick={() => show(r.id, "reopen")} data-testid={`waste-reopen-${r.id}`}>Reopen</button>}
-            {/* A changed report (someone else reviewed it) starts its form again from the new version. */}
-            {action === "match" && r.state === "waiting" && <Match key={r.revision} {...props} />}
-            {action === "close" && r.state === "waiting" && <Decide key={r.revision} {...props} />}
-            {action === "reopen" && r.state === "closed" && <Decide key={r.revision} reopen {...props} />}
+            {/* A changed report (someone else reviewed it, or details were added) starts its form again from the new version. */}
+            {action === "match" && r.state === "waiting" && <Match key={`${r.revision}:${r.details}`} {...props} />}
+            {action === "close" && r.state === "waiting" && <Decide key={`${r.revision}:${r.details}`} {...props} />}
+            {action === "reopen" && r.state === "closed" && <Decide key={`${r.revision}:${r.details}`} reopen {...props} />}
           </Entry>
         );
       })}
