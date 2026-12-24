@@ -57,8 +57,16 @@ async def names(conn, store, actors):
 
 
 async def scope(conn, store):
-    """How many of the store's prepared items are planned on each flow; None when prep planning is not set up."""
+    """How many of the store's prepared items are planned on each flow; None when prep planning is not set up.
+    Once counting by flow is set up these are the items each flow's count covers (prep_observations.tracks),
+    so a flow left with only retired items that were counted down to 0 asks for no count."""
     if not await conn.fetchval("SELECT to_regclass('prep_inventory.planning_versions') IS NOT NULL"): return None
+    import prep_observations  # it builds on more of the app than this read-only status needs at import time
+    by_flow = await prep_observations.tracks(conn, store)
+    if by_flow is not None:
+        out = {}
+        for track in by_flow.values(): out[track] = out.get(track, 0) + 1
+        return out
     rows = await conn.fetch('''SELECT t.track, count(*) AS n FROM prep_inventory.products p CROSS JOIN LATERAL (SELECT v.track FROM prep_inventory.planning_versions v
         WHERE v.product_id=p.id ORDER BY v.revision DESC LIMIT 1) t WHERE p.store_id=$1 GROUP BY t.track''', store)
     return {r['track']: r['n'] for r in rows}
