@@ -47,6 +47,10 @@ BEGIN
   IF 'was_sold' = ANY(p_parts) AND (p_guid IS NULL OR p_kind IS NULL OR p_kind NOT IN ('item','modifier')) THEN
     RAISE EXCEPTION 'Name one item' USING ERRCODE = '22023';
   END IF;
+  -- A project holding made-up sample sales (toast_sales.py SAMPLE_IDS) says so and gives none of them out.
+  IF EXISTS (SELECT 1 FROM integrations.toast_location_map m WHERE m.toast_restaurant_guid::text LIKE '00000000-0000-4000-8000-%') THEN
+    RETURN jsonb_build_object('problem', 'sample_sales');
+  END IF;
   SELECT m.toast_restaurant_guid INTO v_restaurant FROM integrations.toast_location_map m WHERE m.store_id = p_store;
   IF v_restaurant IS NULL THEN RAISE EXCEPTION 'Unknown store' USING ERRCODE = '22023'; END IF;
 

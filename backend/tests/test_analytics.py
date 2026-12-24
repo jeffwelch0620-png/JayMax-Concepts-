@@ -180,7 +180,7 @@ class AnalyticsModelTests(unittest.IsolatedAsyncioTestCase):
             async def __aexit__(self, *a): return False
         seen = []
 
-        async def summary(conn, store, start, end, now):
+        async def summary(conn, store, start, end, now, source):
             seen.append((store, start, end)); return {'store_id': store}
         app = FastAPI()
         # 2 AM Eastern on Nov 7: yesterday is Nov 6, so the week is Oct 31 - Nov 6.

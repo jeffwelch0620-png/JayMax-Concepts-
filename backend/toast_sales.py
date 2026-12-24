@@ -189,9 +189,11 @@ class Fetched:
 
 
 class Unread:
-    """The door is set up but gave no sales. Nothing else may be asked of it."""
+    """The door is set up but gave no sales, and why. Nothing else may be asked of it."""
 
-    async def problem(self): return LINK
+    def __init__(self, why=LINK): self.why = why
+
+    async def problem(self): return self.why
 
 
 def linked():
@@ -224,6 +226,7 @@ async def _ask(parts, toast, start=None, end=None, days_from=None, modifiers=(),
             return Unread()
         if len(answer.content) > MAX_ANSWER: raise ValueError('answer too large')
         body = json.loads(answer.content, parse_float=Decimal)
+        if body.get('problem') == SAMPLE: return Unread(SAMPLE)
         return Fetched(asked, {part: READ[part](body[part]) for part in parts})
     except Exception as exc:
         # The request holds the keys and a driver message can repeat them: keep only the kind of failure.

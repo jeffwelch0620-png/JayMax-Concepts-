@@ -235,3 +235,9 @@ class ToastDoorDatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((await read())['available'])
         await self.c.execute("INSERT INTO integrations.toast_location_map VALUES('00000000-0000-4000-8000-0000000000b3','papa')")
         self.assertEqual(await read(), {'available': False, 'reason': 'sample_sales'})
+        # The door holds to it too, for every store and part, so a server linked to such a project shows none.
+        self.assertEqual(json.loads(await self.ask({'p_parts': ['latest'], 'p_store': 'berts'})), {'problem': 'sample_sales'})
+        self.through_the_door()
+        door = await toast_sales.for_report('berts', date(2026, 11, 2), date(2026, 11, 4), [])
+        self.assertEqual(await analytics.sales(None, 'berts', date(2026, 11, 2), date(2026, 11, 4), None, now, door), {'available': False, 'reason': 'sample_sales'})
+        self.assertEqual(await (await toast_sales.for_menu('berts', date(2026, 11, 2), date(2026, 11, 4))).problem(), 'sample_sales')
