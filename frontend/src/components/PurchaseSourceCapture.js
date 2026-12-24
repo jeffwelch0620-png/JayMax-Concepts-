@@ -6,7 +6,9 @@ import { captureFileIdentity, captureRecord, captureRecoveryOutcome, isCaptureId
 
 const errorText = e => typeof e?.response?.data?.detail === "string" ? e.response.data.detail : e?.response?.data?.detail?.message || e.message || "Source status could not be confirmed.";
 
-export function PurchaseSourceCapture({ restaurantId, actorId, manualReady, vendors, files, busy, onBusy, onCaptured }) {
+// Bringing an invoice in: sending a file or a typed source, and settling one whose answer never came. The old tab and the
+// new page share it.
+export function useSourceCapture({ restaurantId, actorId, onBusy, onCaptured }) {
   const journal = useMemo(() => pendingCaptureJournal(actorId, restaurantId), [actorId, restaurantId]);
   const scope = useMemo(() => ({ active: true, journal, locked: false, selectedFiles: new Map() }), [journal]);
   const [records, setRecords] = useState([]), [checks, setChecks] = useState({}), [unavailable, setUnavailable] = useState(false);
@@ -92,36 +94,51 @@ export function PurchaseSourceCapture({ restaurantId, actorId, manualReady, vend
   }
   const ignore = promise => promise.catch(() => {});
   const fileHeld = records.some(r => r.kind !== "manual"), manualHeld = records.some(r => r.kind === "manual");
+  const confirmDiscard = () => ignore(run(async () => {
+    if (await check(discard)) return;
+    current(discard); journal.clear(discard); refresh(); scope.selectedFiles.delete(discard.key); setDiscard(null);
+    if (discard.kind === "manual") setEpoch(n => n + 1); else setFile(null);
+  }));
+  return { records, checks, unavailable, kind, file, setFile, error, epoch, discard, setDiscard, fileHeld, manualHeld, submitManual, confirmDiscard, sendFile: () => ignore(submitFile()), checkAgain: r => ignore(run(() => check(r))), retry: r => ignore(run(() => send(r, true))),
+    reselect: (r, f) => { scope.selectedFiles.set(r.key, f); }, chooseKind: k => { setKind(k); setFile(null); } };
+}
+
+// Sources sent from this tab that were never confirmed. Nothing shows when there are none.
+export function CaptureRecovery({ capture, busy }) {
+  const { records, checks, discard, setDiscard, confirmDiscard, checkAgain, retry, reselect } = capture;
   return <>
-    {error && <p role="alert">{error}</p>}
     {!!records.length && <section aria-label="Retained source captures" className={`${cardCls} p-4 space-y-3`}>
       <h3>Submitted sources retained in this tab</h3>
       <p>Requests survive reload and sign-in by the same user in this tab. Nothing is resent automatically. Keep this tab open; recovery after closing it or restarting the browser is not guaranteed. Original file bytes are not stored in browser recovery.</p>
       {records.map(r => <div key={r.key} className="border border-slate-700 p-3 space-y-2">
         <p>{r.kind === "manual" ? `Manual source: ${r.body.documents.document_number || "Unnumbered"}` : r.body.filename}</p>
-        <button className={btnGhost} disabled={busy || !!discard} onClick={() => ignore(run(() => check(r)))}>Check source saved status</button>
-        {r.kind !== "manual" && <label>Reselect original file for retry <input aria-label={`Reselect source ${r.key}`} type="file" disabled={busy || !!discard} onChange={e => { scope.selectedFiles.set(r.key, e.target.files?.[0]); }} /></label>}
+        <button className={btnGhost} disabled={busy || !!discard} onClick={() => checkAgain(r)}>Check source saved status</button>
+        {r.kind !== "manual" && <label>Reselect original file for retry <input aria-label={`Reselect source ${r.key}`} type="file" disabled={busy || !!discard} onChange={e => reselect(r, e.target.files?.[0])} /></label>}
         {checks[r.key]?.outcome === "mismatch" && <p role="alert">The server reports this request doesn't match the retained source. A source may already be saved. You may discard only this tab's recovery record after another status check; retry is blocked.</p>}
         {checks[r.key]?.outcome === "retry_available" && <>
           <p>No complete capture was visible in this read. The original request may still complete. Retry uses its same key and exact source.</p>
-          <button className={btnAcc} disabled={busy || !!discard} onClick={() => ignore(run(() => send(r, true)))}>Retry retained source</button>
+          <button className={btnAcc} disabled={busy || !!discard} onClick={() => retry(r)}>Retry retained source</button>
         </>}
         {["retry_available", "mismatch"].includes(checks[r.key]?.outcome) && <button className={btnGhost} disabled={busy || !!discard} onClick={() => setDiscard(r)}>Discard retained source request</button>}
       </div>)}
       {discard && <div aria-label="Confirm source request discard">
         <p>This removes only this tab's recovery record. It does not delete retained sources or cancel the original request, which may still finish. Check the captured files before entering a replacement.</p>
         <button className={btnGhost} disabled={busy} onClick={() => setDiscard(null)}>Keep source request</button>
-        <button className={btnGhost} disabled={busy} onClick={() => ignore(run(async () => {
-          if (await check(discard)) return;
-          current(discard); journal.clear(discard); refresh(); scope.selectedFiles.delete(discard.key); setDiscard(null);
-          if (discard.kind === "manual") setEpoch(n => n + 1); else setFile(null);
-        }))}>Confirm discard source request</button>
+        <button className={btnGhost} disabled={busy} onClick={confirmDiscard}>Confirm discard source request</button>
       </div>}
     </section>}
+  </>;
+}
+
+export function PurchaseSourceCapture({ restaurantId, actorId, manualReady, vendors, files, busy, onBusy, onCaptured }) {
+  const capture = useSourceCapture({ restaurantId, actorId, onBusy, onCaptured }), { unavailable, kind, file, setFile, error, epoch, fileHeld, manualHeld, submitManual, sendFile, chooseKind } = capture;
+  return <>
+    {error && <p role="alert">{error}</p>}
+    <CaptureRecovery capture={capture} busy={busy} />
     <div className={`${cardCls} p-4 flex gap-3 flex-wrap items-center`}>
-      {manualReady && <select aria-label="Source upload type" className={inpCls} disabled={busy || unavailable || fileHeld} value={kind} onChange={e => { setKind(e.target.value); setFile(null); }}><option value="csv">PFG / US Foods CSV</option><option value="source">Other invoice / receipt source</option></select>}
+      {manualReady && <select aria-label="Source upload type" className={inpCls} disabled={busy || unavailable || fileHeld} value={kind} onChange={e => chooseKind(e.target.value)}><option value="csv">PFG / US Foods CSV</option><option value="source">Other invoice / receipt source</option></select>}
       <label>{kind === "csv" ? "PFG or US Foods original CSV" : "Retain original receipt, PDF, photo or other supplier file"} <input key={`${kind}:${fileHeld}`} aria-label="Invoice file" type="file" accept={kind === "csv" ? ".csv,text/csv" : undefined} disabled={busy || unavailable || fileHeld} onChange={e => setFile(e.target.files?.[0] || null)} /></label>
-      <button className={btnAcc} disabled={busy || unavailable || fileHeld || !file} onClick={() => ignore(submitFile())}>Capture / retry file</button>
+      <button className={btnAcc} disabled={busy || unavailable || fileHeld || !file} onClick={sendFile}>Capture / retry file</button>
     </div>
     {manualReady && <ManualPurchaseEntry key={epoch} vendors={vendors} files={files} onCapture={submitManual} busy={busy || unavailable || manualHeld} />}
   </>;

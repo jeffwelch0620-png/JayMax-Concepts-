@@ -31,7 +31,11 @@ import { ApprovalsPage } from "./components/ApprovalsPage";
 import { BulkPage } from "./components/BulkPage";
 import { ItemCountPage } from "./components/ItemCountPage";
 import { NightCountPage } from "./components/NightCountPage";
+import { InvoicesPage } from "./components/InvoicesPage";
 import { ItemsPage } from "./components/ItemsPage";
+import { OrderPlanPage } from "./components/OrderPlanPage";
+import { OrdersPage } from "./components/OrdersPage";
+import { PurchaseHistoryPage } from "./components/PurchaseHistoryPage";
 import { PrepItemsPage } from "./components/PrepItemsPage";
 import { StaffPage } from "./components/StaffPage";
 import { StoreSetupPage } from "./components/StoreSetupPage";
@@ -125,9 +129,10 @@ export default function App() {
   const accessibleRestaurants = RESTAURANTS.filter((r) => session?.user?.role === "owner" || session?.user?.locations?.includes(r.id));
   const visibleTabs = tabsFor(TABS, session?.user, { analyticsEnabled: api.analyticsEnabled, managerHandoffEnabled: api.managerHandoffEnabled });
   const prepPages = !!(api.prepDayTasksEnabled && api.prepExecutionEnabled), newPrep = newLook && prepPages && managesStore(session?.user), journal = !!api.prepObservationsEnabled;
+  const newOrders = newPrep && !!api.orderWorkflowEnabled && !!api.actualInventoryEnabled, newBuying = newPrep && !!api.nativePurchasesEnabled;
   // A tab this login does not see (the default Dashboard for a General Manager in the trial) opens its first tab instead.
   // The new menu has its own list of pages for each login, and lands on the store dashboard.
-  const pages = newLook ? menuPages(session?.user, visibleTabs, { prepPages, journal }) : null;
+  const pages = newLook ? menuPages(session?.user, visibleTabs, { prepPages, journal, buying: [...(newOrders ? ["order", "purchaseOrders"] : []), ...(newBuying ? ["invoices", "history"] : [])] }) : null;
   const tab = newLook ? (pages.includes(activeTab) ? activeTab : landingPage(pages))
     : visibleTabs.some(t => t.id === activeTab) ? activeTab : visibleTabs[0]?.id;
   shownTab.current = tab || null;
@@ -218,7 +223,7 @@ export default function App() {
       : <Login onLogin={(sess) => { setLoginNotice(""); setLoc(startAt(sess?.user)); setAiRid(null); setAiOpen(false); setSession(sess); }} onOpenStaff={() => { setLoginNotice(""); setStaffOpen(true); }} notice={loginNotice} />;   // the notice was for the email form; the next person starts fresh
   }
   const stores = session.user.role === "owner" ? [OWNER, ...RESTAURANTS] : accessibleRestaurants;
-  const openPage = id => { setPrepFocus(null); setHandoffFocus(null); setActiveTab(id); };
+  const openPage = id => { setPrepFocus(null); setHandoffFocus(null); setFocusOrder(null); setUnitReviewFocus(null); setActiveTab(id); };
   // The new pages split what the old Prep tab held: each link goes to the page that now has it.
   const openPrepPage = selection => {
     if (selection.page) { openPage(selection.page); return; }
@@ -262,6 +267,12 @@ export default function App() {
           <PrepItemsPage key={`${session.user.id}:${loc}`} rid={loc} drafts={drafts.current} showToast={showToast} />
         ) : newPrep && tab === "team" ? (
           <StaffPage key={`${session.user.id}:${loc}`} rid={loc} user={session.user} />
+        ) : newOrders && tab === "purchaseOrders" ? (
+          <OrdersPage key={`${session.user.id}:${loc}`} rid={loc} user={session.user} focusOrder={focusOrder} drafts={drafts.current} onOpen={openPage} onInventoryChange={store.refresh} showToast={showToast} />
+        ) : newBuying && tab === "invoices" ? (
+          <InvoicesPage key={`${session.user.id}:${loc}`} drafts={drafts.current} rid={loc} actorId={session.user.id} focus={unitReviewFocus?.restaurantId === loc ? unitReviewFocus : null} onUnitsSaved={store.refresh} onOpen={openPage} />
+        ) : newBuying && tab === "history" ? (
+          <PurchaseHistoryPage key={`${session.user.id}:${loc}`} rid={loc} onOpen={openPage} />
         ) : tab === "analytics" && api.analyticsEnabled && canSeeAnalytics(session?.user) ? (
           <AnalyticsTab key={`${session.user.id}:${loc}`} rid={loc} />
         ) : tab === "managerHandoff" && api.managerHandoffEnabled && ["owner", "manager"].includes(session?.user?.role) ? (
@@ -283,7 +294,8 @@ export default function App() {
             {newPrep && tab === "storeSetup" && <StoreSetupPage key={`${session.user.id}:${loc}`} rid={loc} items={S.items} areas={S.areas || []} onSaveAreas={(next, revision) => store.save("areas", next, revision)} onRefresh={store.refresh} onOpen={openPage} pages={pages} drafts={drafts.current} showToast={showToast} />}
             {((!newPrep && tab === "setup") || tab === "setupMore") && <SetupTab tools={tab === "setupMore"} actorId={session.user.id} revision={S.revision} onCatalogLinked={store.refresh} onVerifySupplier={selection => { setUnitReviewFocus({ ...selection, restaurantId: loc }); setActiveTab("invoices"); }} showError={showError} drafts={drafts.current} key={loc} items={S.items} persistItems={persistItems} areas={S.areas} persistAreas={persistAreas} showToast={showToast} rid={loc} />}
             {tab === "invoices" && <InvoicesTab actorId={session.user.id} unitReviewFocus={unitReviewFocus?.restaurantId === loc ? unitReviewFocus : null} onUnitReviewSaved={store.refresh} showError={showError} drafts={drafts.current} key={`${session.user.id}:${loc}`} rid={loc} items={S.items} persistItems={persistItems} purchases={S.purchases} persistPurchases={persistPurchases} showToast={showToast} restaurantName={current.name} />}
-            {tab === "order" && <OrderTab key={loc} items={S.items} showToast={showToast} restaurantName={current.name} rid={loc} onCreatedPO={() => setActiveTab("purchaseOrders")} />}
+            {newOrders && tab === "order" && <OrderPlanPage key={`${session.user.id}:${loc}`} rid={loc} items={S.items} drafts={drafts.current} onMade={id => openOrder(loc, id)} showToast={showToast} />}
+            {!newOrders && tab === "order" && <OrderTab key={loc} items={S.items} showToast={showToast} restaurantName={current.name} rid={loc} onCreatedPO={() => setActiveTab("purchaseOrders")} />}
             {tab === "purchaseOrders" && <PurchaseOrdersTab key={loc} rid={loc} showToast={showToast} focusOrder={focusOrder} onInventoryChange={store.refresh} />}
             {tab === "menu" && <MenuTab dishes={S.dishes} onAddNew={() => openCosting(null)} onOpenDish={(id) => openCosting(id)} />}
             {tab === "costing" && <CostingTab revision={S.revision} loadLatest={store.refresh} rid={loc} showError={showError} drafts={drafts.current} key={loc} items={S.items} dishes={S.dishes} persist={persistDishes} showToast={showToast} focusDish={costingFocus} />}
@@ -307,7 +319,7 @@ export default function App() {
       <Toaster position="bottom-center" theme={newLook ? "light" : "dark"} offset={newLook ? 84 : undefined} mobileOffset={newLook ? { bottom: 84 } : undefined} toastOptions={{ style: { background: "var(--jm-surface)", border: "1px solid var(--jm-line-strong)", color: "var(--jm-ink-strong)", ...(newLook ? { fontSize: "16px" } : {}) } }} />
       {newLook ? <AppShell title={isOwner ? "All stores" : current.short} stores={stores} loc={loc} onStore={id => id === loc ? openPage(null) : setLoc(id)} email={session.user.email}
         menu={isOwner ? { tabs: [], setup: menuFor(["logins"]).setup } : menuFor(pages)} home={isOwner ? { id: "home", label: "Ownership dashboard" } : null}
-        page={isOwner && tab !== "logins" ? "home" : tab} onPage={openPage} onRefresh={STATE_PAGES.includes(tab) && !(newPrep && ["prep", "setup"].includes(tab)) && !isOwner ? store.refresh : null}
+        page={isOwner && tab !== "logins" ? "home" : tab} onPage={openPage} onRefresh={STATE_PAGES.includes(tab) && !(newPrep && ["prep", "setup"].includes(tab)) && !(newBuying && tab === "invoices") && !isOwner ? store.refresh : null}
         canSetTablet={["owner", "manager"].includes(session.user.role)} onStaff={() => setStaffOpen(true)} onAsk={() => setAiOpen(true)}
         onOldScreens={() => chooseOldScreens(true)} onSignOut={signOut}>{content}</AppShell> : <>
       <header className="sticky top-0 z-40 bg-[#0B0F17]/90 backdrop-blur-md border-b border-jm-line" data-testid="app-header">

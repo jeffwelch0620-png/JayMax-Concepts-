@@ -37,6 +37,11 @@ export const canMovePeople = lead(["SL-BOH"]);
 export const canSetStations = lead([]);
 // Unlocking someone after too many wrong PINs (positions.py unlock_pins). Shift leaders can't.
 export const canUnlockStaff = lead(["FOHM"]);
+// Making, sending for approval and placing orders (positions.py create_orders), and saying yes to someone else's
+// (approve_orders). Shift leaders and the Prep Manager do neither. The server checks both again.
+const orders = codes => user => user?.role === "owner" || (user?.role === "manager" && (!user.position || codes.includes(user.position)));
+export const canOrder = orders(["OPS", "GM", "KM", "FOHM"]);
+export const canApproveOrders = orders(["OPS", "GM"]);
 // Who may hold more than one store besides owners (positions.py store_limit): the Prep Manager runs Bulk for both
 // kitchens, and a read-only login reads them all. Every other manager and staff login has one store (Jeff 2026-12-22).
 export const manyStores = (position, role) => position === "BPM" || (POSITIONS.find(p => p.code === position)?.role || role) === "readonly";

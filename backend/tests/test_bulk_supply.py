@@ -597,6 +597,87 @@ class BulkFlowCountTests(BulkSupplyDatabaseTests):
         self.assertEqual([D(l['requested_base_quantity']) for l in sent['lines']], [D(18)])
         self.assertEqual(sent['review_snapshot']['not_counted'], [dict(product_id=str(second['product']), name='Second sauce', reason='not_found')])
 
+    async def flow_tracks(self):
+        setup = await self.catalog.get('/api/pg/purchases/berts/prep-observations/setup')
+        self.assertEqual(setup.status_code, 200, setup.text)
+        return setup.json()['tracks']
+
+    async def test_a_retired_item_never_counted_is_off_the_count(self):
+        """Jeff 2026-12-22 ("Build it"): a retired test item leaves the count sheet once nothing of it is left."""
+        status = lambda: self.catalog.get('/api/pg/purchases/berts/night-count-status/2026-10-08')
+        bulk_scope = lambda r: next(f['items_in_scope'] for f in r.json()['flows'] if f['track'] == 'bulk')
+        self.assertEqual(bulk_scope(await status()), 1)
+        r = await self.edit(dict(action='retire', note='Invented retirement'), version=2); self.assertEqual(r.status_code, 200, r.text)
+        self.assertNotIn(self.p['product_id'], await self.flow_tracks())
+        # Codex P2 on #168: the nightly status asks for no Bulk count when nothing is left to count.
+        r = await status(); self.assertEqual(r.status_code, 200, r.text); self.assertEqual(bulk_scope(r), 0)
+        held = await self.catalog.post('/api/pg/purchases/berts/prep-observations/count/preview', json=self.flow_body())
+        self.assertEqual(held.status_code, 422, held.text)
+        # A whole-store count still covers every item.
+        _, whole = await self.save_count(self.flow_body(track=None))
+        self.assertTrue(whole['id'])
+
+    async def test_a_retired_item_stays_on_the_count_until_it_is_counted_down_to_zero(self):
+        pid = self.p['product_id']
+        await self.save_count(self.flow_body())  # 2 on hand
+        r = await self.edit(dict(action='retire', note='Invented retirement'), version=2); self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual((await self.flow_tracks())[pid], 'bulk')
+        review, _ = await self.save_count(self.flow_body(stamp='2026-10-08T23:00:00-04:00') | {'lines': [self.flow_body()['lines'][0] | {'quantity': '0'}]})
+        self.assertEqual(review['scope'], [pid])
+        self.assertNotIn(pid, await self.flow_tracks())
+        # Made again after that count: it is on the shelf, so it is counted again.
+        made = uuid4()
+        async with self.pool.acquire() as c, c.transaction():
+            await c.execute('SET LOCAL session_replication_role = replica')
+            await c.execute("""INSERT INTO prep_inventory.batch_events(id,store_id,root_id,revision,kind,product_id,product_version_id,recipe_version_id,base_unit,
+                performed_at,business_date,timezone_name,reason,review_snapshot,review_hash,recorded_by,request_key,request_fingerprint)
+                VALUES($1,'berts',$1,1,'initial',$2,$3,$4,$5,'2026-10-09T05:30:00-04:00','2026-10-09','America/New_York','Invented batch','{}'::jsonb,$6,'tester',$7,$6)""",
+                made, UUID(pid), UUID(self.p['id']), UUID(self.r['id']), self.p['base_unit'], b'\x01' * 32, uuid4())
+        self.assertEqual((await self.flow_tracks())[pid], 'bulk')
+        review, _ = await self.save_count(self.flow_body(stamp='2026-10-09T22:00:00-04:00'))
+        self.assertEqual(review['scope'], [pid])
+
+    async def test_a_retired_item_with_a_bulk_delivery_on_its_way_or_checked_in_stays_on_the_count(self):
+        """Codex P2 on #168: stock can also arrive by Bulk delivery, not only by production."""
+        pid, request = self.p['product_id'], uuid4()
+        _, zero = await self.save_count(self.flow_body() | {'lines': [self.flow_body()['lines'][0] | {'quantity': '0'}]})
+        r = await self.edit(dict(action='retire', note='Invented retirement'), version=2); self.assertEqual(r.status_code, 200, r.text)
+        self.assertNotIn(pid, await self.flow_tracks())
+        async def write(sql, *args):
+            async with self.pool.acquire() as c, c.transaction():
+                await c.execute('SET LOCAL session_replication_role = replica'); await c.execute(sql, *args)
+        async def step(action, quantity, handoff=None, held='0', request=request):
+            event = uuid4()
+            await write("INSERT INTO prep_inventory.bulk_events(id,request_id,action,store_id,handoff,note,actor,request_key,request_fingerprint) VALUES($1,$2,$3,'berts',$4,'x','tester',$5,$6)",
+                        event, request, action, handoff, uuid4(), b'\x01' * 32)
+            await write('INSERT INTO prep_inventory.bulk_event_lines(event_id,request_id,ordinal,base_quantity,held_base_quantity) VALUES($1,$2,1,$3,$4)', event, request, D(quantity), D(held))
+        async def open_request(request):
+            await write("""INSERT INTO prep_inventory.bulk_requests(id,store_id,maker_store_id,run_date,kind,day_group,count_event_id,note,actor,review_snapshot,request_key,request_fingerprint)
+                VALUES($1,'berts','rudds',$2,'scheduled','weekend',$3,'x','tester','{}'::jsonb,$4,$5)""", request, date.fromisoformat(RUN), UUID(zero['id']), uuid4(), b'\x01' * 32)
+            await write("""INSERT INTO prep_inventory.bulk_request_lines(request_id,store_id,maker_store_id,ordinal,product_id,maker_product_id,base_unit,requested_base_quantity)
+                VALUES($1,'berts','rudds',1,$2,$2,$3,3)""", request, UUID(pid), self.p['base_unit'])
+        # Codex P2 on #168: everything held at the maker for this store is still this store's stock on its count.
+        held = uuid4(); await open_request(held)
+        await step('fulfill', '0', 'delivery', held='3', request=held)
+        self.assertEqual((await self.flow_tracks())[pid], 'bulk')
+        await step('accept', '0', request=held)
+        self.assertEqual((await self.flow_tracks())[pid], 'bulk')
+        async with self.pool.acquire() as c, c.transaction():  # set that one aside to check the delivered path alone
+            await c.execute('SET LOCAL session_replication_role = replica')
+            await c.execute('DELETE FROM prep_inventory.bulk_event_lines WHERE request_id=$1', held)
+        self.assertNotIn(pid, await self.flow_tracks())
+        await write("""INSERT INTO prep_inventory.bulk_requests(id,store_id,maker_store_id,run_date,kind,day_group,count_event_id,note,actor,review_snapshot,request_key,request_fingerprint)
+            VALUES($1,'berts','rudds',$2,'scheduled','weekend',$3,'x','tester','{}'::jsonb,$4,$5)""", request, date.fromisoformat(RUN), UUID(zero['id']), uuid4(), b'\x01' * 32)
+        await write("""INSERT INTO prep_inventory.bulk_request_lines(request_id,store_id,maker_store_id,ordinal,product_id,maker_product_id,base_unit,requested_base_quantity)
+            VALUES($1,'berts','rudds',1,$2,$2,$3,3)""", request, UUID(pid), self.p['base_unit'])
+        self.assertNotIn(pid, await self.flow_tracks())  # requested only: nothing is coming yet
+        await step('fulfill', '3', 'delivery')
+        self.assertEqual((await self.flow_tracks())[pid], 'bulk')  # on its way
+        await step('accept', '3')
+        self.assertEqual((await self.flow_tracks())[pid], 'bulk')  # checked in after the count
+        review, _ = await self.save_count(self.flow_body(stamp='2026-10-08T23:00:00-04:00'))
+        self.assertEqual(review['scope'], [pid])
+
     async def test_a_scheduled_request_reads_the_latest_count_covering_bulk(self):
         whole = await self.rudds_count('12')
         await self.later_salad_count('rudds')

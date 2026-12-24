@@ -1,4 +1,4 @@
-import { canUnlockStaff } from "./positions";
+import { canOrder, canUnlockStaff } from "./positions";
 
 // The new menu (Jeff 2026-12-22): "I also want to remove the number of tabs available and possibly only have
 // several tabs, with other screens nested below or dropped down in Side Menus." Five tabs, each with its own
@@ -21,16 +21,18 @@ const NEW_PAGES = { managerOverview: ["approvals"], prep: ["bulk", "stock", "sta
 export const managesStore = user => ["owner", "manager"].includes(user?.role);
 const STORE_PAGES = ["managerOverview", "approvals", "prep", "bulk", "stock", "stations", "prepMore", "nightCount", "counts"];
 // Under Setup a General Manager looks at items and pars, and anyone who may unlock a PIN has the staff list.
+// Buying is for the managers who may make an order (positions.py create_orders). Shift leaders and the Prep Manager may not.
+const BUYING = ["order", "purchaseOrders", "invoices", "history"];
 const setupPages = user => [...(user?.position === "GM" ? ["setup"] : []), ...(canUnlockStaff(user) ? ["team"] : [])];
-// The pages a login sees in the new menu. Every store manager has the General Manager's three until Buying and
-// Reports are rebuilt (Jeff 2026-12-21: other tabs after rework). The server checks every permission again.
+// The pages a login sees in the new menu. Reports wait for the General Manager until they are rebuilt (Jeff 2026-12-21: other tabs after rework). The server checks every permission again.
 // prepPages: false where this build has no dated prep lists; Prep then stays the one old page.
+// buying: the buying pages this build has rebuilt; a manager gets only those.
 // journal: false where it has no counts or batches of its own to show, so neither has a page.
-export function menuPages(user, visible, { prepPages = true, journal = true } = {}) {
+export function menuPages(user, visible, { prepPages = true, journal = true, buying = BUYING } = {}) {
   const manages = prepPages && managesStore(user);
   const ids = visible.map(t => t.id).filter(id => !RETIRED.includes(id)).flatMap(id => [id, ...(manages ? NEW_PAGES[id] || [] : [])]).filter(id => journal || !["stock", "nightCount"].includes(id));
   if (user?.role === "owner") return [...ids, "logins"];
-  if (user?.role === "manager") return [...ids.filter(id => STORE_PAGES.includes(id)), ...(manages ? setupPages(user) : [])];
+  if (user?.role === "manager") return [...ids.filter(id => STORE_PAGES.includes(id)), ...(manages && canOrder(user) ? buying : []), ...(manages ? setupPages(user) : [])];
   if (user?.role === "staff") return ids.filter(id => ["prep", "counts"].includes(id));   // the food cost page refuses staff
   return ids;
 }

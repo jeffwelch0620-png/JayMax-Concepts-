@@ -337,7 +337,8 @@ export function StaffSheet({ onClose, onPersonalLogin, drafts, stores = RESTAURA
             </div>
 
             {err && <div className="text-red-400 text-xs mb-3" data-testid="staff-error">{err}</div>}
-            {api.nativePurchasesEnabled && <div className={`${cardCls} p-4 mb-4`} data-testid="staff-purchase-handoff">
+            {/* Not over the nightly count: a closer goes straight to counting (Jeff 2026-12-23). */}
+            {api.nativePurchasesEnabled && view !== "night" && <div className={`${cardCls} p-4 mb-4`} data-testid="staff-purchase-handoff">
               <p className="font-semibold">Deliveries and purchase receipts</p>
               <p className="text-sm">Give all supplier invoices, receipts and credits to your manager for Invoice Master. Your manager retains the complete source, verifies what arrived and the date received, then posts the purchase. Prep and task completion do not record a purchase.</p>
             </div>}
