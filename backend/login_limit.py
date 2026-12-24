@@ -3,7 +3,8 @@
 The ways back in:
 - The wait ends by itself, and trying again never lengthens it.
 - A browser this login has signed in on before has 5 tries of its own, so a stranger who keeps trying the login can't keep
-  its owner out. The browser holds a mark (server.py _browser_mark) that opens nothing and ends with the password.
+  its owner out, and a shared tablet can't lock the owner's phone. The browser holds a mark (server.py _browser_mark)
+  that opens nothing.
 - Any owner who is signed in presses Unlock on the Logins page (their own login included), or gives a new password. A lock
   only stops new sign-ins, so someone already signed in stays in.
 - On Render a restart or a deploy starts a new counter, which clears every lock.
@@ -47,36 +48,34 @@ def _key(value):
     return hashlib.sha256(f'login-limit-v1:{value}'.encode()).hexdigest()
 
 
-def _known(user_id):
-    return _key(f'{user_id}:known-browser')
+def _login(user_id, browser=None):
+    """A login's tries on browsers new to it, or on one it has signed in on before."""
+    return _key(user_id) if browser is None else f'{_key(user_id)}:{browser}'
 
 
-async def count_try(user_id, email, known=False):
-    """Counts a sign-in as wrong before its password is checked, so tries sent together can't pass the limit.
-    known: it came from a browser this login has signed in on before."""
-    limiter, key = (logins, _known(user_id) if known else _key(user_id)) if user_id else (strangers, _key(email))
+async def count_try(user_id, email, browser=None):
+    """Counts a sign-in as wrong before its password is checked, so tries sent together can't pass the limit."""
+    limiter, key = (logins, _login(user_id, browser)) if user_id else (strangers, _key(email))
     await asyncio.to_thread(limiter.reserve, key)
 
 
-async def passed(user_id, known=False):
+async def passed(user_id, browser=None):
     """The password was right: its earlier wrong tries are forgotten. A counter that can't be written keeps nobody out."""
     try:
-        await asyncio.to_thread(logins.clear, _known(user_id) if known else _key(user_id))
+        await asyncio.to_thread(logins.clear, _login(user_id, browser))
     except HTTPException:
         logger.warning('Earlier wrong passwords could not be cleared after a sign-in')
 
 
 async def clear(user_id):
     """An owner let them back in, on every browser."""
-    for key in (_key(user_id), _known(user_id)):
-        await asyncio.to_thread(logins.clear, key)
+    await asyncio.to_thread(logins.clear, _login(user_id))
 
 
 async def locked_until(user_ids):
     """When each locked login can try again. The list of logins still opens when the counter can't be read."""
     try:
-        ends = await asyncio.to_thread(logins.locked, [key for u in user_ids for key in (_key(u), _known(u))])
+        ends = await asyncio.to_thread(logins.locked, [_login(u) for u in user_ids])
     except HTTPException:
         return {}
-    until = {u: max(ends.get(_key(u), 0), ends.get(_known(u), 0)) for u in user_ids}
-    return {u: datetime.fromtimestamp(end, timezone.utc).isoformat() for u, end in until.items() if end}
+    return {u: datetime.fromtimestamp(ends[_login(u)], timezone.utc).isoformat() for u in user_ids if _login(u) in ends}

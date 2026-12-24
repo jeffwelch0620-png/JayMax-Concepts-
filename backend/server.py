@@ -132,10 +132,19 @@ def _password_tag(password_hash):
     """Keyed fingerprint of the stored hash: tokens are readable, so the hash itself never goes in one."""
     return hmac.new(AUTH_SECRET.encode(), password_hash.encode(), hashlib.sha256).hexdigest()[:16] if password_hash else None
 
-def _browser_mark(user):
-    """Says only that this login has signed in on a browser before, which gives that browser its own password tries
-    (login_limit.py). It is no session and opens nothing, and a new password ends it."""
-    return _b64(hmac.new(AUTH_SECRET.encode(), f"known-browser-v1:{user['id']}:{user.get('passwordHash', '')}".encode(), hashlib.sha256).digest())
+# A mark says only that a login has signed in on a browser before, which gives that browser its own password tries
+# (login_limit.py). It is no session and opens nothing. A login's browsers share this many numbers, so however many marks
+# someone collects while they know a password, the tries they get after it changes stay bounded.
+BROWSER_SLOTS = 16
+
+def _browser_mark(user_id, slot):
+    return f"{slot}.{_b64(hmac.new(AUTH_SECRET.encode(), f'known-browser-v1:{user_id}:{slot}'.encode(), hashlib.sha256).digest())}"
+
+def _browser_slot(user_id, marks):
+    """Which of a login's browsers sent these marks, or None."""
+    sent = [m.encode(errors="replace") for m in (marks or [])[:8]]
+    return next((slot for slot in range(BROWSER_SLOTS)
+                 if any(hmac.compare_digest(_browser_mark(user_id, slot).encode(), m) for m in sent)), None)
 
 def _staff_token(payload):
     """A personal staff session (staff_login.py); its session row decides whether it is still open."""
@@ -834,13 +843,15 @@ async def auth_login(body: LoginIn):
         user = _pg_user_row(row) if row else None
     else:
         user = await db.users.find_one({"email": email})
-    mark = _browser_mark(user) if user else None
-    known = bool(mark) and any(hmac.compare_digest(mark.encode(), m.encode(errors="replace")) for m in (body.knownBrowsers or [])[:8])
-    await login_limit.count_try(user and user["id"], email, known)
+    slot = _browser_slot(user["id"], body.knownBrowsers) if user else None
+    await login_limit.count_try(user and user["id"], email, slot)
     if not user or not _password_ok(body.password, user.get("passwordHash", "")):
         raise HTTPException(401, "Invalid email or password")
-    await login_limit.passed(user["id"], known)
-    return {"user": _clean_user(user), "token": _token(user), **({"knownBrowser": mark} if body.knownBrowsers is not None else {})}
+    await login_limit.passed(user["id"], slot)
+    answer = {"user": _clean_user(user), "token": _token(user)}
+    if body.knownBrowsers is not None:
+        answer["knownBrowser"] = _browser_mark(user["id"], secrets.randbelow(BROWSER_SLOTS) if slot is None else slot)
+    return answer
 
 @api_router.get("/auth/me")
 async def auth_me(request: Request):

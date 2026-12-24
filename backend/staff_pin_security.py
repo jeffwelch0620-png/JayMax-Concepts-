@@ -83,25 +83,24 @@ class PinAttemptLimiter:
             raise HTTPException(503, self.DOWN) from None
 
     def clear(self, key):
-        """Forgets a key's failed attempts."""
+        """Forgets the failed attempts of a key and of any key under it (key:...)."""
         try:
             self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             with closing(sqlite3.connect(self.path, timeout=0.25)) as db:
                 db.execute('BEGIN IMMEDIATE')
                 db.execute(self.TABLE)
-                db.execute('DELETE FROM attempts WHERE key=?', (key,))
+                db.execute("DELETE FROM attempts WHERE key=? OR substr(key,1,length(?)+1)=?||':'", (key, key, key))
                 db.commit()
         except (OSError, sqlite3.Error):
             raise HTTPException(503, self.DOWN) from None
 
     def locked(self, keys):
-        """When each key that has used its attempts can try again; keys that still have some are left out."""
+        """When each key that has used its attempts, itself or on a key under it, can try again; the rest are left out."""
         try:
             if not self.path.exists(): return {}
             with closing(sqlite3.connect(self.path, timeout=0.25)) as db:
-                rows = [db.execute('SELECT key,expires FROM attempts WHERE key=? AND count>=? AND expires>?',
-                                   (key, self.limit, self.clock())).fetchone() for key in keys]
-            return dict(row for row in rows if row)
+                used = db.execute('SELECT key,expires FROM attempts WHERE count>=? AND expires>?', (self.limit, self.clock())).fetchall()
+            return {key: end for key in keys if (end := max((e for k, e in used if k == key or k.startswith(key + ':')), default=None))}
         except (OSError, sqlite3.Error):
             raise HTTPException(503, self.DOWN) from None
 

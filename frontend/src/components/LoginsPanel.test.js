@@ -128,6 +128,18 @@ test("Refresh shows a lock that came after the page opened", async () => {
   expect(byTest("login-unlock-usr_a")).not.toBeNull();
 });
 
+test("a late answer never replaces a newer list, and a failed Refresh keeps the list", async () => {
+  const login = { id: "usr_a", email: "a@example.invalid", role: "manager", locations: ["berts"] }, locked = { ...login, lockedUntil: new Date(Date.now() + 6e5).toISOString() };
+  let late; api.listLogins.mockResolvedValueOnce([locked]).mockImplementationOnce(() => new Promise(r => { late = r; })).mockResolvedValueOnce([login]).mockRejectedValue(new Error("Network Error"));
+  api.unlockLogin.mockResolvedValue({ ok: true });
+  await render(<LoginsPanel />);
+  await click(byTest("login-refresh")); await click(byTest("login-unlock-usr_a"));
+  await act(async () => late([locked]));
+  expect(byTest("login-unlock-usr_a")).toBeNull();
+  await click(byTest("login-refresh"));
+  expect(byTest("login-usr_a")).not.toBeNull(); expect(byTest("login-error").textContent).toContain("Couldn't load logins");
+});
+
 test("an unlock that failed says so and keeps the button", async () => {
   api.listLogins.mockResolvedValue([{ id: "usr_a", email: "a@example.invalid", role: "manager", locations: ["berts"], lockedUntil: new Date(Date.now() + 6e5).toISOString() }]);
   api.unlockLogin.mockRejectedValue({ response: { data: { detail: "Sign-in could not be checked. Try again shortly." } } });

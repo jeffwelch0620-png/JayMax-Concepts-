@@ -171,14 +171,36 @@ def test_a_known_browser_has_the_same_limit_and_an_unlock_clears_both(clock):
     assert sign_in(knownBrowsers=[mark])[0] == 401 and sign_in()[0] == 401 and listed()['usr_gm'] is None
 
 
-def test_a_mark_is_for_one_login_and_one_password(clock):
-    mark = sign_in(RIGHT, knownBrowsers=[])[1]['knownBrowser']
-    lock(OWNER['email'])
-    assert sign_in(RIGHT, OWNER['email'], knownBrowsers=[mark, 'é', ''])[0] == 429       # another login's mark
-    asyncio.run(server.auth_reset_password('usr_gm', server.PasswordIn(password='TEST-ONLY-new-password'), request(OWNER, '/api/auth/users/usr_gm/password', 'PUT')))
+def test_one_browser_locked_leaves_the_logins_other_browsers_alone(clock, monkeypatch):
+    slots = iter([3, 7]); monkeypatch.setattr(server.secrets, 'randbelow', lambda n: next(slots))
+    tablet, phone = (sign_in(RIGHT, knownBrowsers=[])[1]['knownBrowser'] for _ in range(2))
+    assert [sign_in(knownBrowsers=[tablet])[0] for _ in range(login_limit.TRIES + 1)][-1] == 429
     lock()
-    assert sign_in('TEST-ONLY-new-password', knownBrowsers=[mark])[0] == 429               # the old password's mark
-    assert server._decode_token(mark) is None                                              # never a session
+    assert sign_in(RIGHT, knownBrowsers=[phone])[0] == 200
+    assert sign_in(RIGHT, knownBrowsers=[tablet])[0] == 429 and listed()['usr_gm']
+
+
+def test_a_browser_keeps_its_mark_through_later_sign_ins_and_a_new_password(clock):
+    mark = sign_in(RIGHT, knownBrowsers=[])[1]['knownBrowser']
+    assert sign_in(RIGHT, knownBrowsers=[mark])[1]['knownBrowser'] == mark
+    asyncio.run(server.auth_reset_password('usr_gm', server.PasswordIn(password='TEST-ONLY-new-password'), request(OWNER, '/api/auth/users/usr_gm/password', 'PUT')))
+    lock()  # someone keeps trying after the reset
+    assert sign_in('TEST-ONLY-new-password', knownBrowsers=[mark])[0] == 200
+
+
+def test_a_mark_is_for_one_login_cannot_be_made_up_and_is_no_session(clock):
+    mark = sign_in(RIGHT, knownBrowsers=[])[1]['knownBrowser']
+    slot, signature = mark.split('.')
+    lock(OWNER['email']); lock()
+    assert sign_in(RIGHT, OWNER['email'], knownBrowsers=[mark])[0] == 429
+    others = [f'{(int(slot) + 1) % server.BROWSER_SLOTS}.{signature}', f'0{mark}', f' {mark}', f'{slot}.', '.', 'é.é', '', '999.x']
+    assert sign_in(RIGHT, knownBrowsers=others[:8])[0] == 429
+    assert server._decode_token(mark) is None
+
+
+def test_the_number_of_known_browsers_is_bounded(clock):
+    assert len({server._browser_mark('usr_gm', slot) for slot in range(server.BROWSER_SLOTS)}) == server.BROWSER_SLOTS <= 16
+    assert server._browser_slot('usr_gm', [server._browser_mark('usr_gm', server.BROWSER_SLOTS)]) is None
 
 
 def test_the_answer_keeps_its_shape_for_callers_that_send_no_marks(clock):

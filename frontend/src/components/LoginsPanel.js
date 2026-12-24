@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { KeyRound, Plus, Trash2 } from "lucide-react";
 import { cardCls, inpCls, btnAcc, btnGhost, btnDanger, Pill, EmptyState } from "./common";
 import { RESTAURANTS } from "../lib/calc";
@@ -69,8 +69,12 @@ export function LoginsPanel({ showToast }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 
+  // Only the newest read counts, and a failed one keeps the list already shown.
+  const reads = useRef(0);
   async function refresh() {
-    try { setUsers(await api.listLogins()); } catch (e) { setErr(e?.response?.data?.detail || "Couldn't load logins"); setUsers([]); }
+    const n = ++reads.current;
+    try { const list = await api.listLogins(); if (n === reads.current) setUsers(list); }
+    catch (e) { if (n === reads.current) { setErr(e?.response?.data?.detail || "Couldn't load logins"); setUsers((shown) => shown || []); } }
   }
   useEffect(() => { refresh(); }, []);
 
