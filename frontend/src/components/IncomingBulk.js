@@ -46,7 +46,7 @@ export function IncomingBulk({ rid, day, generation = 0, readApi = api }) {
       : <>
         {current.state === "error" && <p role="alert">{current.message}</p>}
         {current.data && (!requests.length ? <p>No Bulk delivery for this day.</p>
-          : requests.map(r => <RequestCard key={r.id} rid={rid} store={store} request={r} onChange={() => setEpoch(n => n + 1)}/>))}
+          : requests.map(r => <RequestCard key={r.id} rid={rid} store={store} request={r} held={current.data.made_not_received} onChange={() => setEpoch(n => n + 1)}/>))}
       </>}
   </section>;
 }

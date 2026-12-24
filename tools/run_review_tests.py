@@ -434,6 +434,8 @@ DATABASE_CASES += tuple(('bulk_not_received','NotReceivedDatabaseTests',name) fo
  'test_thrown_out_is_the_owners_waste_and_a_mistake_is_taken_back',
  'test_the_request_and_the_sheet_take_off_what_is_not_received',
  'test_stock_received_after_the_count_is_counted_once',
+ 'test_after_a_count_the_server_takes_no_guess',
+ 'test_the_day_it_was_made',
  'test_stock_that_was_already_here_for_the_count_is_said_so',
  'test_a_short_delivery_stays_there_only_when_its_owner_says_so',
  'test_from_day_seven_it_is_not_counted_on_and_asks_to_be_thrown_out',

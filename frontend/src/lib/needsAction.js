@@ -30,7 +30,7 @@ export function needsAction({ night, supply, progress = {} }) {
   // This store's stock still at the Bulk kitchen on day 7 or later (backend/bulk_not_received.py).
   const past = (supply?.made_not_received?.lots || []).filter(l => l.past_date);
   if (past.length) items.push({ id: "past_date", kind: "past_date", title: past.length === 1 ? `${past[0].name} at the Bulk kitchen is past its date` : `${past.length} of your items at the Bulk kitchen are past their date`,
-    detail: `${past.length === 1 ? "It's" : `${past.map(l => l.name).join(", ")} are`} yours, made and not received. Have ${past.length === 1 ? "it" : "them"} thrown out and record it.`, action: { type: "held" } });
+    detail: `${past.length === 1 ? "It's" : `${past.map(l => l.name).join(", ")} are`} yours, made and not received. Have ${past.length === 1 ? "it" : "them"} thrown out and record it${past.some(l => Number(l.waiting_base_quantity) > 0) ? "; check in what was sent first" : ""}.`, action: { type: "held" } });
   for (const f of night?.flows || []) {
     const missed = f.count?.not_counted || [];
     if (missed.length) items.push({ id: `not_counted:${f.track}`, kind: "not_counted", title: missed.length === 1 ? `${missed[0].name} wasn't counted` : `${missed.length} ${partName(f.track)} items weren't counted`,

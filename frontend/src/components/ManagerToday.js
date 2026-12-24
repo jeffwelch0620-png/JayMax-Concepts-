@@ -39,7 +39,7 @@ export function Receive({ rid, request, by, held = null, onDone }) {
       // Kept with its key until confirmed, so a second tap after a lost answer never accepts twice.
       attempt.current = attempt.current || { key: crypto.randomUUID(), body: { action: "accept", note: [`Received by ${by}`, note.trim()].filter(Boolean).join(". "),
         lines: request.lines.map(l => ({ ordinal: l.ordinal, base_quantity: Number(l.sent_base_quantity) > 0 ? receivedBase(l, typed[l.ordinal]) : "0",
-          ...(held && Number(l.sent_base_quantity) > 0 && isShort(l) && rest[l.ordinal] === "there" ? { still_there_base_quantity: stillThere(l) } : {}) })), ...(ask && counted ? { in_count_at: held.last_count_at } : {}) } };
+          ...(held && Number(l.sent_base_quantity) > 0 && isShort(l) && rest[l.ordinal] === "there" ? { still_there_base_quantity: stillThere(l) } : {}) })), ...(ask ? { [counted ? "in_count_at" : "not_in_count_at"]: held.last_count_at } : {}) } };
       const r = await api.signBulkStep(rid, request.id, attempt.current.body, attempt.current.key);
       if (!r?.request?.id) throw new Error("This wasn't confirmed. Try again; it can't be accepted twice.");
       attempt.current = null; onDone();

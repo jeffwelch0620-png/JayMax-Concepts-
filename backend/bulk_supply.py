@@ -95,7 +95,9 @@ class StepIn(mapping.Strict):
     handoff: Literal['delivery', 'pickup'] | None = None
     lines: list[StepLine] = Field(default_factory=list, max_length=500)
     note: str = Field(min_length=1, max_length=2000)
-    in_count_at: AwareDatetime | None = None  # the last count, when the delivery was already here for it
+    # The last count, when the delivery was already here for it, or when it wasn't (bulk_not_received.in_count).
+    in_count_at: AwareDatetime | None = None
+    not_in_count_at: AwareDatetime | None = None
 
     @model_validator(mode='after')
     def by_action(self):
@@ -104,7 +106,8 @@ class StepIn(mapping.Strict):
         if self.action != 'cancel' and not self.lines: raise ValueError('Sign off every requested item')
         if len({l.ordinal for l in self.lines}) != len(self.lines): raise ValueError('Sign off each item once')
         if self.action == 'accept' and any(l.packaging or l.held_base_quantity for l in self.lines): raise ValueError('Packaging and held amounts are signed off by the maker')
-        if self.action != 'accept' and (self.in_count_at or any(l.still_there_base_quantity for l in self.lines)): raise ValueError('Only an acceptance says what is still there')
+        if self.action != 'accept' and (self.in_count_at or self.not_in_count_at or any(l.still_there_base_quantity for l in self.lines)): raise ValueError('Only an acceptance says what is still there')
+        if self.in_count_at and self.not_in_count_at: raise ValueError('It was in the count or it was not')
         self.lines.sort(key=lambda l: l.ordinal)
         return self
 
@@ -112,7 +115,8 @@ class StepIn(mapping.Strict):
         """The body for the retry check, without the newer fields when they aren't used, so a save that was waiting for
         its answer when the app was updated is still the same save."""
         body = self.model_dump()
-        if self.in_count_at is None: del body['in_count_at']
+        for k in ('in_count_at', 'not_in_count_at'):
+            if body[k] is None: del body[k]
         for l in body['lines']:
             if not l['still_there_base_quantity']: del l['still_there_base_quantity']
         return body
@@ -151,7 +155,7 @@ async def preview(conn, store, body):
     keys = {r['id']: r['identity_key'] for r in await conn.fetch('SELECT id::text, identity_key FROM prep_inventory.products WHERE store_id=$1', store)}
     made = await maker_products(conn, maker)
     plans = {p['product_id']: p for p in setup['plans'] if p['active'] and p['track'] == 'bulk'}
-    lines, missing_count, not_made, missing_pars, uncounted = [], [], [], [], []
+    lines, missing_count, not_made, missing_pars, uncounted, unchecked = [], [], [], [], [], []
     count = None
     if body.kind == 'scheduled':
         available = await day_tasks.counts(conn, store, body.run_date, 'bulk')
@@ -164,6 +168,7 @@ async def preview(conn, store, body):
         # item never holds the rest. Any other missing item still stops the request.
         skipped = observations.not_counted(dict(available[0]))
         waiting = await not_received.for_need(conn, store, available[0]['performed_at'], body.run_date) if placed else {}
+        unchecked = await not_received.not_checked_in(conn, store, available[0]['performed_at']) if placed else []
         for p in sorted(plans.values(), key=lambda p: products[p['product_id']]['name'].casefold()):
             if p['schedule'] != 'daily': continue
             name = products[p['product_id']]['name']
@@ -205,7 +210,7 @@ async def preview(conn, store, body):
     for n, line in enumerate(lines, 1): line['ordinal'] = n
     review = serial({'store_id': store, 'maker_store_id': maker, 'run_date': body.run_date, 'kind': body.kind,
         'inputs': body.model_dump(), **({'par_mode': setup['bulk_par_mode']} if body.kind == 'scheduled' else {}), 'count': count, 'lines': lines,
-        **({'not_counted': uncounted} if uncounted else {})})
+        **({'not_counted': uncounted} if uncounted else {}), **({'not_checked_in': unchecked} if unchecked else {})})
     return {'review': review, 'reviewHash': fingerprint(review).hex()}
 
 
@@ -271,9 +276,10 @@ async def step(pool, store, request_id, actor, body, key):
                 JOIN prep_inventory.bulk_events e ON e.id=l.event_id WHERE e.request_id=$1 AND e.action='fulfill' ''', request_id)
             sent = {r['ordinal']: r['base_quantity'] for r in signed}
             if any(l.base_quantity + l.still_there_base_quantity > sent.get(l.ordinal, 0) for l in body.lines): raise HTTPException(422, 'Accepted more than was sent')
-            if (body.in_count_at or any(l.still_there_base_quantity for l in body.lines)) and not await not_received.installed(conn):
+            if await not_received.installed(conn):
+                if any(l.base_quantity for l in body.lines): arrived = await not_received.in_count(conn, store, body, signed[0]['created_at'])
+            elif body.in_count_at or body.not_in_count_at or any(l.still_there_base_quantity for l in body.lines):
                 raise HTTPException(503, "Made, not received isn't set up on this server yet")
-            if body.in_count_at: arrived = await not_received.in_count(conn, store, body.in_count_at, signed[0]['created_at'])
         event = await conn.fetchval(f'''INSERT INTO prep_inventory.bulk_events(request_id,action,store_id,handoff,note,actor,request_key,request_fingerprint{',arrived_at' if arrived else ''})
             VALUES($1,$2,$3,$4,$5,$6,$7,$8{',$9' if arrived else ''}) RETURNING id''', request_id, body.action, store, body.handoff, body.note, actor, key, digest,
             *([arrived] if arrived else []))

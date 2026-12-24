@@ -5,6 +5,7 @@ import { RESTAURANTS, todayISO } from "../lib/calc";
 import { bulkDayGroup, bulkDayGroupLabel } from "../lib/prepTracks";
 import { checkFirst } from "../lib/notCounted";
 import { BulkQuickCount } from "./BulkQuickCount";
+import { Receive } from "./ManagerToday";
 
 // M3 Bulk supply (Jeff 2026-10-29): Bert's Bulk is made at Rudd's from Bert's own goods.
 // Bert's sends its Bulk count as a request (par minus on hand); Rudd's makes it in the Tuesday
@@ -177,7 +178,7 @@ export function ManifestButton({ rid, request }) {
   </span>;
 }
 
-export function RequestCard({ rid, store, request, onChange }) {
+export function RequestCard({ rid, store, request, held = null, onChange }) {
   const [open, setOpen] = useState(false);
   const making = request.maker_store_id === store, asking = request.store_id === store;
   const can = making && request.status === "requested" ? "fulfill" : asking && request.status === "sent" ? "accept" : null;
@@ -185,7 +186,7 @@ export function RequestCard({ rid, store, request, onChange }) {
     <p><strong>{request.kind === "spot" ? "Spot" : "Bulk run"} {request.run_date}</strong> · {making ? `for ${storeName(request.store_id)}` : `from ${storeName(request.maker_store_id)}`} · {STATUS[request.status]}{request.events.find(e => e.action === "fulfill") ? ` · ${request.events.find(e => e.action === "fulfill").handoff === "pickup" ? "pickup" : "delivery"}` : ""}</p>
     <div className="overflow-auto"><table className="ops-table"><thead><tr><th>Item</th><th>Requested</th><th>Sent</th><th>Held at {storeName(request.maker_store_id)}</th><th>Packaging</th><th>Accepted</th><th>Short</th></tr></thead>
       <tbody>{request.lines.map(l => <tr key={l.ordinal}><td>{l.name}</td><td>{amount(l.requested_base_quantity, l.base_unit)}</td><td>{amount(l.sent_base_quantity, l.base_unit)}</td><td>{amount(l.held_base_quantity, l.base_unit)}</td><td>{l.packaging || "—"}</td><td>{amount(l.accepted_base_quantity, l.base_unit)}</td><td>{l.shortfall_base_quantity != null && Number(l.shortfall_base_quantity) > 0 ? <strong>{amount(l.shortfall_base_quantity, l.base_unit)}</strong> : "—"}</td></tr>)}</tbody></table></div>
-    {can && (open ? <StepForm rid={rid} request={request} action={can} onDone={() => { setOpen(false); onChange(); }} /> : <button className={btnAcc} onClick={() => setOpen(true)}>{can === "fulfill" ? "Sign off what was made" : "Accept delivery"}</button>)}
+    {can && (open ? can === "accept" && held ? <Receive rid={rid} request={request} by="the signed-in manager" held={held} onDone={() => { setOpen(false); onChange(); }} /> : <StepForm rid={rid} request={request} action={can} onDone={() => { setOpen(false); onChange(); }} /> : <button className={btnAcc} onClick={() => setOpen(true)}>{can === "fulfill" ? "Sign off what was made" : "Accept delivery"}</button>)}
     {asking && request.status === "requested" && <CancelButton rid={rid} request={request} onDone={onChange} />}
     {hasManifest(request) && <ManifestButton rid={rid} request={request} />}
   </div>;
@@ -235,7 +236,7 @@ export function BulkSupply({ rid }) {
     <section className={`${cardCls} p-4 space-y-3`} aria-label="Bulk requests">
       <h3 className="font-semibold">{data.makes_for.length ? `Bulk requests from ${data.makes_for.map(storeName).join(", ")}` : "Your Bulk requests"}</h3>
       {!data.requests.length && <p className="text-sm">No requests in the last four weeks.</p>}
-      {data.requests.map(r => <RequestCard key={r.id} rid={rid} store={store} request={r} onChange={refresh} />)}
+      {data.requests.map(r => <RequestCard key={r.id} rid={rid} store={store} request={r} held={data.made_not_received} onChange={refresh} />)}
     </section>
   </div>;
 }

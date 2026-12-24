@@ -22,13 +22,21 @@ test("what is still there shows as this store's, and any part of it can be recei
 });
 test("more than is there can't be received, and a lost answer sends the same save again", async () => {
   await show(data()); await p.press("Receive Sample ranch"); await p.type("Received Sample ranch", "3"); expect(p.button("Receive 3 bucket").disabled).toBe(true); await p.type("Received Sample ranch", "2");
-  api.moveHeldBulk.mockRejectedValueOnce(new Error("Network Error")); await p.press("Receive 2 bucket"); expect(p.text()).toContain("This wasn't confirmed"); expect(p.field("Received Sample ranch").disabled).toBe(true); expect(done).not.toHaveBeenCalled();
+  api.moveHeldBulk.mockRejectedValueOnce(new Error("Network Error")); await p.press("Receive 2 bucket"); expect(p.text()).toContain("This wasn't confirmed"); expect(p.button("Receive Sample ranch").disabled).toBe(true); expect(done).not.toHaveBeenCalled();
   await p.press("Try the same save again"); const [a, b] = api.moveHeldBulk.mock.calls; expect(b).toEqual(a); expect(done).toHaveBeenCalledTimes(1);
+});
+test("a second press after a save sends nothing until what is left is read again", async () => {
+  const d = data(); await show(d); await p.press("Receive Sample ranch"); await p.type("Received Sample ranch", "1"); await p.press("Receive 1 bucket"); expect(p.button("Receive 1 bucket")).toBeUndefined(); expect(p.button("Receive Sample ranch").disabled).toBe(true);
+  await show(data([lot({ movable_base_quantity: "640" })])); await p.press("Receive Sample ranch"); await p.press("Receive 1 bucket"); expect(sent()).toHaveLength(2);
+});
+test("a save whose answer was lost is done with once the page shows it landed", async () => {
+  await show(data()); await p.press("Receive Sample ranch"); await p.type("Received Sample ranch", "1"); api.moveHeldBulk.mockRejectedValueOnce(new Error("Network Error")); await p.press("Receive 1 bucket"); expect(p.button("Try the same save again")).toBeDefined();
+  await show(data()); expect(p.button("Try the same save again")).toBeDefined(); await show(data([lot({ movable_base_quantity: "640" })])); expect(p.button("Try the same save again")).toBeUndefined(); expect(p.button("Receive Sample ranch").disabled).toBe(false);
 });
 test("after a count it asks whether that count already has it", async () => {
   await show(data([lot()], { last_count_at: "2026-12-24 03:14:00+00:00" })); await p.press("Receive Sample ranch"); expect(p.text()).toContain("Was it here for the last count"); expect(p.button("Receive 2 bucket").disabled).toBe(true);
   await p.press("Yes, it's in that count"); await p.press("Receive 2 bucket"); expect(sent()[0].in_count_at).toBe("2026-12-24 03:14:00+00:00");
-  api.moveHeldBulk.mockClear(); await p.press("No, it just got here"); await p.press("Receive 2 bucket"); expect(sent()[0].in_count_at).toBeUndefined();
+  api.moveHeldBulk.mockClear(); await show(data([lot()], { last_count_at: "2026-12-24 03:14:00+00:00" })); await p.press("Receive Sample ranch"); await p.press("No, it just got here"); await p.press("Receive 2 bucket"); expect(sent()[0]).toMatchObject({ not_in_count_at: "2026-12-24 03:14:00+00:00" });
 });
 test("day 7 says to throw it out, with the reason filled in", async () => {
   await show(data([lot({ day: 7, past_date: true })])); expect(p.text()).toContain("This is day 7. It doesn't count toward what you need any more. Throw it out."); await p.press("Throw out Sample ranch"); await p.press("Throw out 2 bucket");

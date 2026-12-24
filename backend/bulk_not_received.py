@@ -34,8 +34,10 @@ class MoveIn(mapping.Strict):
     lines: list[HeldLine] = Field(default_factory=list, max_length=500)
     move_id: UUID | None = None                  # the record to take back
     reason: REASONS | None = None
-    # The last count, when it was already here for it: the count has it, so it must not count twice.
+    # The last count, when it was already here for it: the count has it, so it must not count twice. Or the last count,
+    # when it wasn't. One of them is needed when that count came after the sign-off (in_count).
     in_count_at: AwareDatetime | None = None
+    not_in_count_at: AwareDatetime | None = None
     note: str | None = Field(default=None, min_length=1, max_length=2000)
 
     @model_validator(mode='after')
@@ -43,7 +45,8 @@ class MoveIn(mapping.Strict):
         if (self.action == 'taken_back') != (self.move_id is not None): raise ValueError('Choose the record to take back')
         if (self.action == 'taken_back') == bool(self.lines): raise ValueError('List what was received or thrown out')
         if (self.action == 'thrown_out') != (self.reason is not None): raise ValueError('Say why it was thrown out')
-        if self.in_count_at is not None and self.action != 'received': raise ValueError('Only received stock can be in a count')
+        if (self.in_count_at or self.not_in_count_at) and self.action != 'received': raise ValueError('Only received stock can be in a count')
+        if self.in_count_at and self.not_in_count_at: raise ValueError('It was in the count or it was not')
         if len({(l.request_id, l.ordinal) for l in self.lines}) != len(self.lines): raise ValueError('List each item made once')
         self.lines.sort(key=lambda l: (str(l.request_id), l.ordinal))
         return self
@@ -67,12 +70,23 @@ async def last_count(conn, store):
         AND coalesce(o.review_snapshot->'body'->>'track','bulk')='bulk' AND NOT EXISTS(SELECT 1 FROM prep_inventory.observations c WHERE c.predecessor_id=o.id)''', store)
 
 
-async def in_count(conn, store, in_count_at, signed_at):
-    """When stock got here that the last count already has. Refused when that isn't the last count, or it was signed
-    off after it, so couldn't have been in it."""
-    if in_count_at != await last_count(conn, store): raise HTTPException(409, 'There is a newer count now. Refresh and choose again.')
-    if in_count_at < signed_at: raise HTTPException(422, 'It was signed off after the last count, so that count does not have it.')
-    return in_count_at
+async def in_count(conn, store, body, signed_at):
+    """When stock got here that the last count already has, or None when it came after that count. A count taken after
+    the sign-off may or may not have it, so then the answer is needed, about that count: a guess would take the stock
+    off the store's need twice, or not at all."""
+    last, said = await last_count(conn, store), body.in_count_at or body.not_in_count_at
+    if said and said != last: raise HTTPException(409, 'There is a newer count now. Refresh and choose again.')
+    if last and last >= signed_at:
+        if not said: raise HTTPException(409, 'There was a count after this was made. Refresh, then say whether it was already here for it.')
+        return body.in_count_at
+    if body.in_count_at: raise HTTPException(422, 'It was signed off after the last count, so that count does not have it.')
+    return None
+
+
+async def not_checked_in(conn, store, counted_at):
+    """Items on a delivery that was signed off before the count and isn't checked in: they are taken as counted."""
+    return [r['name'] for r in await conn.fetch(f'''SELECT DISTINCT {item_name('n')} FROM prep_inventory.bulk_not_received(NULL) n
+        WHERE n.store_id=$1 AND n.waiting>0 AND n.signed_at<=$2 ORDER BY 1''', store, counted_at)]
 
 
 def item_name(l):
@@ -137,7 +151,7 @@ async def save(pool, store, actor, body, key):
                 if l.base_quantity > lot['movable']:
                     raise HTTPException(409, f"{lot['name']}: more than is left there. Refresh to see what is left"
                         + (', and check in the delivery that is waiting first.' if lot['waiting'] else '.'))
-                moves.append((l.request_id, l.ordinal, l.base_quantity, await in_count(conn, store, body.in_count_at, lot['signed_at']) if body.in_count_at else None))
+                moves.append((l.request_id, l.ordinal, l.base_quantity, await in_count(conn, store, body, lot['signed_at']) if body.action == 'received' else None))
         for request_id, ordinal, amount, at in moves:
             await conn.execute('''INSERT INTO prep_inventory.bulk_held_moves(request_id,ordinal,store_id,action,base_quantity,reason,takes_back,performed_at,note,actor,request_key,
                 request_fingerprint) VALUES($1,$2,$3,$4,$5,$6,$7,coalesce($8,clock_timestamp()),$9,$10,$11,$12)''',

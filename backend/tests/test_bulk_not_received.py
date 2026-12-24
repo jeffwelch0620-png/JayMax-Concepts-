@@ -32,6 +32,7 @@ class NotReceivedModelTests(unittest.TestCase):
         for bad in (dict(action='received'), dict(action='received', lines=[line, line]), dict(action='received', reason='other', lines=[line]),
                     dict(action='thrown_out', lines=[line]), dict(action='taken_back'), dict(action='taken_back', move_id=uuid4(), lines=[line]),
                     dict(action='thrown_out', reason='past_date', in_count_at='2026-12-24T22:00:00-05:00', lines=[line]),
+                    dict(action='received', in_count_at='2026-12-24T22:00:00-05:00', not_in_count_at='2026-12-24T22:00:00-05:00', lines=[line]),
                     dict(action='received', lines=[line | {'base_quantity': '0'}])):
             with self.assertRaises(ValidationError): not_received.MoveIn(**bad)
 
@@ -166,11 +167,29 @@ class NotReceivedDatabaseTests(supply.MakerCopyCountTests):
         async def asked():
             p = await self.catalog.post('/api/pg/purchases/rudds/bulk-requests/preview', json=self.ask(count)); self.assertEqual(p.status_code, 200, p.text)
             return p.json()['review']['lines'][0]['requested_base_quantity'], p.json()['reviewHash']
-        before = await asked(); self.assertEqual(D(before[0]), D(19))            # 30 - 5 - 6
-        await self.accept(rid, '2'); await self.moved('received', rid, '1')
-        after = await asked(); self.assertEqual(before, after, 'moving it after the count changes nothing')
+        # The 2 sent aren't checked in, so they may be in the 5: they are taken as counted, never taken off twice.
+        self.assertEqual(D((await asked())[0]), D(21))            # 30 - 5 - 4
+        p = await self.catalog.post('/api/pg/purchases/rudds/bulk-requests/preview', json=self.ask(count)); self.assertEqual(len(p.json()['review']['not_checked_in']), 1)
+        at = (await self.supply())['last_count_at']
+        await self.accept(rid, '2', not_in_count_at=at)
+        before = await asked(); self.assertEqual(D(before[0]), D(19))            # they came after it: 30 - 5 - 6
+        await self.moved('received', rid, '1', not_in_count_at=at)
+        self.assertEqual(before, await asked(), 'moving it after the count changes nothing')
         await self.moved('thrown_out', rid, '1', reason='spoiled')
         self.assertEqual(D((await asked())[0]), D(20))
+
+    async def test_after_a_count_the_server_takes_no_guess(self):
+        rid = await self.made('2', '4'); await self.count('5', datetime.now(timezone.utc))
+        self.assertEqual((await self.move('received', rid, '1')).status_code, 409)
+        late = await self.step('rudds', rid, dict(action='accept', note='In', lines=[dict(ordinal=1, base_quantity='2')])); self.assertEqual(late.status_code, 409, late.text)
+        self.assertIn('already here for it', late.text)
+        await self.accept(rid, '0')      # nothing came, so there is nothing to ask
+        await self.moved('thrown_out', rid, '1', reason='missing')
+
+    async def test_the_day_it_was_made(self):
+        old = await self.made('0', '1', run=self.today - timedelta(days=8)); yesterday = await self.made('0', '2', run=self.today - timedelta(days=1)); early = await self.made('0', '3', run=self.today + timedelta(days=2))
+        found = {l['request_id']: l['day'] for l in (await self.supply())['lots']}
+        self.assertEqual((found[old], found[yesterday], found[early]), (1, 2, 1))
 
     async def test_stock_that_was_already_here_for_the_count_is_said_so(self):
         rid = await self.made('2', '4')
@@ -274,7 +293,7 @@ class NotReceivedDatabaseTests(supply.MakerCopyCountTests):
             await c.execute('UPDATE prep_inventory.planning_versions SET active=false WHERE id=$1', self.requester['plan'])
         async with self.pool.acquire() as c: self.assertIn(self.product, await observations.retired_cleared(c, 'rudds'))
         self.assertEqual(await self.left(), [(D(4), D(0))], 'and it is still on the owners made, not received list')
-        await self.moved('received', rid, '1')
+        await self.moved('received', rid, '1', not_in_count_at=(await self.supply())['last_count_at'])
         async with self.pool.acquire() as c: self.assertNotIn(self.product, await observations.retired_cleared(c, 'rudds'))
 
     async def test_made_against_sales_has_what_was_received_and_nothing_at_the_kitchen(self):

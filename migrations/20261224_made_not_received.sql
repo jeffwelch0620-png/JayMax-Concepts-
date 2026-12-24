@@ -15,6 +15,8 @@
 -- Replaces guard_bulk_request_line() from 20261105_bulk_daily_pars.sql, and guard_bulk_event_line(),
 -- bulk_requested_base(text, date, uuid) and guard_bulk_release() from 20261030_bulk_supply.sql and
 -- 20261030_bulk_release_coverage.sql. Any per-function settings (the pinned search_path on staging) are put back.
+-- Deploy the app that reads it first, then apply: until then the app reads as before, while an older app on this
+-- schema can't save a maker's dated Bulk list for a run that has another store's request.
 -- Apply after 20261222_maker_copies_uncounted.sql. Changes no rows and seeds nothing.
 -- Undo: tools/ops/undo_20261224_made_not_received.sql.
 
@@ -58,7 +60,8 @@ CREATE INDEX bulk_held_moves_line ON prep_inventory.bulk_held_moves(request_id, 
 
 -- Every signed-off line and what is left of it, for its owner. movable: at the Bulk kitchen and free to receive or
 -- throw out. waiting: sent, not checked in yet. for_need: what the owner had there as of its count (counted_at),
--- so something received after that count, and so not in it, is still included. Without a count it is what is left now.
+-- so something received after that count, and so not in it, is still included. A delivery signed off before the count
+-- and not checked in is taken as being in it, so it is never taken off twice. Without a count it is what is left now.
 CREATE FUNCTION prep_inventory.bulk_not_received(counted_at timestamptz) RETURNS TABLE (
  request_id uuid, ordinal integer, store_id text, maker_store_id text, product_id uuid, maker_product_id uuid, base_unit text, packaging text,
  made_on date, last_day date, signed_at timestamptz, movable numeric, waiting numeric, for_need numeric)
@@ -67,7 +70,7 @@ LANGUAGE sql STABLE SET search_path = pg_catalog AS $$
   f.held_base_quantity + coalesce(a.held_base_quantity, 0) - m.gone,
   CASE WHEN ae.id IS NULL THEN f.base_quantity ELSE 0 END,
   f.held_base_quantity + coalesce(a.held_base_quantity, 0) - m.gone_for_need
-   + CASE WHEN ae.id IS NULL THEN f.base_quantity WHEN coalesce(ae.arrived_at, ae.created_at) > counted_at THEN a.base_quantity ELSE 0 END
+   + CASE WHEN ae.id IS NULL THEN CASE WHEN counted_at IS NULL OR fe.created_at > counted_at THEN f.base_quantity ELSE 0 END WHEN coalesce(ae.arrived_at, ae.created_at) > counted_at THEN a.base_quantity ELSE 0 END
  FROM prep_inventory.bulk_events fe
  JOIN prep_inventory.bulk_requests r ON r.id = fe.request_id
  JOIN prep_inventory.bulk_event_lines f ON f.event_id = fe.id
@@ -78,8 +81,10 @@ LANGUAGE sql STABLE SET search_path = pg_catalog AS $$
    coalesce(sum(x.base_quantity) FILTER (WHERE x.action = 'thrown_out' OR counted_at IS NULL OR x.performed_at <= counted_at), 0) AS gone_for_need
    FROM prep_inventory.bulk_held_moves x WHERE x.request_id = f.request_id AND x.ordinal = f.ordinal AND x.action <> 'taken_back'
     AND NOT EXISTS (SELECT 1 FROM prep_inventory.bulk_held_moves b WHERE b.takes_back = x.id)) m
- -- Signed off the morning after the run: made on the run day. Signed off before the day it is needed: made that day.
- CROSS JOIN LATERAL (SELECT least(r.run_date, (fe.created_at AT TIME ZONE 'America/New_York')::date) AS made_on) d
+ -- A run's Bulk is made on the run day, however late it is signed off, or the day it is signed off if that is earlier.
+ -- An extra has only the day it was needed by, so it is made the day it is signed off, or the day before.
+ CROSS JOIN LATERAL (SELECT (fe.created_at AT TIME ZONE 'America/New_York')::date AS on_day) s
+ CROSS JOIN LATERAL (SELECT CASE WHEN r.kind = 'spot' AND s.on_day - r.run_date > 1 THEN s.on_day ELSE least(r.run_date, s.on_day) END AS made_on) d
  WHERE fe.action = 'fulfill' AND fe.created_at >= timestamptz '2026-12-22 00:00:00-05'
 $$;
 

@@ -2,6 +2,8 @@
 -- The app works with or without the migration, so either can go first. The four replaced functions go back to their
 -- earlier text, with any pinned search_path kept. No record is lost: if anything was received, thrown out or sent
 -- with the new amounts, the table is kept under another name and the new columns stay (the app no longer reads them).
+-- Applying the migration again starts a new, empty table: what was already received shows as not received until it is
+-- recorded again, or the kept rows are copied back.
 
 BEGIN;
 SET LOCAL lock_timeout = '5s';
