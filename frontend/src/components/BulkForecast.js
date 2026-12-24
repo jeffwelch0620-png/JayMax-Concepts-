@@ -13,6 +13,7 @@ const weekday = iso => when(iso, { weekday: "long" }), short = iso => when(iso, 
 
 // Why a day isn't simply the store's own average; null when it is.
 export function dayText(d) {
+  if (d.status === "check" && d.difference == null) return `${weekday(d.date)}: there's a forecast, but no average for that day. Check it.`;
   if (d.status === "closed") return `${weekday(d.date)}: closed, so nothing is added for it.`;
   const who = d.status === "typed" ? "The forecast entered in Planning" : "Toast", gap = `${Math.abs(d.difference)}% ${d.difference > 0 ? "above" : "below"} your average`, moved = Math.round((Number(d.factor) - 1) * 100);
   if (d.status === "toast" || d.status === "typed") return `${weekday(d.date)}: ${who} is ${gap}, so amounts go ${moved > 0 ? "up" : "down"} ${Math.abs(moved)}%, halfway between the two.`;
@@ -22,19 +23,22 @@ export function dayText(d) {
 
 const amount = (l, n) => n == null ? null : pieces(l) ? `${plain(Math.ceil(Number(n)))} ${l.source_unit === "each" ? "pieces" : l.source_unit}` : batchesText(plain(n));
 
+// Why there's no suggested amount.
+const missing = (i, l, section) => i.issue || l?.issue || (!l && (section.count || section.request) ? "Not on this run's sheet" : i.short == null ? "Count it first" : "No batch size set");
+
 export function SalesForecast({ section }) {
   const f = section.forecast;
   if (!f) return null;
-  const notes = f.days.map(dayText).filter(Boolean), line = i => section.lines.find(l => l.product_id === i.product_id) || { store_id: section.store_id, name: i.name, source_unit: i.unit };
+  const notes = f.days.map(dayText).filter(Boolean), line = i => section.lines.find(l => l.product_id === i.product_id), blank = i => ({ store_id: section.store_id, name: i.name, source_unit: i.unit });
   return <section className={card} aria-label={`What sales say for ${storeName(section.store_id)}`}>
     <h4 className="font-display text-xl font-bold text-jm-ink-strong">What sales say for {storeName(section.store_id)}</h4>
     <p className="text-base text-jm-ink-2">To compare only. The amounts to make below still come from the pars. Average sales through {short(f.sales_through)}, for {weekday(f.days[0].date)} to {weekday(f.days[f.days.length - 1].date)}.</p>
     {f.issue && <p role="alert" className="rounded-xl bg-jm-warn-soft text-jm-warn font-semibold p-3 mt-2">{f.issue}</p>}
     {notes.map(n => <p key={n} className="text-base font-semibold text-jm-ink-strong mt-2">{n}</p>)}
     <div className="overflow-x-auto mt-3"><table className="w-full text-left text-base"><thead><tr className="text-jm-ink-2">{["Item", "Need from sales", "Suggested", "Pars say"].map(h => <th key={h} scope="col" className="py-2 pr-3">{h}</th>)}</tr></thead>
-      <tbody>{f.items.map(i => { const l = line(i), says = pieces(l) ? i.short : i.make, par = pieces(l) ? l.need_quantity : l.batches;
+      <tbody>{f.items.map(i => { const found = line(i), l = found || blank(i), says = pieces(l) ? i.short : i.make, par = pieces(l) ? l.need_quantity : l.batches;
         return <tr key={i.product_id} className="border-t border-jm-line text-jm-ink-strong"><th scope="row" className="py-2 pr-3">{i.name}</th><td className="py-2 pr-3">{plain(i.need)} {i.unit}{i.cover_days && i.cover_days < f.days.length ? `, ${i.cover_days} days only` : ""}</td>
-          <td className="py-2 pr-3 font-bold">{i.issue || amount(l, says) || "Count it first"}</td><td className="py-2">{amount(l, par) || "—"}</td></tr>; })}</tbody></table></div>
+          <td className="py-2 pr-3 font-bold">{(!i.issue && amount(l, says)) || missing(i, found, section)}</td><td className="py-2">{amount(l, par) || "—"}</td></tr>; })}</tbody></table></div>
   </section>;
 }
 

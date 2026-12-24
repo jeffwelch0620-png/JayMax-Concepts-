@@ -32,6 +32,7 @@ CENT = Decimal('0.01')
 
 Amount = Annotated[Decimal, Field(ge=0, lt=1000000, max_digits=18, decimal_places=9, allow_inf_nan=False)]
 Sales = Annotated[Decimal, Field(gt=0, max_digits=12, decimal_places=2, allow_inf_nan=False)]
+Average = Annotated[Decimal, Field(ge=0, max_digits=12, decimal_places=2, allow_inf_nan=False)]  # 0: never open that weekday
 Week = lambda kind: Annotated[list[kind], Field(min_length=7, max_length=7)]  # Monday first
 
 
@@ -51,7 +52,7 @@ class ItemIn(mapping.Strict):
 class LoadIn(mapping.Strict):
     sales_through: date
     source: str = Field(min_length=1, max_length=500)
-    sales: Week(Sales)                              # the store's own average net sales by weekday
+    sales: Week(Average)                            # the store's own average net sales by weekday
     toast: dict[date, Sales] = Field(default_factory=dict, max_length=60)
     closed: list[date] = Field(default_factory=list, max_length=60)
     items: list[ItemIn] = Field(min_length=1, max_length=200)
@@ -59,6 +60,7 @@ class LoadIn(mapping.Strict):
     @model_validator(mode='after')
     def once(self):
         if len({key(i.name) for i in self.items}) != len(self.items): raise ValueError('List each item once')
+        if not any(self.sales): raise ValueError('Give the average sales by weekday')
         return self
 
 
@@ -68,6 +70,7 @@ def key(name): return ' '.join(name.split()).casefold()
 def day_factor(own, outside):
     """How much of the store's own average a day needs, and why."""
     if outside is None: return Decimal(1), 'own'
+    if not own: return Decimal(1), 'check'
     if abs(outside - own) < MARKED_GAP * own: return Decimal(1), 'close'
     if outside > 2 * own or 2 * outside < own: return Decimal(1), 'check'
     return (own + outside) / (2 * own), 'toast'
@@ -80,11 +83,11 @@ def day_plan(run, sales, toast, closed, typed):
         day = run + timedelta(days=n); iso = str(day)
         own, person = Decimal(sales[day.weekday()]), typed.get(iso)
         outside = Decimal(person) if person is not None else Decimal(toast[iso]) if iso in toast else None
-        if outside == 0 or (person is None and iso in closed): factor, status = Decimal(0), 'closed'
+        if outside == 0 or (person is None and iso in closed) or (outside is None and not own): factor, status = Decimal(0), 'closed'
         else: factor, status = day_factor(own, outside)
         if status == 'toast' and person is not None: status = 'typed'
         days.append({'date': day, 'own': own, 'forecast': outside, 'factor': factor, 'used': own * factor, 'status': status,
-                     'difference': round((outside / own - 1) * 100) if outside else None})
+                     'difference': round((outside / own - 1) * 100) if outside and own else None})
     return days
 
 
@@ -105,12 +108,19 @@ def to_make(need_base, line):
     return plan['need'], plan['batches'] if size else None
 
 
+def unit_issue(line, base_unit, source_unit, factor):
+    """The item's par moved to another unit after these amounts were loaded, so the two can't stand side by side."""
+    if not line or line.get('factor') is None or (line['base_unit'], line['source_unit'], Decimal(line['factor'])) == (base_unit, source_unit, factor): return None
+    return 'Its unit changed since these amounts were loaded. Load them again.'
+
+
 def old_sales(through, run):
     return f"These amounts use sales through {through:%b} {through.day}. Load newer ones." if run - through > OLD_AFTER else None
 
 
 async def installed(conn):
-    return bool(await conn.fetchval("SELECT to_regclass('prep_inventory.par_proposals') IS NOT NULL"))
+    # Also false for a login that wasn't given the table, so the sheet still opens.
+    return bool(await conn.fetchval("SELECT coalesce(has_table_privilege(to_regclass('prep_inventory.par_proposals'), 'SELECT'), false)"))
 
 
 async def section_forecast(conn, store, run, lines):
@@ -134,11 +144,11 @@ async def section_forecast(conn, store, run, lines):
     for r in rows:
         line, own = by_product.get(str(r['product_id'])), r['basis']
         need = item_need(r['daily_pars'], [Decimal(f) for f in own['fixed']] if own['fixed'] else None, own['cover_days'], days)
-        same = not line or line['base_unit'] == r['base_unit']
-        short, make = to_make(mapping.times(need.quantize(DUST), r['factor']), line) if same else (None, None)
+        issue = unit_issue(line, r['base_unit'], r['source_unit'], r['factor'])
+        short, make = to_make(mapping.times(need.quantize(DUST), r['factor']), line) if not issue else (None, None)
         items.append({'product_id': r['product_id'], 'name': r['name'], 'need': need.quantize(CENT), 'unit': r['source_unit'],
                       'short': (short / r['factor']).quantize(CENT) if short is not None else None, 'make': make, 'cover_days': own['cover_days'],
-                      'issue': None if same else 'Its unit changed since these amounts were loaded. Load them again.'})
+                      'issue': issue})
     through = date.fromisoformat(basis['sales_through'])
     return serial({'sales_through': through, 'source': basis['source'], 'days': days, 'items': items, 'issue': old_sales(through, run)})
 
@@ -158,15 +168,17 @@ async def load(pool, store, actor, body, request_key):
         await planning.ready(conn)
         if not await installed(conn): raise HTTPException(503, "Amounts from sales aren't set up on this server yet")
         await lock_store(conn, store)
-        plans = {key(r['name']): r for r in await conn.fetch('''SELECT n.name, v.id, v.product_id, u.source_unit FROM prep_inventory.products p
+        plans = {}
+        for r in await conn.fetch('''SELECT n.name, v.id, v.product_id, u.source_unit FROM prep_inventory.products p
             JOIN LATERAL (SELECT * FROM prep_inventory.planning_versions v WHERE v.product_id=p.id ORDER BY v.revision DESC LIMIT 1) v ON true
             JOIN LATERAL (SELECT name FROM prep_inventory.product_versions n WHERE n.product_id=p.id ORDER BY n.revision DESC LIMIT 1) n ON true
             JOIN prep_inventory.unit_profiles u ON u.id=v.unit_profile_id
-            WHERE p.store_id=$1 AND v.active AND v.track='bulk' AND v.schedule='daily' ''', store)}
+            WHERE p.store_id=$1 AND v.active AND v.track='bulk' AND v.schedule='daily' ''', store): plans.setdefault(key(r['name']), []).append(r)
         matched, skipped = [], []
         for item in body.items:
-            plan = plans.get(key(item.name))
-            if not plan: skipped.append({'name': item.name, 'why': "isn't on this store's Bulk list"})
+            found = plans.get(key(item.name), []); plan = found[0] if found else None
+            if len(found) > 1: skipped.append({'name': item.name, 'why': "matches two items on this store's Bulk list"})
+            elif not plan: skipped.append({'name': item.name, 'why': "isn't on this store's Bulk list"})
             elif key(plan['source_unit']) != key(item.unit): skipped.append({'name': item.name, 'why': f"is set up in {plan['source_unit']}, not {item.unit}"})
             else: matched.append((item, plan))
         answer = {'request_key': request_key, 'loaded': sorted((p['name'] for _, p in matched), key=str.casefold), 'skipped': skipped}

@@ -31,6 +31,12 @@ test("no count, a changed unit and old sales are said, not guessed", async () =>
   await p.show(<SalesForecast section={section({ lines: [], forecast: { ...f, issue: "Load newer ones.", items: [{ ...item, make: null, short: null }, { ...item, product_id: "b", name: "Other", make: null, short: null, issue: "Its unit changed." }] } })} />);
   expect(row(0)).toBe("Sauce32.5 qtCount it first—"); expect(row(1)).toContain("Its unit changed."); expect(p.text()).toContain("Load newer ones.");
 });
+test("an item with no amount says why", async () => {
+  const none = { ...item, short: null, make: null }, l = section().lines[0];
+  await p.show(<SalesForecast section={section({ count: { id: "c" }, lines: [{ ...l, issue: "Review this Bulk plan" }, { ...l, product_id: "b" }], forecast: { ...section().forecast, items: [none, { ...none, product_id: "b", short: "4" }, { ...none, product_id: "gone" }] } })} />);
+  expect([0, 1, 2].map(row)).toEqual(["Sauce32.5 qtReview this Bulk plan2 batches", "Sauce32.5 qtNo batch size set2 batches", "Sauce32.5 qtNot on this run's sheet—"]);
+  expect(dayText(day("2026-10-11", "check"))).toBe("Sunday: there's a forecast, but no average for that day. Check it.");
+});
 test("nothing shows until amounts are loaded", async () => { await p.show(<SalesForecast section={{ store_id: "berts", lines: [] }} />); expect(p.text()).toBe(""); });
 
 const pick = async text => { const f = p.field("File of amounts from sales"); Object.defineProperty(f, "files", { configurable: true, value: [{ name: "amounts.json", text: async () => text }] }); await act(async () => { f.dispatchEvent(new Event("change", { bubbles: true })); }); };

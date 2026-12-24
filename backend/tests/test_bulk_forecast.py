@@ -50,6 +50,14 @@ class ForecastModelTests(unittest.TestCase):
         self.assertEqual(typed[1]['factor'], D('1.15'))
         self.assertEqual(self.days(typed={SAT: '2100'})[1]['status'], 'close')
 
+    def test_a_weekday_the_store_never_opens_is_closed(self):
+        shut = SALES[:6] + ['0']
+        plan = lambda **k: forecast.day_plan(FRIDAY, shut, k.get('toast', {}), (), k.get('typed', {}))[2]
+        self.assertEqual((plan()['status'], plan()['factor'], plan()['difference']), ('closed', D(0), None))
+        # Opening on it anyway: there is no average to compare with, so the day says to check it.
+        self.assertEqual((plan(typed={SUN: '900'})['status'], plan(toast={SUN: '900'})['difference']), ('check', None))
+        forecast.LoadIn(**body(sales=shut))
+
     def test_need_adds_up_the_open_days(self):
         days = self.days({SAT: '3000'}, closed=[SUN])
         daily = [D(n) for n in range(1, 8)]
@@ -73,10 +81,19 @@ class ForecastModelTests(unittest.TestCase):
             self.assertEqual(forecast.to_make(D(45), missing), (None, None))
         self.assertEqual(forecast.to_make(D(45), line | {'batch_base_yield': None}), (D(25), None))
 
+    def test_a_unit_changed_since_the_load_is_said(self):
+        line = {'base_unit': 'lb', 'source_unit': 'bucket', 'factor': '20.0'}
+        self.assertIsNone(forecast.unit_issue(line, 'lb', 'bucket', D(20)))
+        for loaded in (('each', 'bucket', D(20)), ('lb', 'lb', D(1)), ('lb', 'bucket', D(25))):
+            self.assertIn('unit changed', forecast.unit_issue(line, *loaded))
+        # Nothing to compare with: no line this run, or one waiting for review.
+        self.assertIsNone(forecast.unit_issue(None, 'lb', 'lb', D(1)))
+        self.assertIsNone(forecast.unit_issue(line | {'source_unit': None, 'factor': None}, 'lb', 'lb', D(1)))
+
     def test_a_file_is_refused_when_it_cant_be_right(self):
         forecast.LoadIn(**body())
         item = body()['items'][0]
-        for bad in (body(sales=SALES[:6]), body(sales=['0'] + SALES[1:]), body(toast={FRI: '0'}), body(toast={'Friday': '5'}), body(items=[]),
+        for bad in (body(sales=SALES[:6]), body(sales=['-1'] + SALES[1:]), body(sales=['0'] * 7), body(toast={FRI: '0'}), body(toast={'Friday': '5'}), body(items=[]),
                     body(items=[item, item | {'name': 'ITEM '}]), body(items=[item | {'daily': ['1'] * 6}]), body(items=[item | {'daily': ['-1'] * 7}]),
                     body(items=[item | {'daily': ['NaN'] * 7}]), body(items=[item | {'fixed': ['9'] * 7}]), body(items=[item | {'cover_days': 0}]), body(extra='x')):
             with self.assertRaises(ValidationError): forecast.LoadIn(**bad)
@@ -161,6 +178,8 @@ class BulkForecastDatabaseTests(sheets.BulkPrepSheetDatabaseTests):
         wrong = await self.load(self.file(items=[dict(name=self.name, unit='qt', daily=['1'] * 7)]))
         self.assertEqual(wrong.status_code, 422); self.assertIn('is set up in lb', wrong.text)
         self.assertEqual(await self.rows(), 1)
+        await self.copy_to_rudds('9', identity='same-name', name=self.name)
+        twice = await self.load(self.file()); self.assertEqual(twice.status_code, 422); self.assertIn('matches two items', twice.text)
 
     async def test_only_someone_who_sets_pars_can_load(self):
         r = await self.catalog.post('/api/pg/purchases/rudds/bulk-forecast', json=self.file(), headers={'Idempotency-Key': str(uuid4())})
