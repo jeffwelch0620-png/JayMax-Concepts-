@@ -35,6 +35,11 @@ class Reservation:
 
 
 class PinAttemptLimiter:
+    TABLE = 'CREATE TABLE IF NOT EXISTS attempts (key TEXT PRIMARY KEY, expires REAL NOT NULL, count INTEGER NOT NULL)'
+    TOO_MANY = 'Too many staff PIN attempts. Try again later.'
+    FULL = 'Staff PIN attempts are temporarily limited.'
+    DOWN = 'Staff PIN verification is temporarily unavailable.'
+
     def __init__(self, path, *, limit=5, window=60, capacity=10000, clock=time.time):
         self.path = Path(path)
         self.limit, self.window, self.capacity, self.clock = limit, window, capacity, clock
@@ -44,16 +49,16 @@ class PinAttemptLimiter:
             self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             with closing(sqlite3.connect(self.path, timeout=0.25)) as db:
                 db.execute('BEGIN IMMEDIATE')
-                db.execute('CREATE TABLE IF NOT EXISTS attempts (key TEXT PRIMARY KEY, expires REAL NOT NULL, count INTEGER NOT NULL)')
+                db.execute(self.TABLE)
                 now = self.clock()
                 db.execute('DELETE FROM attempts WHERE expires<=?', (now,))
                 row = db.execute('SELECT expires,count FROM attempts WHERE key=?', (key,)).fetchone()
                 if row and row[1] >= self.limit:
-                    raise HTTPException(429, 'Too many staff PIN attempts. Try again later.',
+                    raise HTTPException(429, self.TOO_MANY,
                                         headers={'Retry-After': str(max(1, int(row[0] - now) + 1))})
                 if row is None:
                     if db.execute('SELECT count(*) FROM attempts').fetchone()[0] >= self.capacity:
-                        raise HTTPException(429, 'Staff PIN attempts are temporarily limited.',
+                        raise HTTPException(429, self.FULL,
                                             headers={'Retry-After': str(self.window)})
                     expires = now + self.window
                     db.execute('INSERT INTO attempts VALUES(?,?,1)', (key, expires))
@@ -63,7 +68,7 @@ class PinAttemptLimiter:
                 db.commit()
                 return Reservation(key, expires)
         except (OSError, sqlite3.Error):
-            raise HTTPException(503, 'Staff PIN verification is temporarily unavailable.') from None
+            raise HTTPException(503, self.DOWN) from None
 
     def refund(self, reservation):
         try:
@@ -75,7 +80,30 @@ class PinAttemptLimiter:
                 db.commit()
         except (OSError, sqlite3.Error):
             # Failure to retain the attempt state never allows an unchecked PIN.
-            raise HTTPException(503, 'Staff PIN verification is temporarily unavailable.') from None
+            raise HTTPException(503, self.DOWN) from None
+
+    def clear(self, key):
+        """Forgets a key's failed attempts."""
+        try:
+            self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with closing(sqlite3.connect(self.path, timeout=0.25)) as db:
+                db.execute('BEGIN IMMEDIATE')
+                db.execute(self.TABLE)
+                db.execute('DELETE FROM attempts WHERE key=?', (key,))
+                db.commit()
+        except (OSError, sqlite3.Error):
+            raise HTTPException(503, self.DOWN) from None
+
+    def locked(self, keys):
+        """When each key that has used its attempts can try again; keys that still have some are left out."""
+        try:
+            if not self.path.exists(): return {}
+            with closing(sqlite3.connect(self.path, timeout=0.25)) as db:
+                rows = [db.execute('SELECT key,expires FROM attempts WHERE key=? AND count>=? AND expires>?',
+                                   (key, self.limit, self.clock())).fetchone() for key in keys]
+            return dict(row for row in rows if row)
+        except (OSError, sqlite3.Error):
+            raise HTTPException(503, self.DOWN) from None
 
 
 limiter = PinAttemptLimiter(Path(tempfile.gettempdir()) / 'jaymax-staff-pin' / 'attempts.sqlite3')
