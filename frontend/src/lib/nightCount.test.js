@@ -151,3 +151,11 @@ test("line and backup have their own container, and an unknown one is never fill
   expect([answered(line, typed, line.boxes[1]), lineState(line, typed)]).toEqual([false, "open"]);   // a number with no container isn't counted
   expect([startContainer([unit("x", "each", "1")]), startContainer([unit("x", "bucket", "20")]), startContainer([unit("x", "lb", "1"), unit("x", "bucket", "20")])]).toEqual(["u-x-each", "", ""]);
 });
+
+test("pork counted in a bucket and half pans is sent in pounds, not in bags it doesn't fill evenly", () => {
+  const pork = { products: [product("pork", "Pulled pork")], tracks: { pork: "bulk" }, profiles: [unit("pork", "bag", "0.375"), unit("pork", "lb", "1"), unit("pork", "half pan", "10"), unit("pork", "bucket", "20")],
+    zoneLayout: { header: { id: "layout-1" }, zones: [{ zone_code: "backup", name: "Backup", product_ids: ["pork"] }, { zone_code: "line", name: "Line", product_ids: ["pork"] }] } };
+  const count = buildCount({ code: "BRT", flows: ["bulk"], setup: pork }), entries = { ...none, values: { "pork|backup": "0", "pork|line": "2" }, units: { "pork|backup": "u-pork-bucket", "pork|line": "u-pork-half pan" } };
+  const [line] = toBody({ count, flow: "bulk", entries, timezone: "America/New_York", now: new Date("2026-01-15T03:00:00Z"), by: "Invented closer" }).lines;
+  expect(line).toMatchObject({ profile_id: "u-pork-lb", zones: [{ zone_code: "backup", quantity: "0", profile_id: "u-pork-bucket" }, { zone_code: "line", quantity: "2", profile_id: "u-pork-half pan" }] });
+});
