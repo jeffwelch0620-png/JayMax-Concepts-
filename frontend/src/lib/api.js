@@ -108,6 +108,12 @@ export const bulkParMode = rid => axios.get(`${purchaseUrl(rid)}/bulk-par-mode`)
 export const saveBulkParMode = (rid, body, version, key) => axios.put(`${purchaseUrl(rid)}/bulk-par-mode`, body, { headers: { ...revisionHeaders(version), "Idempotency-Key": key } }).then(r => r.data);
 export const prepBatchesEnabled = prepSetupEnabled && process.env.REACT_APP_PREP_BATCHES === "true";
 export const prepObservationsEnabled = prepBatchesEnabled && process.env.REACT_APP_PREP_OBSERVATIONS === "true";
+// Raw waste reports the Staff Companion sent, and their review (backend/waste_intake.py), off by default.
+export const wasteIntakeEnabled = prepObservationsEnabled && process.env.REACT_APP_WASTE_INTAKE === "true";
+const wasteReportUrl = rid => `${PG_API}/waste-reports/${pgStoreId(rid)}`;
+export const wasteReports = (rid, day) => axios.get(wasteReportUrl(rid), { params: day ? { day } : {}, timeout: 60000 }).then(r => r.data);
+export const recordWasteReport = (rid, id, body, key) => axios.post(`${wasteReportUrl(rid)}/${encodeURIComponent(id)}/record`, body, { timeout: 60000, headers: { "Idempotency-Key": key } }).then(r => r.data);
+export const decideWasteReport = (rid, id, body, key) => axios.post(`${wasteReportUrl(rid)}/${encodeURIComponent(id)}/decisions`, body, { timeout: 60000, headers: { "Idempotency-Key": key } }).then(r => r.data);
 export const prepContainersEnabled = prepObservationsEnabled && process.env.REACT_APP_PREP_CONTAINERS === "true";
 export const prepContainers = rid => axios.get(`${purchaseUrl(rid)}/prep-containers`).then(r => r.data);
 export const previewPrepContainer = (rid, body) => axios.post(`${purchaseUrl(rid)}/prep-containers/preview`, body).then(r => r.data);

@@ -11,6 +11,7 @@ import { BulkPrepSheet } from "./BulkPrepSheet";
 import { BulkPrepSheetNew } from "./BulkPrepSheetNew";
 import { chooseOldScreens, newScreensBuilt, newScreensOn } from "../lib/newScreens";
 import { StationBoard } from "./StationBoard";
+import { WasteReports } from "./WasteReports";
 import { AcceptanceQueue } from "./AcceptanceQueue";
 import { validOverviewDay } from "../lib/managerOverview";
 import { HistoricalPrepLists } from "./HistoricalPrepLists";
@@ -18,6 +19,7 @@ import { StaffPrepCountReview } from "./StaffPrepCounts";
 import { PrepContainers } from "./PrepContainers";
 import { PageTitle, EmptyState, Field, SectionLabel, Pill, cardCls, inpCls, btnAcc, btnGhost, btnDanger } from "./common";
 import { prepTracks, NIGHTLY_WALKTHROUGH } from "../lib/prepTracks";
+import { canReviewWaste } from "../lib/positions";
 
 function tomorrowISO() {
   const d = new Date();
@@ -39,6 +41,7 @@ const SUBS = [
   { id: "stations", label: "Stations", icon: ChefHat },
   { id: "accept", label: "Acceptance queue", icon: Check },
   { id: "sheet", label: "Bulk prep sheet", icon: Package },
+  { id: "waste", label: "Waste reports", icon: Trash2 },
 ];
 
 
@@ -85,6 +88,7 @@ export function PrepTab({ tools = false, initialContext, drafts, showError = () 
   const [newLook, setNewLook] = useState(newScreensOn);
   // The tablet Bulk prep sheet is for the kitchen that makes Bulk (Rudd's makes Bert's too).
   const bulkSheet = track === "bulk" && rid !== "berts" && api.prepDayTasksEnabled && ["owner", "manager"].includes(api.currentSession?.()?.user?.role);
+  const wasteReports = !!api.wasteIntakeEnabled && canReviewWaste(api.currentSession?.()?.user);
   useEffect(() => { if (sub === "sheet" && !bulkSheet) setSub("list"); }, [sub, bulkSheet]);
   const [prepItems, setPrepItems] = useState([]);
   const reloadPrepItems = () => api.listPrepItems(rid, track).then(setPrepItems).catch(() => {});
@@ -110,7 +114,7 @@ export function PrepTab({ tools = false, initialContext, drafts, showError = () 
           : api.prepPlanningEnabled ? "Bulk prep planning, separate from Daily Prep. Production location and transfers are tracked separately." : "Commissary-kitchen prep — its own standing items, evening count, and daily list, separate from Daily Prep."}
       </div>
       <div className="flex gap-2 mb-5 flex-wrap" data-testid="prep-subtabs">
-        {SUBS.filter(s => (s.id !== "history" || api.isPostgres) && (!["stations", "accept"].includes(s.id) || (api.prepDayTasksEnabled && ["owner", "manager"].includes(api.currentSession?.()?.user?.role))) && (s.id !== "sheet" || bulkSheet) && !(tools && ["sheet", "accept", "stations", ...(api.prepObservationsEnabled ? ["count"] : [])].includes(s.id))).map((s) => {
+        {SUBS.filter(s => (s.id !== "history" || api.isPostgres) && (!["stations", "accept"].includes(s.id) || (api.prepDayTasksEnabled && ["owner", "manager"].includes(api.currentSession?.()?.user?.role))) && (s.id !== "sheet" || bulkSheet) && (s.id !== "waste" || wasteReports) && !(tools && ["sheet", "accept", "stations", ...(api.prepObservationsEnabled ? ["count"] : [])].includes(s.id))).map((s) => {
           const Icon = s.icon;
           return (
             <button key={s.id} className={sub === s.id ? btnAcc : btnGhost} onClick={() => setSub(s.id)} data-testid={`prep-subtab-${s.id}`}>
@@ -134,6 +138,7 @@ export function PrepTab({ tools = false, initialContext, drafts, showError = () 
       {sub === "history" && api.isPostgres && <HistoricalPrepLists key={rid} rid={rid} />}
       {sub === "stations" && api.prepDayTasksEnabled && <StationBoard key={`stations:${rid}`} rid={rid} />}
       {sub === "accept" && api.prepDayTasksEnabled && <AcceptanceQueue key={`accept:${rid}`} rid={rid} drafts={drafts} />}
+      {sub === "waste" && wasteReports && <WasteReports key={`waste:${rid}`} rid={rid} />}
       {sub === "sheet" && bulkSheet && (newLook
         ? <div className="bg-jm-bg rounded-2xl p-4" data-jm-theme="light" data-jm-store={rid} data-testid="new-bulk-sheet"><BulkPrepSheetNew key={`new-sheet:${rid}`} rid={rid} initialDay={entry?.day} /></div>
         : <BulkPrepSheet key={`sheet:${rid}`} rid={rid} initialDay={entry?.day} />)}
