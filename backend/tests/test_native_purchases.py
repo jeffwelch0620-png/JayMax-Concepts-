@@ -91,6 +91,35 @@ class ParserTests(unittest.TestCase):
         for value in ('NaN', 'Infinity', '1e5', '1,2', '12abc'):
             with self.assertRaises(ValueError): typed(value, 'numeric')
 
+    def test_catch_weight_pounds_keep_their_number(self):
+        self.assertEqual(typed('12.34/lb', 'weight'), Decimal('12.34'))
+        self.assertEqual(typed('5 / LBS', 'weight'), Decimal('5'))
+        self.assertEqual(typed('7.50', 'weight'), Decimal('7.50'))
+        self.assertIsNone(typed('', 'weight'))
+        for value in ('/lb', '12/kg', 'lb', '1e5/lb'):
+            with self.assertRaises(ValueError): typed(value, 'weight')
+        source, _, rows = sample('PFG', overrides={'weight_source': '12.34/lb'})
+        doc = parse_csv(source)['documents'][0]
+        self.assertFalse(doc['errors'])
+        self.assertEqual(doc['lines'][0]['fields']['weight_source'], Decimal('12.34'))
+        self.assertIn('12.34/lb', rows[0])
+
+    def test_slash_year_first_dates(self):
+        self.assertEqual(str(typed('2026/10/02', 'date')), '2026-10-02')
+        with self.assertRaises(ValueError): typed('2026/13/02', 'date')
+        source, _, _ = sample('US Foods', overrides={'credit_memo_date': '2026/10/02'})
+        doc = parse_csv(source)['documents'][0]
+        self.assertFalse(doc['errors'])
+        self.assertEqual(str(doc['header']['credit_memo_date']), '2026-10-02')
+
+    def test_will_call_invoice_is_an_invoice(self):
+        source, _, _ = sample('US Foods', overrides={'document_type_raw': 'FWC_INV'})
+        parsed = parse_csv(source)
+        self.assertFalse(parsed['errors'])
+        self.assertEqual(parsed['documents'][0]['identity'][3], 'invoice')
+        unknown, _, _ = sample('US Foods', overrides={'document_type_raw': 'FWC_OTHER'})
+        self.assertFalse(parse_csv(unknown)['documents'])
+
 
 @unittest.skipUnless(os.getenv('NATIVE_PURCHASE_TEST_DSN'), 'Disposable PG DSN required')
 class PurchaseIntegrationTests(unittest.IsolatedAsyncioTestCase):
