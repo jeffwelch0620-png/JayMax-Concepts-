@@ -206,9 +206,9 @@ function PrepVsSales({ p, onPortions, showing }) {
       <MetricCard label="Modifiers with portions" value={num(p.modifiers_with_portions)} sub="add-ons that use prep" />
     </Grid>
     {incomplete && <p className="text-sm text-jm-warn mb-2" data-testid="analytics-prep-sales-days">Toast data is complete for {p.sales_days_complete} of {p.range_days} days, so sales may imply too little.</p>}
-    <Table testId="analytics-prep-sales" head={["Prep item", "Track", "Made", "Bulk in / out", "Wasted", "Used", "Sales imply", "Gap", "Counts"]}
+    <Table testId="analytics-prep-sales" head={["Prep item", "Track", "Made", "Bulk received", "Wasted", "Used", "Sales imply", "Gap", "Counts"]}
       rows={p.items.map(r => [r.name, r.track ? prepTrackLabel(r.track) : "–", qty(r.made, r.unit),
-        Number(r.bulk_received) || Number(r.bulk_sent) ? `+${num(r.bulk_received)} / −${num(r.bulk_sent)} ${r.unit}` : "–",
+        Number(r.bulk_received) ? `+${num(r.bulk_received)} ${r.unit}` : "–",
         qty(r.wasted, r.unit), qty(r.used, r.unit),
         r.has_portions ? qty(r.implied, r.unit) : "No portions yet",
         r.gap === null ? "–" : `${signed(r.gap, r.unit)}${r.gap_percent === null ? "" : ` (${r.gap_percent > 0 ? "+" : ""}${r.gap_percent}%)`}`,

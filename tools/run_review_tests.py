@@ -379,7 +379,7 @@ DATABASE_CASES += tuple(('menu_portions','PortionDatabaseTests',name) for name i
  'test_a_count_taken_before_that_days_prep_is_not_used'))
 DATABASE_CASES += (('menu_portions','PortionOpeningTests','test_opening_stock_is_not_prep_made'),)
 DATABASE_CASES += tuple(('menu_portions','PortionBulkTests',name) for name in (
- 'test_bulk_sent_leaves_the_maker_and_arrives_at_the_requester', 'test_a_bulk_line_signed_off_at_zero_does_not_set_aside_a_count'))
+ 'test_bulk_made_for_another_store_is_only_on_its_owners_report', 'test_a_bulk_line_signed_off_at_zero_does_not_set_aside_a_count'))
 
 DATABASE_CASES += tuple(('agent_records','AgentRecordDatabaseTests',name) for name in (
  'test_an_acceptance_names_an_agent_plan_with_exactly_the_proposed_pars',
@@ -425,6 +425,27 @@ DATABASE_CASES += tuple(('waste_intake','WasteIntakeDatabaseTests',name) for nam
  'test_a_refused_match_saves_nothing',
  'test_close_reopen_and_a_voided_record_goes_back_to_waiting',
  'test_the_database_holds_the_rules_without_the_app'))
+
+# Made, not received: another store's Bulk still at the kitchen (2026-12-24).
+OFFLINE_CLASSES += ['bulk_not_received::NotReceivedModelTests']
+DATABASE_CASES += tuple(('bulk_not_received','NotReceivedDatabaseTests',name) for name in (
+ 'test_three_made_two_moved_reads_one_not_received_and_only_for_its_owner',
+ 'test_received_in_parts_and_the_rest_stays',
+ 'test_thrown_out_is_the_owners_waste_and_a_mistake_is_taken_back',
+ 'test_the_request_and_the_sheet_take_off_what_is_not_received',
+ 'test_stock_received_after_the_count_is_counted_once',
+ 'test_stock_that_was_already_here_for_the_count_is_said_so',
+ 'test_a_short_delivery_stays_there_only_when_its_owner_says_so',
+ 'test_from_day_seven_it_is_not_counted_on_and_asks_to_be_thrown_out',
+ 'test_the_quick_check_counts_everything_made_and_not_received',
+ 'test_the_database_holds_the_rules_without_the_app',
+ 'test_the_request_guard_reads_the_same_amount_and_still_takes_an_older_apps_request',
+ 'test_the_dated_list_no_longer_makes_another_stores_bulk',
+ 'test_an_item_its_owner_retires_stays_off_the_kitchens_count',
+ 'test_a_retired_item_held_at_the_kitchen_is_counted_only_once_it_is_received',
+ 'test_made_against_sales_has_what_was_received_and_nothing_at_the_kitchen',
+ 'test_practice_sign_offs_from_before_the_start_are_left_out',
+ 'test_before_the_migration_and_after_its_undo_everything_is_as_it_was'))
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)

@@ -124,6 +124,15 @@ async def waste(conn, store, start, end, track):
         WHERE o.store_id=$1 AND o.purpose='waste' AND o.kind<>'void' AND o.business_date BETWEEN $2 AND $3
           AND NOT EXISTS (SELECT 1 FROM prep_inventory.observations x WHERE x.predecessor_id=o.id)
         GROUP BY o.id, n.name, i.name, pl.track''', store, start, end)
+    if await _has(conn, 'prep_inventory.bulk_held_moves'):
+        # Bulk thrown out before this store received it (bulk_not_received.py): its owner's waste, not the maker's.
+        rows = [*rows, *await conn.fetch(f'''SELECT m.id, (m.performed_at AT TIME ZONE 'America/New_York')::date AS business_date,
+                CASE WHEN m.reason IN ('past_date','spoiled') THEN 'storage_spoilage' ELSE 'other' END AS category, l.base_unit, l.product_id, NULL::text AS raw_item_code,
+                n.name, 'bulk' AS track, m.base_quantity AS quantity
+            FROM prep_inventory.bulk_held_moves m JOIN prep_inventory.bulk_request_lines l ON l.request_id=m.request_id AND l.ordinal=m.ordinal
+            LEFT JOIN {NAMES} n ON n.product_id=l.product_id
+            WHERE m.store_id=$1 AND m.action='thrown_out' AND (m.performed_at AT TIME ZONE 'America/New_York')::date BETWEEN $2 AND $3
+              AND NOT EXISTS (SELECT 1 FROM prep_inventory.bulk_held_moves b WHERE b.takes_back=m.id)''', store, start, end)]
     rows = [r for r in rows if track is None or r['track'] == track]
     items = {}
     for r in rows:
@@ -182,7 +191,7 @@ async def transfers(conn, store, start, end, track):
     else:
         rows = await conn.fetch('''SELECT r.id, r.store_id, r.maker_store_id, r.run_date, r.kind, q.ordinal, q.base_unit, q.requested_base_quantity AS requested,
                 (SELECT l->>'name' FROM jsonb_array_elements(r.review_snapshot->'lines') l WHERE (l->>'ordinal')::int=q.ordinal LIMIT 1) AS name,
-                f.base_quantity AS sent, f.held_base_quantity AS held, a.base_quantity AS accepted,
+                f.base_quantity AS sent, f.held_base_quantity AS held, a.base_quantity AS accepted, a.held_base_quantity AS still_there,
                 EXISTS (SELECT 1 FROM prep_inventory.bulk_events c WHERE c.request_id=r.id AND c.action='cancel') AS cancelled
             FROM prep_inventory.bulk_requests r JOIN prep_inventory.bulk_request_lines q ON q.request_id=r.id
             LEFT JOIN (prep_inventory.bulk_event_lines f JOIN prep_inventory.bulk_events fe ON fe.id=f.event_id AND fe.action='fulfill')
@@ -197,8 +206,8 @@ async def transfers(conn, store, start, end, track):
         differences = []
         for r in rows:
             if r['cancelled'] or r['accepted'] is None: continue
-            owed = max(_num(r['requested']) - _num(r['accepted']) - _num(r['held']), Decimal(0))
-            lost = _num(r['sent']) - _num(r['accepted'])
+            owed = max(_num(r['requested']) - _num(r['accepted']) - _num(r['held']) - _num(r['still_there']), Decimal(0))
+            lost = _num(r['sent']) - _num(r['accepted']) - _num(r['still_there'])  # what is still at the maker isn't lost
             if owed or lost:
                 differences.append({'run_date': r['run_date'], 'from_store_id': r['maker_store_id'], 'to_store_id': r['store_id'], 'kind': r['kind'],
                                     'name': r['name'], 'unit': r['base_unit'], 'requested': r['requested'], 'sent': r['sent'], 'held': r['held'],

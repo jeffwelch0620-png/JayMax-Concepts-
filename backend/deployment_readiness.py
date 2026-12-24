@@ -48,7 +48,8 @@ MIGRATIONS=(
  '20261101_staff_verified_production.sql', '20261102_order_calendar.sql', '20261102_order_schedule_changes.sql', '20261104_bulk_run_days.sql',
     '20261105_bulk_daily_pars.sql', '20261105_bulk_quick_counts.sql', '20261203_bulk_run_days_tue_fri.sql',
     '20261221_count_zone_units.sql', '20261221_count_flows.sql', '20261222_maker_copies_uncounted.sql', '20261223_count_missed_items.sql',
-    '20261224_bulk_sheet_entries.sql', '20261224_usf_unlisted_store_cost.sql')
+    '20261224_bulk_sheet_entries.sql', '20261224_usf_unlisted_store_cost.sql',
+    '20261224_made_not_received.sql')
 # Historical installation receipts and the unapproved runtime candidate retain
 # their reviewed baselines. Later feature DDL never becomes part of those receipts.
 ORIGINAL_NATIVE_MIGRATIONS=MIGRATIONS[:MIGRATIONS.index('20261013_purchase_source_lookup_index.sql')]

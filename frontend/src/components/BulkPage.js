@@ -10,6 +10,7 @@ import { BulkQuickCount } from "./BulkQuickCount";
 import { BulkPrepSheetNew, alt, box, card, go } from "./BulkPrepSheetNew";
 import { ManifestButton, SpotForm, StepForm, hasManifest, nextRunDate, storeName } from "./BulkSupply";
 import { Receive } from "./ManagerToday";
+import { HoldingFor, MadeNotReceived } from "./MadeNotReceived";
 
 // The Bulk page (Jeff 2026-12-22, step 2 of the new screens). The kitchen that makes Bulk gets the Bulk prep sheet and
 // what it still owes; a store whose Bulk is made elsewhere (Bert's at Rudd's) sends its count, checks in what arrives
@@ -43,20 +44,22 @@ export function BulkPage({ rid, user, initialDay, onOpen }) {
     {failed}
     {toMake.map(r => <section key={r.id} className={card + " p-5 space-y-3 jm-big"} aria-label={`Extra for ${storeName(r.store_id)}`}><h2 className={h2}>Extra for {storeName(r.store_id)}, needed {dayText(r.run_date)}</h2>
       {r.lines.map(l => <p key={l.ordinal} className="text-base"><b className="text-jm-ink-strong">{l.name}</b>: {tidy(l.requested_base_quantity)} {l.base_unit}{l.reason ? `. ${l.reason}` : ""}</p>)}<StepForm rid={rid} request={r} action="fulfill" onDone={refresh} /></section>)}
+    <HoldingFor lots={data?.made_not_received?.holding} storeName={storeName} />
     {owedCard}{older}</div>;
   return <div className="space-y-4" data-testid="bulk-page">
     <div className="flex flex-wrap justify-between items-end gap-3"><div><h1 className="font-display text-3xl font-bold text-jm-ink-strong">Bulk</h1><p className="text-base text-jm-ink-2">Made at {storeName(maker)} for {storeName(store)}.</p></div><button type="button" className={alt} disabled={pending} onClick={refresh}>Refresh</button></div>
     {failed}{!data && !error && <p role="status">Loading Bulk…</p>}
     {data && <>
       {arriving.map(r => <section key={r.id} className={card + " p-5"} aria-label="Check in Bulk"><h2 className={h2}>Check in: {r.kind === "spot" ? "extra" : "Bulk run"}, {dayText(r.run_date)}</h2><p className="text-base mb-1">Count what arrives. Lower a number if some is missing.</p>
-        <Receive rid={rid} request={r} by={user?.name || "the signed-in manager"} onDone={refresh} />{hasManifest(r) && <div className="mt-3"><ManifestButton rid={rid} request={r} /></div>}</section>)}
+        <Receive rid={rid} request={r} by={user?.name || "the signed-in manager"} held={data.made_not_received} onDone={refresh} />{hasManifest(r) && <div className="mt-3"><ManifestButton rid={rid} request={r} /></div>}</section>)}
+      <MadeNotReceived rid={rid} data={data.made_not_received} maker={storeName(maker)} onDone={refresh} />
       {owedCard}
       <SendCount rid={rid} maker={maker} initialDay={bulkDayGroup(initialDay || "") ? initialDay : null} requests={mine} onDone={refresh} onOpen={onOpen} />
       <Extra rid={rid} maker={maker} onDone={refresh} onPending={setPending} />{older}</>}
   </div>;
 }
 
-// Bert's count becomes its request: par minus what was counted, shown before it goes.
+// Bert's count becomes its request: par minus what was counted and what is made and not received, shown before it goes.
 function SendCount({ rid, maker, initialDay, requests, onDone, onOpen }) {
   const [day, setDay] = useState(initialDay || nextRunDate()), [plan, setPlan] = useState(null), [error, setError] = useState(""), [again, setAgain] = useState(0), save = useSave(`bulk-count:${rid}`), seq = useRef(0);
   const sent = requests.find(r => r.kind === "scheduled" && r.run_date === day && r.status !== "cancelled"), group = bulkDayGroup(day), ident = sent?.id;
@@ -86,8 +89,8 @@ function SendCount({ rid, maker, initialDay, requests, onDone, onOpen }) {
         : !plan ? <p role="status">Working out what you need…</p>
           : plan.missing ? <div className={`${note} flex flex-wrap justify-between items-center gap-3`}><span>There's no Bulk count from {dayText(back(day, 1))}. It can be sent once that night is counted.</span>{onOpen && back(day, 1) <= todayISO() && <button type="button" className={alt} onClick={() => onOpen({ track: "bulk", day, sub: "count" })}>Open the count</button>}</div>
             : <>{(plan.review?.not_counted || []).map(x => <p key={x.product_id} role="alert" className={note}>{checkFirst(x)}</p>)}
-              {ask.map(l => <div key={l.ordinal} className="border-t border-jm-line pt-3 flex flex-wrap justify-between items-center gap-3 text-base"><span><b className="block text-lg text-jm-ink-strong">{l.name}</b>Par {short(l.target_par)} {l.source_unit}, have {lineAmount(l.counted_base_quantity, l)}</span><b className="text-2xl text-jm-ink-strong">{lineAmount(l.requested_base_quantity, l)}</b></div>)}
-              <p className="text-base text-jm-ink-2">{ask.length ? enough ? `${enough} more ${enough === 1 ? "item has" : "items have"} enough on hand.` : "" : "Every item has enough on hand."}</p>
+              {ask.map(l => <div key={l.ordinal} className="border-t border-jm-line pt-3 flex flex-wrap justify-between items-center gap-3 text-base"><span><b className="block text-lg text-jm-ink-strong">{l.name}</b>Par {short(l.target_par)} {l.source_unit}, have {lineAmount(l.counted_base_quantity, l)}{Number(l.not_received_base_quantity) > 0 ? `, ${lineAmount(l.not_received_base_quantity, l)} made and not received` : ""}</span><b className="text-2xl text-jm-ink-strong">{lineAmount(l.requested_base_quantity, l)}</b></div>)}
+              <p className="text-base text-jm-ink-2">{ask.length ? enough ? `${enough} more ${enough === 1 ? "item has" : "items have"} enough.` : "" : "You have enough of every item."}</p>
               <button type="button" className={go} disabled={!!save.busy} onClick={send}>{save.busy ? "Sending…" : save.waiting(day) ? "Send the same again" : `Send to ${storeName(maker)}`}</button></>}
     {save.error && !sent && <p role="alert" className={bad}>{save.error.text}</p>}
   </section>;
@@ -115,7 +118,7 @@ function PastRequest({ rid, request, mine, onDone }) {
   const save = useSave(`bulk-cancel:${request.id}`), [label, tone] = STATUS[request.status] || [request.status, ""], [sure, setSure] = useState(false);
   async function cancel() { const r = await save.run("cancel", async () => ({ body: { action: "cancel", note: `Cancelled by ${me()}` } }), a => api.signBulkStep(rid, request.id, a.body, a.key), x => !!x?.request?.id); if (r) onDone(); }
   return <div className="border-t border-jm-line py-3 text-base" data-testid="past-request"><p><b className="text-lg text-jm-ink-strong">{request.kind === "spot" ? "Extra" : "Bulk run"}, {dayText(request.run_date)}{mine ? "" : ` for ${storeName(request.store_id)}`}</b>. <b className={tone}>{label}</b></p>
-    <ul className="list-disc pl-5">{request.lines.filter(l => Number(l.requested_base_quantity) > 0 || Number(l.sent_base_quantity) > 0).map(l => <li key={l.ordinal}>{l.name}: asked {lineAmount(l.requested_base_quantity, l)}{l.sent_base_quantity != null ? `, sent ${lineAmount(l.sent_base_quantity, l)}` : ""}{Number(l.held_base_quantity) > 0 ? `, ${lineAmount(l.held_base_quantity, l)} kept there` : ""}{l.accepted_base_quantity != null ? `, arrived ${lineAmount(l.accepted_base_quantity, l)}` : ""}</li>)}</ul>
+    <ul className="list-disc pl-5">{request.lines.filter(l => Number(l.requested_base_quantity) > 0 || Number(l.sent_base_quantity) > 0).map(l => <li key={l.ordinal}>{l.name}: asked {lineAmount(l.requested_base_quantity, l)}{l.sent_base_quantity != null ? `, sent ${lineAmount(l.sent_base_quantity, l)}` : ""}{Number(l.held_base_quantity) > 0 ? `, ${lineAmount(l.held_base_quantity, l)} kept there` : ""}{l.accepted_base_quantity != null ? `, arrived ${lineAmount(l.accepted_base_quantity, l)}` : ""}{Number(l.still_there_base_quantity) > 0 ? `, ${lineAmount(l.still_there_base_quantity, l)} still there then` : ""}</li>)}</ul>
     <div className="flex flex-wrap gap-2 mt-2">{hasManifest(request) && <ManifestButton rid={rid} request={request} />}
       {mine && request.status === "requested" && (sure ? <><button type="button" className={go} disabled={!!save.busy} onClick={cancel}>{save.busy ? "Cancelling…" : "Yes, cancel it"}</button><button type="button" className={alt} disabled={!!save.busy} onClick={() => setSure(false)}>Keep it</button></> : <button type="button" className={alt} onClick={() => setSure(true)}>Cancel this request</button>)}</div>
     {save.error && <p role="alert" className={bad}>{save.error.text}</p>}</div>;

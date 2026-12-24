@@ -108,12 +108,12 @@ function Line({ l, made, onMade, comment, onComment, extra, disabled, done }) {
       {pieces(l) ? <>
         <Amount label="Par" name={l.name} text={l.par != null ? `${plain(l.par)} ${l.source_unit}` : null} />
         <Amount label="On hand" name={l.name} text={shown(l.on_hand_quantity, l.on_hand_base_quantity, l)} />
-        <Amount label="On the way" name={l.name} text={shown(null, l.incoming_base_quantity, l)} />
+        <Amount label="Made, not received" name={l.name} text={shown(null, l.incoming_base_quantity, l)} />
         <Amount label="Need" name={l.name} text={shown(l.need_quantity, l.need_base_quantity, l)} strong />
       </> : <>
         <Amount label="Par" name={l.name} text={inBatches(l.par_batches)} volume={l.par != null ? `${plain(l.par)} ${l.source_unit}` : null} />
         <Amount label="On hand" name={l.name} text={onHandText(l)} volume={onHandRef(l)} />
-        <Amount label="On the way" name={l.name} text={inBatches(l.incoming_batches)} volume={shown(null, l.incoming_base_quantity, l)} />
+        <Amount label="Made, not received" name={l.name} text={inBatches(l.incoming_batches)} volume={shown(null, l.incoming_base_quantity, l)} />
         <Amount label="Need" name={l.name} text={inBatches(l.need_batches)} volume={shown(l.need_quantity, l.need_base_quantity, l)} strong />
       </>}
       <Field label="Batches to make"><p className="text-2xl font-bold" aria-label={`Batches ${l.name}`}>{l.batches != null ? plain(l.batches) : "—"}</p>
@@ -248,7 +248,7 @@ export function BulkPrepSheet({ rid, initialDay }) {
         <button type="button" className={btnGhost} onClick={() => window.print()} disabled={!data}>Print paper backup</button>
       </div>
     </div>
-    <p className="text-sm text-slate-400">Amounts are in batches of this kitchen's recipe, on hand in backup containers where the item has one, with the volume underneath; steaks and chops are in pieces. Need = par − on hand (last night's Bulk count) − on the way; nothing is recorded as on the way yet, so it is 0. Batches to make is need rounded up to whole batches. Enter how many batches were actually made (a half batch is 0.5), or pieces for steaks and chops.</p>
+    <p className="text-sm text-slate-400">Amounts are in batches of this kitchen's recipe, on hand in backup containers where the item has one, with the volume underneath; steaks and chops are in pieces. Need = par − on hand (last night's Bulk count) − what is made for that store and not received. Batches to make is need rounded up to whole batches. Enter how many batches were actually made (a half batch is 0.5), or pieces for steaks and chops.</p>
     <Field label="Run note (the whole run: staffing, equipment, deliveries)"><textarea aria-label="Run note" className={`${tabletInput} w-full`} rows={2} maxLength={500}
       value={runNote} onChange={e => setNotes(x => ({ ...x, [day]: e.target.value }))} placeholder="Saved with each item's record when you save" /></Field>
     {error && <p role="alert">{error}</p>}
@@ -265,7 +265,7 @@ export function PrintablePrepSheet({ data }) {
   return <div className="count-print-sheet hidden print:block" aria-hidden="true">
     <div className="cps-title">{storeName(data.store_id).toUpperCase()} | BULK PREP SHEET</div>
     <div className="cps-info"><span><b>Run</b> {data.run_date} ({bulkDayGroupLabel(data.run_date)})</span><span><b>Made by</b> ____________________</span></div>
-    <p className="cps-how">Amounts are in batches of the recipe; steaks and chops in pieces. Need = par − on hand (last night's Bulk count) − on the way, rounded up to whole batches to make. Write how many batches were actually made, then enter them in the app.</p>
+    <p className="cps-how">Amounts are in batches of the recipe; steaks and chops in pieces. Need = par − on hand (last night's Bulk count) − made, not received, rounded up to whole batches to make. Write how many batches were actually made, then enter them in the app.</p>
     <table className="cps-table"><thead><tr><th>Item</th><th>Store</th><th>Par</th><th>On hand</th><th>Need</th><th>Batches</th><th>Made</th><th>Comment</th></tr></thead>
       <tbody>{data.sections.flatMap(s => [<tr key={`h:${s.store_id}`} className="cps-section"><td colSpan={8}>{storeName(s.store_id).toUpperCase()} BULK</td></tr>,
         ...(s.not_counted || []).map(x => <tr key={`check:${s.store_id}:${x.product_id}`}><td colSpan={8}><b>{checkFirst(x)}</b></td></tr>),

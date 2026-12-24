@@ -101,10 +101,11 @@ def item_need(daily, fixed, cover_days, days):
 
 
 def to_make(need_base, line):
-    """(what is short in base units, whole batches for it). None until the item is counted; no batches without a batch size."""
+    """(what is short in base units, whole batches for it), after what is on hand and what is already made and not
+    received (bulk_not_received.py). None until the item is counted; no batches without a batch size."""
     if not line or line.get('on_hand_base_quantity') is None: return None, None
     size = line.get('batch_base_yield')
-    plan = day_tasks.batch_plan(need_base.quantize(DUST), Decimal(line['on_hand_base_quantity']), Decimal(0), Decimal(size or 1))
+    plan = day_tasks.batch_plan(need_base.quantize(DUST), Decimal(line['on_hand_base_quantity']), Decimal(line.get('incoming_base_quantity') or 0), Decimal(size or 1))
     return plan['need'], plan['batches'] if size else None
 
 

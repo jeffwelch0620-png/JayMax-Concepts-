@@ -67,7 +67,7 @@ export function mathText(l) {
   if (l.need_base_quantity == null) return null;
   const p = pieces(l), par = p ? `${plain(l.par)} ${l.source_unit}` : inBatches(l.par_batches), hand = p ? shown(l.on_hand_quantity, l.on_hand_base_quantity, l) : onHandText(l);
   const way = p ? shown(null, l.incoming_base_quantity, l) : inBatches(l.incoming_batches), need = p ? shown(l.need_quantity, l.need_base_quantity, l) : inBatches(l.need_batches);
-  return `Par ${par ?? "not set"} − on hand ${hand ?? "not counted"} − on the way ${way ?? "0"} = need ${need ?? "unknown"}${!p && planOf(l) !== Number(l.need_batches) ? `, rounded up to ${batchesText(plain(l.batches))}` : ""}.`;
+  return `Par ${par ?? "not set"} − on hand ${hand ?? "not counted"}${Number(l.incoming_base_quantity) > 0 ? ` − made, not received ${way}` : ""} = need ${need ?? "unknown"}${!p && planOf(l) !== Number(l.need_batches) ? `, rounded up to ${batchesText(plain(l.batches))}` : ""}.`;
 }
 
 // saved: what is already recorded for this line, so only the rest is left to make. zero: 0 can be saved for this

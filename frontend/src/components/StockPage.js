@@ -8,6 +8,8 @@ import { asDate, clock, isAmount, short } from "../lib/prepList";
 import { batchText, fixWith, fixedBatch, heldBecause, madeDays, noFix, onAList, stockRows, weighed } from "../lib/stock";
 import { errorText, useSave } from "../lib/useSave";
 import { Stepper, alt, box, card, go } from "./BulkPrepSheetNew";
+import { storeName } from "./BulkSupply";
+import { MadeNotReceived } from "./MadeNotReceived";
 
 // Stock and batches (Jeff 2026-12-22, step 3 of the new screens): what was counted last and what came in since, what
 // was made, and how to correct it. The same records and saves as the prep batch journal (PreparedBatchLedger.js): a
@@ -24,14 +26,14 @@ export function StockPage({ rid, onOpen, drafts }) {
   useEffect(() => {
     let live = true; setError("");
     // Deliveries only add a line to what is shown, so a failed read of them is said and never hides the rest.
-    const bulk = BULK_MADE_AT[rid] ? api.bulkSupply(rid, back(todayISO(), 35)).then(d => { if (d?.store_id !== store) throw new Error("other store"); return d.requests; }).catch(() => null) : Promise.resolve([]);
-    Promise.all([api.nativePrepObservationSetup(rid), api.nativePrepBatchSetup(rid), bulk]).then(([setup, batches, requests]) => {
+    const bulk = BULK_MADE_AT[rid] ? api.bulkSupply(rid, back(todayISO(), 35)).then(d => { if (d?.store_id !== store) throw new Error("other store"); return d; }).catch(() => null) : Promise.resolve({ requests: [] });
+    Promise.all([api.nativePrepObservationSetup(rid), api.nativePrepBatchSetup(rid), bulk]).then(([setup, batches, supply]) => {
       // A fix whose answer was lost but that did land is on the record now, so its kept request is done with.
       for (const k of drafts ? [...drafts.keys()] : []) if (String(k).startsWith(`save:batch-fix:${rid}:`) && batches.events.some(e => e.request_key === drafts.get(k)?.key)) drafts.delete(k);
-      if (live) setData({ setup, batches, requests }); }).catch(e => live && setError(errorText(e)));
+      if (live) setData({ setup, batches, requests: supply && supply.requests, held: supply?.made_not_received || null }); }).catch(e => live && setError(errorText(e)));
     return () => { live = false; };
   }, [rid, store, epoch, drafts]);
-  const rows = data ? stockRows(data.setup, data.batches.events, data.requests || [], store) : [], flows = [...new Set(rows.map(r => r.track).filter(Boolean))];
+  const rows = data ? stockRows(data.setup, data.batches.events, data.requests || [], store, data.held) : [], flows = [...new Set(rows.map(r => r.track).filter(Boolean))];
   const match = r => (flow === "all" || r.track === flow) && r.name.toLowerCase().includes(find.trim().toLowerCase()), shown = rows.filter(match);
   const made = data ? madeDays(data.batches.events, data.setup.products, todayISO(), older) : { days: [], older: 0 }, listed = new Set(shown.map(r => r.id));
   const days = made.days.map(d => ({ ...d, made: flow === "all" && !find.trim() ? d.made : d.made.filter(m => listed.has(m.event.product_id)) })).filter(d => d.made.length);
@@ -45,11 +47,12 @@ export function StockPage({ rid, onOpen, drafts }) {
         {flows.length > 1 && <span className="flex flex-wrap gap-2" role="group" aria-label="Which prep">{["all", ...flows].map(f => <button type="button" key={f} disabled={locked} aria-pressed={flow === f} className={`${alt} ${flow === f ? "!border-jm-accent !bg-jm-accent-soft" : ""}`} onClick={() => setFlow(f)}>{f === "all" ? "All" : partName(f)}</button>)}</span>}</div>
       <section className={card + " p-5"} aria-label="On hand"><h2 className={h2}>On hand</h2>
         <p className="text-base text-jm-ink-2">The last count, and what was recorded after it. What's been used since isn't taken off.</p>
-        {data.requests === null && <p role="alert" className={`${note} mt-2`}>Couldn't read the Bulk deliveries, so anything that came in since the count isn't shown.</p>}
+        {data.requests === null && <p role="alert" className={`${note} mt-2`}>Couldn't read the Bulk deliveries, so anything that came in since the count, or is still at the Bulk kitchen, isn't shown.</p>}
         {!shown.length && <p className="text-base mt-2">No item matches.</p>}
         {shown.map(r => <div key={r.id} className="border-t border-jm-line mt-3 pt-3 flex flex-wrap justify-between items-center gap-3" data-testid="stock-row"><span className="text-base"><b className="block text-lg text-jm-ink-strong">{r.name}</b>
-          {r.counted ? `Counted ${when(r.at)}` : "Not counted yet"}{r.made ? `. ${r.made} made since` : ""}{r.came ? `. ${r.came} came in since` : ""}</span>
+          {r.counted ? `Counted ${when(r.at)}` : "Not counted yet"}{r.made ? `. ${r.made} made since` : ""}{r.came ? `. ${r.came} came in since` : ""}{r.there && <b className={`block ${r.past ? "text-jm-warn" : "text-jm-ink-strong"}`}>{r.there} made, not received{r.past ? ". Some is past its date" : ""}</b>}</span>
           <span className="text-right"><b className={`block text-2xl ${r.counted ? "text-jm-ink-strong" : "text-jm-warn"}`}>{r.counted || "No count"}</b>{r.par && <span className="text-base text-jm-ink-2">Highest par {r.par}</span>}</span></div>)}</section>
+      {data.held && <MadeNotReceived rid={rid} data={data.held} maker={storeName(BULK_MADE_AT[rid])} onDone={refresh} />}
       <section className={card + " p-5"} aria-label="What was made"><h2 className={h2}>What was made</h2>
         {!days.length && <p className="text-base mt-2">{older ? "Nothing is recorded." : "Nothing recorded in the last two weeks."}</p>}
         {days.map(d => <div key={d.day} className="mt-4"><h3 className="text-lg font-bold text-jm-ink-strong">{dayText(d.day)}</h3>

@@ -63,6 +63,7 @@ For an existing hosted database, compare recorded migration history and object d
 | 53 | [20261223_count_missed_items.sql](20261223_count_missed_items.sql) |
 | 54 | [20261224_bulk_sheet_entries.sql](20261224_bulk_sheet_entries.sql) |
 | 55 | [20261224_usf_unlisted_store_cost.sql](20261224_usf_unlisted_store_cost.sql) |
+| 56 | [20261224_made_not_received.sql](20261224_made_not_received.sql) |
 
 ## Separate manager receiving extension
 

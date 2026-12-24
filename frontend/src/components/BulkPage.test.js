@@ -27,7 +27,7 @@ const text = () => container.textContent;
 test("an amount reads in its own container, or its base unit without one", () => { expect(lineAmount("48", line)).toBe("3 bucket"); expect(lineAmount("48", { ...line, factor: null })).toBe("48 qt"); expect(lineAmount(null, line)).toBe("not set"); });
 
 test("the count shows what it asks for and goes once, with the amounts shown", async () => {
-  await render(); expect(text()).toContain("Par 4 bucket, have 1 bucket"); expect(text()).toContain("3 bucket"); expect(text()).toContain("1 more item has enough on hand.");
+  await render(); expect(text()).toContain("Par 4 bucket, have 1 bucket"); expect(text()).toContain("3 bucket"); expect(text()).toContain("1 more item has enough.");
   api.sendBulkRequest.mockRejectedValueOnce(new Error("Network Error")); await press("Send to Rudd's"); expect(text()).toContain("This wasn't confirmed"); await press("Send the same again");
   const [a, b] = api.sendBulkRequest.mock.calls; expect(a[1]).toEqual({ request: expect.objectContaining({ run_date: run, kind: "scheduled", count_event_id: "count-1" }), expected_review_hash: "hash", reviewed: true }); expect(b).toEqual(a);
 });
@@ -58,3 +58,11 @@ test("the Bulk kitchen's link to a day with no run opens the next one, and the d
 });
 
 test("another store's answer is refused", async () => { api.bulkSupply.mockResolvedValue({ ...supply(), store_id: "rudds" }); await render(); expect(text()).toContain("That answer was for another store."); expect(button("Send to Rudd's")).toBeUndefined(); });
+
+test("what is made and not received is on the owner's page and in its request, and only listed at the Bulk kitchen", async () => {
+  const lot = { request_id: "r1", ordinal: 1, store_id: "berts", product_id: "p1", name: "Ranch", base_unit: "qt", source_unit: "bucket", factor: "16", made_on: day, last_day: day, day: 1, past_date: false, signed_at: null, movable_base_quantity: "16", waiting_base_quantity: "0" }, held = { last_count_at: null, lots: [lot], holding: [], recent: [] };
+  api.bulkSupply.mockResolvedValue(supply([], { made_not_received: held })); api.previewBulkRequest.mockResolvedValue({ reviewHash: "hash", review: { lines: [{ ...line, not_received_base_quantity: "16", requested_base_quantity: "32" }] } });
+  await render(); expect(text()).toContain("Par 4 bucket, have 1 bucket, 1 bucket made and not received"); expect(button("Receive Ranch")).toBeDefined();
+  await act(async () => root.render(null)); api.bulkSupply.mockResolvedValue({ store_id: "rudds", maker_store_id: null, makes_for: ["berts"], open_shortfalls: [], requests: [], made_not_received: { ...held, lots: [], holding: [lot] } });
+  await render({ rid: "rudds" }); expect(text()).toContain("Holding for Bert's"); expect(button("Receive Ranch")).toBeUndefined();
+});

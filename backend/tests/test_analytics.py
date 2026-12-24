@@ -50,7 +50,7 @@ class AnalyticsModelTests(unittest.IsolatedAsyncioTestCase):
 
         class Conn:
             async def fetchval(self, *a): return True
-            async def fetch(self, sql, *a): seen.append(sql); return rows
+            async def fetch(self, sql, *a): seen.append(sql); return rows if 'waste_movements' in sql else []
 
         w = await analytics.waste(Conn(), 'berts', TODAY, TODAY, None)
         self.assertEqual((w['entries'], w['items'], w['by_reason']), (3, 2, {'storage_spoilage': 2, 'service_discard': 1}))

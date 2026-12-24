@@ -88,6 +88,8 @@ export const sendBulkRequest = (rid, body, key) => axios.post(`${purchaseUrl(rid
 export const bulkQuickCount = (rid, night) => axios.get(`${purchaseUrl(rid)}/bulk-quick-counts`, { params: { night } }).then(r => r.data);
 export const saveBulkQuickCount = (rid, body, version, key) => axios.post(`${purchaseUrl(rid)}/bulk-quick-counts`, body, { headers: { "If-Match": `"${version}"`, "Idempotency-Key": key } }).then(r => r.data);
 export const signBulkStep = (rid, id, body, key) => axios.post(`${purchaseUrl(rid)}/bulk-requests/${encodeURIComponent(id)}/steps`, body, { headers: { "Idempotency-Key": key } }).then(r => r.data);
+// Receive or throw out this store's Bulk that is still at the Bulk kitchen (backend/bulk_not_received.py).
+export const moveHeldBulk = (rid, body, key) => axios.post(`${purchaseUrl(rid)}/bulk-held-moves`, body, { headers: { "Idempotency-Key": key } }).then(r => r.data);
 // The tablet Bulk Prep Sheet for one run (backend/bulk_prep_sheet.py) and its made sign-off preview.
 // The delivery manifest PDF for one signed-off Bulk request (backend/bulk_manifest.py), with the file name the server gives it.
 export const bulkManifestPdf = (rid, id) => axios.get(`${purchaseUrl(rid)}/bulk-requests/${encodeURIComponent(id)}/manifest.pdf`, { responseType: "blob" })

@@ -73,7 +73,7 @@ export function BulkQuickCount({ rid, onSpot, onPending = () => {} }) {
   const saved = Object.fromEntries((data?.counts?.[data.counts.length - 1]?.lines || []).map(l => [l.product_id, l]));
   return <section className={`${cardCls} p-4 space-y-3`} aria-label="Quick Bulk count">
     <h3 className="font-semibold">Quick Bulk count</h3>
-    <p className="text-sm text-slate-400">Count only your Bulk items tonight{requests ? ", including your Bulk held at the Bulk kitchen" : ""}. With daily pars, this shows whether a spot prep is needed before the next run. It does not replace the Monday and Thursday night counts for the runs.</p>
+    <p className="text-sm text-slate-400">Count only your Bulk items tonight{!requests ? "" : data?.not_received_ready ? ", only what is here; what is still at the Bulk kitchen is added for you" : ", including your Bulk held at the Bulk kitchen"}. With daily pars, this shows whether a spot prep is needed before the next run. It does not replace the Monday and Thursday night counts for the runs.</p>
     <Field label="Night counted"><input aria-label="Quick count night" type="date" className={inpCls} value={night} disabled={busy || pending} onChange={e => setNight(e.target.value)} /></Field>
     {error && <p role="alert">{error}</p>}
     {!data ? !error && <p>Loading Bulk items…</p> : <>
@@ -89,7 +89,7 @@ export function BulkQuickCount({ rid, onSpot, onPending = () => {} }) {
       {data.revision > 0 && data.par_mode !== "daily" && <p className="text-sm">The spot-prep check uses daily pars. This store uses weekday / weekend pars, so the count is kept without a check.</p>}
       {data.check && <div aria-label="Spot prep check">
         <p className="text-sm">{data.days_before_next_run.length ? `Days left before the ${weekday(data.next_run)} ${data.next_run} run: ${data.days_before_next_run.map(d => DAYS[d]).join(", ")}.` : `The ${weekday(data.next_run)} ${data.next_run} run covers tomorrow, so no spot prep is needed.`}</p>
-        <div className="overflow-auto"><table className="ops-table"><thead><tr><th>Item</th><th>Needed until the run</th><th>Counted</th><th>Spot prep since the count</th><th>Short</th></tr></thead>
+        <div className="overflow-auto"><table className="ops-table"><thead><tr><th>Item</th><th>Needed until the run</th><th>Counted</th><th>{data.not_received_ready ? "Made or asked for, not received" : "Spot prep since the count"}</th><th>Short</th></tr></thead>
           <tbody>{data.check.map(c => <tr key={c.product_id}><td>{c.name}</td><td>{amount(c.need_base_quantity, c.base_unit)}</td><td>{c.counted === false ? <strong>Not counted</strong> : amount(c.counted_base_quantity, c.base_unit)}</td><td>{amount(c.incoming_base_quantity, c.base_unit)}</td>
             <td>{Number(c.short_base_quantity) > 0 ? <strong>{amount(c.short_base_quantity, c.base_unit)}</strong> : "—"}</td></tr>)}</tbody></table></div>
         {!!uncounted.length && <p role="alert">Not in this count: {uncounted.map(c => c.name).join(", ")}. Save a corrected count with every item before relying on this check.</p>}

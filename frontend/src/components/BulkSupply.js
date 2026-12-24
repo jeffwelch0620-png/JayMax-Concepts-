@@ -41,7 +41,7 @@ function useSubmit(onDone) {
   return { submit, busy, error, setError, label, pending: () => !!attempt.current, reset: () => { attempt.current = null; } };
 }
 
-export function RequestForm({ rid, maker, onSent }) {
+export function RequestForm({ rid, maker, onSent, placed = false }) {
   const [runDate, setRunDate] = useState(() => nextRunDate()), [note, setNote] = useState("");
   const group = bulkDayGroup(runDate); // the par group follows the run day, as the server sets it
   const [counts, setCounts] = useState(null), [review, setReview] = useState(null), [checked, setChecked] = useState(false);
@@ -63,7 +63,7 @@ export function RequestForm({ rid, maker, onSent }) {
   const lines = review?.result?.review?.lines || [], missed = review?.result?.review?.not_counted || [];
   return <section className={`${cardCls} p-4 space-y-3`} aria-label="Send Bulk request">
     <h3 className="font-semibold">Send Bulk count to {storeName(maker)}</h3>
-    <p className="text-sm text-slate-400">Uses last night's prep count. Each item's request is its Bulk par minus what you counted. One par covers your Bulk wherever it is kept, so your count includes your Bulk held at {storeName(maker)} (the "Held at {storeName(maker)}" zone). Monday night count is for Tuesday's run; Thursday night count is for Friday's.</p>
+    <p className="text-sm text-slate-400">Uses last night's prep count. {placed ? `Each item's request is its Bulk par minus what you counted here and minus what is made, not received. One par covers your Bulk wherever it is; what is still at ${storeName(maker)} is taken off for you, so don't count it.` : `Each item's request is its Bulk par minus what you counted. One par covers your Bulk wherever it is kept, so your count includes your Bulk held at ${storeName(maker)} (the "Held at ${storeName(maker)}" zone).`} Monday night count is for Tuesday's run; Thursday night count is for Friday's.</p>
     <div className="grid md:grid-cols-3 gap-3">
       <Field label="Bulk run date"><input aria-label="Bulk run date" type="date" className={inpCls} value={runDate} onChange={e => setRunDate(e.target.value)} /></Field>
       <Field label="Par group"><p aria-label="Bulk par group">{bulkDayGroupLabel(runDate)}</p></Field>
@@ -73,8 +73,8 @@ export function RequestForm({ rid, maker, onSent }) {
     {s.error && <p role="alert">{s.error}</p>}
     {review ? <>
       {missed.map(x => <p key={x.product_id} role="alert">{checkFirst(x)}</p>)}
-      <div className="overflow-auto"><table className="ops-table"><thead><tr><th>Item</th><th>Par</th><th>Counted</th><th>Request</th></tr></thead>
-        <tbody>{lines.map(l => <tr key={l.ordinal}><td>{l.name}</td><td>{l.target_par} {l.source_unit}</td><td>{amount(l.counted_base_quantity, l.base_unit)}</td><td><strong>{amount(l.requested_base_quantity, l.base_unit)}</strong></td></tr>)}</tbody></table></div>
+      <div className="overflow-auto"><table className="ops-table"><thead><tr><th>Item</th><th>Par</th><th>Counted</th>{placed && <th>Made, not received</th>}<th>Request</th></tr></thead>
+        <tbody>{lines.map(l => <tr key={l.ordinal}><td>{l.name}</td><td>{l.target_par} {l.source_unit}</td><td>{amount(l.counted_base_quantity, l.base_unit)}</td>{placed && <td>{amount(l.not_received_base_quantity, l.base_unit)}</td>}<td><strong>{amount(l.requested_base_quantity, l.base_unit)}</strong></td></tr>)}</tbody></table></div>
       <label><input type="checkbox" aria-label="Review Bulk request" checked={checked} onChange={e => setChecked(e.target.checked)} /> I checked the items and amounts.</label>
       <button className={btnAcc} disabled={s.busy || !checked} onClick={() => s.submit(() => ({ request: review.body, expected_review_hash: review.result.reviewHash, reviewed: true }), (b, k) => api.sendBulkRequest(rid, b, k))}>{s.label("Retry the same request", "Send request")}</button>
     </> : <button className={btnAcc} disabled={!latest} onClick={preview}>Preview request</button>}
@@ -132,7 +132,7 @@ export function StepForm({ rid, request, action, onDone }) {
   const maker = storeName(request.maker_store_id), owner = storeName(request.store_id);
   return <div className="space-y-2" aria-label={sent ? "Accept Bulk delivery" : "Sign off Bulk made"}>
     <p className="text-sm">{sent ? "Enter what actually arrived. What is held at the Bulk kitchen still counts toward your par; anything less than requested stays open as a shortfall."
-      : `Enter what you made for ${owner}: what you are sending, what stays here held for ${owner} (still ${owner} stock, counted in ${owner} count), and the packaging (e.g. 3 × 4 qt deli). Enter 0 for anything not made.`}</p>
+      : `Enter what you made for ${owner}: what you are sending, what stays here for ${owner} (it is ${owner} stock, made and not received, and never part of your count), and the packaging (e.g. 3 × 4 qt deli). Enter 0 for anything not made.`}</p>
     {request.lines.map((l, i) => <div key={l.ordinal} className="grid md:grid-cols-4 gap-3 items-end">
       <Field label={`${l.name} (${l.base_unit})`}><input aria-label={`${sent ? "Accepted" : "Sent"} ${l.name}`} inputMode="decimal" className={inpCls} value={rows[i].base_quantity} onChange={e => edit(i, { base_quantity: e.target.value })} /></Field>
       {sent ? <p className="text-sm">Sent {amount(l.sent_base_quantity, l.base_unit)} · held at {maker} {amount(l.held_base_quantity, l.base_unit)} · {l.packaging || "no packaging"}</p>
@@ -225,7 +225,7 @@ export function BulkSupply({ rid }) {
       <button className={form === "quick" ? btnAcc : btnGhost} disabled={pending} onClick={() => toggle("quick")}>Quick Bulk count</button>
     </div>
     {data.makes_for.length > 0 && <p className="text-sm text-slate-400">Bulk held here for {data.makes_for.map(storeName).join(", ")} is their stock and counts toward their par: count only your own Bulk in your count.</p>}
-    {form === "request" && <RequestForm rid={rid} maker={data.maker_store_id} onSent={reload} />}
+    {form === "request" && <RequestForm rid={rid} maker={data.maker_store_id} placed={!!data.made_not_received} onSent={reload} />}
     {form === "quick" && <BulkQuickCount rid={rid} onPending={setPending} onSpot={(rows, runDate) => { setPrefill({ rows, runDate }); setForm("spot"); }} />}
     {form === "spot" && <SpotForm rid={rid} items={items} onSent={reload} onPending={setPending} initial={prefill} />}
     {!!data.open_shortfalls.length && <section className={`${cardCls} p-4`} aria-label="Open Bulk shortfalls">

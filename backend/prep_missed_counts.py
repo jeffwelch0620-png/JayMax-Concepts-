@@ -83,6 +83,7 @@ async def waiting(conn, store, old, layout):
     """Each item the count names as not counted: whether it can be counted now, and what to leave out of the number."""
     out, bulk = [], await conn.fetchval("SELECT to_regclass('prep_inventory.bulk_event_lines') IS NOT NULL")
     cooks = await conn.fetchval("SELECT to_regclass('prep_inventory.staff_production_submissions') IS NOT NULL")
+    held = await conn.fetchval("SELECT to_regclass('prep_inventory.bulk_held_moves') IS NOT NULL")
     placed, track, newest = count_zones.placements(layout) if layout else None, (old['review_snapshot'].get('body') or {}).get('track'), {}
     for item in old['review_snapshot'].get('not_counted') or []:
         product = UUID(item['product_id']); flow = track or await flow_of(conn, store, product)
@@ -98,6 +99,10 @@ async def waiting(conn, store, old, layout):
                 JOIN prep_inventory.bulk_request_lines l ON l.request_id=x.request_id AND l.ordinal=x.ordinal
                 WHERE l.store_id=$1 AND l.product_id=$2 AND e.action='accept' AND e.created_at>$3 AND x.base_quantity>0)''', store, product, old['performed_at']):
             blocked = 'more of it was checked in since the count'
+        elif held and await conn.fetchval('''SELECT EXISTS(SELECT 1 FROM prep_inventory.bulk_held_moves h JOIN prep_inventory.bulk_request_lines l ON l.request_id=h.request_id AND l.ordinal=h.ordinal
+                WHERE l.store_id=$1 AND l.product_id=$2 AND h.action='received' AND h.performed_at>$3
+                AND NOT EXISTS(SELECT 1 FROM prep_inventory.bulk_held_moves b WHERE b.takes_back=h.id))''', store, product, old['performed_at']):
+            blocked = 'more of it was received since the count'
         elif bulk and await conn.fetchval('''SELECT EXISTS(SELECT 1 FROM prep_inventory.bulk_events e JOIN prep_inventory.bulk_event_lines x ON x.event_id=e.id
                 JOIN prep_inventory.bulk_request_lines l ON l.request_id=x.request_id AND l.ordinal=x.ordinal WHERE l.store_id=$1 AND l.product_id=$2 AND e.action='fulfill' AND x.base_quantity>0
                 AND NOT EXISTS(SELECT 1 FROM prep_inventory.bulk_events d WHERE d.request_id=e.request_id AND d.action IN ('accept','cancel')))''', store, product):
