@@ -109,8 +109,8 @@ function LegacyOrderTab({ items, showToast, restaurantName, rid, onCreatedPO }) 
       <div className="grid gap-2.5 mb-4" style={{ gridTemplateColumns: "repeat(auto-fit,minmax(180px,1fr))" }}>
         <div className={`${cardCls} p-3`}><div className="text-[11px] text-slate-500 uppercase font-bold">Items to order</div><div className="text-2xl font-extrabold num" style={{ color: "var(--jm-accent)" }}>{rows.length}</div></div>
         <div className={`${cardCls} p-3`}><div className="text-[11px] text-slate-500 uppercase font-bold">Estimated order</div><div className="text-2xl font-extrabold num" style={{ color: "var(--jm-accent)" }}>{fmtMoney(grandTotal)}</div></div>
-        <div className={`${cardCls} p-3`}><div className="text-[11px] text-slate-500 uppercase font-bold">Needs price</div><div className="text-2xl font-extrabold num" style={{ color: unpriced ? "#EF4444" : "#10B981" }}>{unpriced}</div></div>
-        <div className={`${cardCls} p-3`}><div className="text-[11px] text-slate-500 uppercase font-bold">Pack conversion review</div><div className="text-2xl font-extrabold num" style={{ color: unknownConversions ? "#EF4444" : "#10B981" }}>{unknownConversions}</div></div>
+        <div className={`${cardCls} p-3`}><div className="text-[11px] text-slate-500 uppercase font-bold">Needs price</div><div className="text-2xl font-extrabold num" style={{ color: unpriced ? "var(--jm-bad)" : "var(--jm-ok)" }}>{unpriced}</div></div>
+        <div className={`${cardCls} p-3`}><div className="text-[11px] text-slate-500 uppercase font-bold">Pack conversion review</div><div className="text-2xl font-extrabold num" style={{ color: unknownConversions ? "var(--jm-bad)" : "var(--jm-ok)" }}>{unknownConversions}</div></div>
       </div>
 
       {Object.entries(byVendor).map(([vendor, vendorRows]) => {

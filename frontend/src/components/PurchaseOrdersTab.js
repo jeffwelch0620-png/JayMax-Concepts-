@@ -7,13 +7,13 @@ import { NativeOrderWorkflow } from "./NativeOrderWorkflow";
 import { PageTitle, EmptyState, Pill, cardCls, inpCls, btnAcc, btnGhost, btnDanger } from "./common";
 
 const STATUS_META = {
-  draft: { label: "Draft", color: "#94A3B8", bg: "#1E293B" },
-  pending: { label: "Pending Approval", color: "#F59E0B", bg: "rgba(245,158,11,0.12)" },
-  approved: { label: "Approved", color: "#10B981", bg: "rgba(16,185,129,0.12)" },
-  sent: { label: "Sent to Supplier", color: "#38BDF8", bg: "rgba(56,189,248,0.12)" },
-  received: { label: "Received", color: "#A78BFA", bg: "rgba(167,139,250,0.12)" },
-  receiving: { label: "Partially received", color: "#38BDF8", bg: "rgba(56,189,248,0.12)" },
-  rejected: { label: "Rejected", color: "#EF4444", bg: "rgba(239,68,68,0.12)" },
+  draft: { label: "Draft", color: "var(--jm-mid)", bg: "var(--jm-surface-3)" },
+  pending: { label: "Pending Approval", color: "var(--jm-warn)", bg: "var(--jm-warn-soft)" },
+  approved: { label: "Approved", color: "var(--jm-ok)", bg: "var(--jm-ok-soft)" },
+  sent: { label: "Sent to Supplier", color: "var(--jm-info)", bg: "var(--jm-info-soft)" },
+  received: { label: "Received", color: "var(--jm-ok)", bg: "var(--jm-ok-soft)" },
+  receiving: { label: "Partially received", color: "var(--jm-info)", bg: "var(--jm-info-soft)" },
+  rejected: { label: "Rejected", color: "var(--jm-bad)", bg: "var(--jm-bad-soft)" },
 };
 const FILTERS = ["all", "draft", "pending", "approved", "sent", "receiving", "received", "rejected"];
 
@@ -125,7 +125,7 @@ export function PurchaseOrdersTab({ rid, showToast, onInventoryChange, focusOrde
   function openReceive(po) { const lines = {}; po.lines.forEach((l) => (lines[l.controlNumber] = l.qty)); setReceiving({ oid: po.id, po, lines, invoiceNumber: "" }); }
   function openEmail(po) { setEmailing({ oid: po.id, email: contacts[po.vendor] || "" }); }
 
-  if (api.orderWorkflowEnabled) return <NativeOrderWorkflow key={rid} rid={rid} showToast={showToast} onInventoryChange={onInventoryChange} />;
+  if (api.orderWorkflowEnabled) return <NativeOrderWorkflow key={rid} rid={rid} focusOrder={focusOrder} showToast={showToast} onInventoryChange={onInventoryChange} />;
   return (
     <div className="fade-slide-in" data-testid="purchase-orders-tab">
       <PageTitle right={
@@ -190,7 +190,7 @@ export function PurchaseOrdersTab({ rid, showToast, onInventoryChange, focusOrde
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-display font-bold text-slate-100">{po.vendor}</span>
                       <StatusPill status={po.status} />
-                      {po.emailedTo && <Pill testId={`po-emailed-${po.id}`} color="#38BDF8" bg="rgba(56,189,248,0.12)"><Mail size={10} className="inline -mt-0.5" /> {po.emailedTo}</Pill>}
+                      {po.emailedTo && <Pill testId={`po-emailed-${po.id}`} color="var(--jm-info)" bg="var(--jm-info-soft)"><Mail size={10} className="inline -mt-0.5" /> {po.emailedTo}</Pill>}
                     </div>
                     <div className="text-[11px] text-slate-500 mt-0.5">
                       {po.lines.length} line{po.lines.length !== 1 ? "s" : ""} · {fmtMoney(po.total)} · created {fmtDate((po.createdAt || "").slice(0, 10))}{po.createdBy ? ` by ${po.createdBy}` : ""}
@@ -205,9 +205,9 @@ export function PurchaseOrdersTab({ rid, showToast, onInventoryChange, focusOrde
                     {po.status === "pending" && (canReview ? <>
                       {canApprove
                         ? <button className={btnAcc} data-testid={`po-approve-${po.id}`} onClick={() => doApprove(po.id)}><Check size={13} /> Approve</button>
-                        : <Pill color="#F59E0B" bg="rgba(245,158,11,0.12)">You created this order — a different owner must approve it</Pill>}
+                        : <Pill color="var(--jm-warn)" bg="var(--jm-warn-soft)">You created this order — a different owner must approve it</Pill>}
                       <button className={btnDanger} data-testid={`po-reject-${po.id}`} onClick={() => setRejecting({ oid: po.id, reason: "" })}><X size={13} /> Reject</button>
-                    </> : <Pill color="#F59E0B" bg="rgba(245,158,11,0.12)">{role === "owner" ? "Enter your name to review" : "Awaiting owner approval"}</Pill>)}
+                    </> : <Pill color="var(--jm-warn)" bg="var(--jm-warn-soft)">{role === "owner" ? "Enter your name to review" : "Awaiting owner approval"}</Pill>)}
                     {po.status === "approved" && <>
                       <button className={btnAcc} data-testid={`po-email-${po.id}`} onClick={() => openEmail(po)}><Mail size={13} /> Email Supplier</button>
                       <button className={btnGhost} data-testid={`po-send-${po.id}`} onClick={() => doSend(po.id)}><Send size={13} /> Mark Sent</button>
@@ -240,7 +240,7 @@ export function PurchaseOrdersTab({ rid, showToast, onInventoryChange, focusOrde
                           <td className="num">{num(l.qty, 1)} {l.purchaseUnit}</td>
                           <td className="num">{fmtMoney(l.unitCost)}</td>
                           <td className="num font-semibold">{fmtMoney(l.lineTotal)}</td>
-                          {po.status === "received" && !api.nativePurchasesEnabled && <td className="num" style={{ color: (l.receivedQty !== l.qty) ? "#F59E0B" : "#10B981" }}>{num(l.receivedQty, 1)}</td>}
+                          {po.status === "received" && !api.nativePurchasesEnabled && <td className="num" style={{ color: (l.receivedQty !== l.qty) ? "var(--jm-warn)" : "var(--jm-ok)" }}>{num(l.receivedQty, 1)}</td>}
                         </tr>
                       ))}
                     </tbody>
@@ -249,7 +249,7 @@ export function PurchaseOrdersTab({ rid, showToast, onInventoryChange, focusOrde
 
                 {rm && (
                   <div className={`mt-3 rounded-lg border p-3 ${rm.invoiceFound ? (rm.flaggedCount ? "border-amber-500/40 bg-amber-500/5" : "border-emerald-500/40 bg-emerald-500/5") : "border-red-500/40 bg-red-500/5"}`} data-testid={`po-receipt-match-${po.id}`}>
-                    <div className="text-xs font-bold mb-2 flex items-center gap-1.5" style={{ color: rm.invoiceFound ? (rm.flaggedCount ? "#F59E0B" : "#10B981") : "#EF4444" }}>
+                    <div className="text-xs font-bold mb-2 flex items-center gap-1.5" style={{ color: rm.invoiceFound ? (rm.flaggedCount ? "var(--jm-warn)" : "var(--jm-ok)") : "var(--jm-bad)" }}>
                       <AlertTriangle size={13} /> Invoice {rm.invoiceNumber} — {rm.invoiceFound ? (rm.flaggedCount ? `${rm.flaggedCount} discrepanc${rm.flaggedCount === 1 ? "y" : "ies"} vs Invoice Master` : "matches Invoice Master, no discrepancies") : "not found in Invoice Master"}
                     </div>
                     {!api.nativePurchasesEnabled && rm.invoiceFound && rm.lines.some((l) => l.onInvoice && l.flagged && Math.abs(l.priceDiff || 0) > 0.001 && l.invoiceUnitCost > 0) && (
@@ -263,13 +263,13 @@ export function PurchaseOrdersTab({ rid, showToast, onInventoryChange, focusOrde
                           <thead><tr><th>Item</th><th>Received</th><th>Invoice Qty</th><th>PO Cost</th><th>Invoice Cost</th><th>Δ</th></tr></thead>
                           <tbody>
                             {rm.lines.map((l) => (
-                              <tr key={l.controlNumber} style={l.flagged ? { background: "rgba(245,158,11,0.06)" } : {}}>
+                              <tr key={l.controlNumber} style={l.flagged ? { background: "var(--jm-warn-soft)" } : {}}>
                                 <td className="text-slate-200"><span className="font-bold" style={{ color: "var(--jm-accent)" }}>{l.controlNumber}</span> {l.name}</td>
                                 <td className="num">{num(l.receivedQty, 1)}</td>
                                 <td className="num">{l.onInvoice ? num(l.invoiceQty, 1) : "—"}</td>
                                 <td className="num">{fmtMoney(l.poUnitCost)}</td>
                                 <td className="num">{l.onInvoice ? fmtMoney(l.invoiceUnitCost) : "—"}</td>
-                                <td className="num" style={{ color: l.flagged ? "#F59E0B" : "#10B981" }}>
+                                <td className="num" style={{ color: l.flagged ? "var(--jm-warn)" : "var(--jm-ok)" }}>
                                   {!l.onInvoice ? "not on invoice" : (l.flagged ? [l.qtyDiff ? `qty ${l.qtyDiff > 0 ? "+" : ""}${num(l.qtyDiff, 1)}` : "", l.priceDiff ? `price ${l.priceDiff > 0 ? "+" : ""}${fmtMoney(l.priceDiff)}` : ""].filter(Boolean).join(", ") : "ok")}
                                 </td>
                               </tr>

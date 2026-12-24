@@ -5,9 +5,9 @@ import { todayISO, fmtDate } from "../lib/calc";
 import * as api from "../lib/api";
 
 const PLANNED = [
-  { icon: ClipboardCheck, title: "Checklists & Compliance", desc: "Opening/closing checklists, temp logs, and food-safety compliance sign-offs.", accent: "#10B981" },
-  { icon: GraduationCap, title: "Training", desc: "Role-based training modules with completion tracking for every station.", accent: "#3B82F6" },
-  { icon: BookMarked, title: "SOP Library", desc: "Searchable standard operating procedures linked to recipes and prep lists.", accent: "#EAB308" },
+  { icon: ClipboardCheck, title: "Checklists & Compliance", desc: "Opening/closing checklists, temp logs, and food-safety compliance sign-offs.", accent: "var(--jm-ok)" },
+  { icon: GraduationCap, title: "Training", desc: "Role-based training modules with completion tracking for every station.", accent: "var(--jm-count)" },
+  { icon: BookMarked, title: "SOP Library", desc: "Searchable standard operating procedures linked to recipes and prep lists.", accent: "var(--jm-warn)" },
 ];
 
 const RECURRENCE_OPTIONS = [
@@ -138,13 +138,13 @@ export function SchedulingTab({ rid, showToast }) {
             {tasks.map((t) => (
               <div key={t.id} className={`${cardCls} p-3 flex items-center justify-between gap-3`} data-testid={`assigned-task-${t.id}`}>
                 <div className="flex items-center gap-2 flex-1">
-                  {t.taskType === "count" ? <ClipboardList size={15} className="text-blue-400" /> : <ChefHat size={15} className="text-[#F97316]" />}
+                  {t.taskType === "count" ? <ClipboardList size={15} className="text-blue-400" /> : <ChefHat size={15} className="text-[var(--jm-brand)]" />}
                   <div>
                     <div className="font-bold text-slate-100 text-sm">{t.title}</div>
                     <div className="text-xs text-slate-500">Due {fmtDate(t.dueDate)}{t.assignedTo ? ` · ${t.assignedTo}` : ""}</div>
                   </div>
                 </div>
-                <Pill color={t.status === "done" ? "#10B981" : "#94A3B8"} bg={t.status === "done" ? "rgba(16,185,129,0.12)" : "rgba(148,163,184,0.12)"}>
+                <Pill color={t.status === "done" ? "var(--jm-ok)" : "var(--jm-mid)"} bg={t.status === "done" ? "var(--jm-ok-soft)" : "var(--jm-mid-soft)"}>
                   {retired ? `Historical: ${t.status}` : t.status === "done" ? "Done" : "Pending"}
                 </Pill>
                 {!retired && <button className={btnDanger} disabled={busy || loading} onClick={() => remove(t.id)} data-testid={`delete-assigned-task-${t.id}`}><Trash2 size={12} /></button>}
@@ -158,9 +158,9 @@ export function SchedulingTab({ rid, showToast }) {
         Shift scheduling, checklists/compliance, training, and SOPs are next in the roadmap and will plug into this same per-location workspace.
       </div>
       <div className="grid gap-4" style={{ gridTemplateColumns: "repeat(auto-fit,minmax(260px,1fr))" }}>
-        <div className={`${cardCls} p-5`} data-testid="planned-shift-scheduling" style={{ borderTopWidth: 2, borderTopColor: "#F97316" }}>
-          <div className="w-9 h-9 rounded-lg flex items-center justify-center mb-3" style={{ background: "#F9731622" }}>
-            <CalendarClock size={18} style={{ color: "#F97316" }} />
+        <div className={`${cardCls} p-5`} data-testid="planned-shift-scheduling" style={{ borderTopWidth: 2, borderTopColor: "var(--jm-brand)" }}>
+          <div className="w-9 h-9 rounded-lg flex items-center justify-center mb-3" style={{ background: "var(--jm-brand-soft)" }}>
+            <CalendarClock size={18} style={{ color: "var(--jm-brand)" }} />
           </div>
           <div className="font-display font-bold text-slate-100 mb-1">Shift Scheduling</div>
           <div className="text-xs text-slate-400 leading-relaxed">Weekly shift planner per location with labor-cost % tracked against projected sales.</div>
@@ -170,7 +170,7 @@ export function SchedulingTab({ rid, showToast }) {
           const Icon = p.icon;
           return (
             <div key={p.title} className={`${cardCls} p-5`} data-testid={`planned-${p.title.toLowerCase().replace(/[^a-z]+/g, "-")}`} style={{ borderTopWidth: 2, borderTopColor: p.accent }}>
-              <div className="w-9 h-9 rounded-lg flex items-center justify-center mb-3" style={{ background: `${p.accent}22` }}>
+              <div className="w-9 h-9 rounded-lg flex items-center justify-center mb-3" style={{ background: "var(--jm-mid-soft)" }}>
                 <Icon size={18} style={{ color: p.accent }} />
               </div>
               <div className="font-display font-bold text-slate-100 mb-1">{p.title}</div>

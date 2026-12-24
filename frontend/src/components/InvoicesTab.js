@@ -300,9 +300,9 @@ function LegacyInvoicesTab({ items, persistItems, purchases, persistPurchases, s
           {autoGroups.length > 0 && (
             <>
               <div className="flex gap-4 mb-1 flex-wrap">
-                <Pill color="#10B981" bg="rgba(16,185,129,0.12)">{autoMatchedCount} ready to import</Pill>
-                {autoUnresolvedCount > 0 && <Pill color="#EF4444" bg="rgba(239,68,68,0.12)">{autoUnresolvedCount} need review</Pill>}
-                <Pill color="#94A3B8" bg="#1E293B">{autoGroups.length} invoice{autoGroups.length !== 1 ? "s" : ""}</Pill>
+                <Pill color="var(--jm-ok)" bg="var(--jm-ok-soft)">{autoMatchedCount} ready to import</Pill>
+                {autoUnresolvedCount > 0 && <Pill color="var(--jm-bad)" bg="var(--jm-bad-soft)">{autoUnresolvedCount} need review</Pill>}
+                <Pill color="var(--jm-mid)" bg="var(--jm-surface-3)">{autoGroups.length} invoice{autoGroups.length !== 1 ? "s" : ""}</Pill>
               </div>
               <div className="text-xs text-slate-500 mb-3.5">Green rows matched automatically (by vendor SKU or exact name). Amber rows are best-guess suggestions — pick the right item or choose "Skip" for anything genuinely new. Nothing imports until you click the button below.</div>
               {autoGroups.map((g) => {
@@ -310,7 +310,7 @@ function LegacyInvoicesTab({ items, persistItems, purchases, persistPurchases, s
                 return (
                   <div key={`${g.vendor}|${g.invoiceNumber}`} className="mb-4 border border-jm-line rounded-lg overflow-hidden">
                     <div className="bg-jm-surface-2 px-3 py-2 text-[13px] font-bold flex justify-between" style={{ color: "var(--jm-accent)" }}>
-                      <span>{g.vendor} — Invoice {g.invoiceNumber} — {fmtDate(g.invoiceDate)} {duplicateAutoGroups.has(`${g.vendor}|${g.invoiceNumber}`) && <Pill color="#EF4444" bg="rgba(239,68,68,0.12)">Already imported — skipped</Pill>}</span>
+                      <span>{g.vendor} — Invoice {g.invoiceNumber} — {fmtDate(g.invoiceDate)} {duplicateAutoGroups.has(`${g.vendor}|${g.invoiceNumber}`) && <Pill color="var(--jm-bad)" bg="var(--jm-bad-soft)">Already imported — skipped</Pill>}</span>
                       <span className="num">{fmtMoney(total)}</span>
                     </div>
                     <table className="ops-table">
@@ -318,7 +318,7 @@ function LegacyInvoicesTab({ items, persistItems, purchases, persistPurchases, s
                       <tbody>
                         {g.rows.map((r) => {
                           const resolved = effectiveItemFor(r);
-                          const rowBg = resolved.source === "sku" || resolved.source === "name" ? "transparent" : resolved.source === "suggested" || resolved.source === "manual" ? "rgba(245,158,11,0.06)" : "rgba(239,68,68,0.08)";
+                          const rowBg = resolved.source === "sku" || resolved.source === "name" ? "transparent" : resolved.source === "suggested" || resolved.source === "manual" ? "var(--jm-warn-soft)" : "var(--jm-bad-soft)";
                           return (
                             <tr key={r.idx} style={{ background: rowBg }}>
                               <td>{r.description}</td>
@@ -419,7 +419,7 @@ function LegacyInvoicesTab({ items, persistItems, purchases, persistPurchases, s
                     <thead><tr><th>CSV Value</th><th>Matched Item</th><th>Qty</th><th>Unit Cost</th></tr></thead>
                     <tbody>
                       {csvPreview.slice(0, 50).map((r, i) => (
-                        <tr key={i} style={{ background: r.match ? "transparent" : "rgba(239,68,68,0.08)" }}>
+                        <tr key={i} style={{ background: r.match ? "transparent" : "var(--jm-bad-soft)" }}>
                           <td>{r.raw}</td>
                           <td>{r.match ? `${r.match.controlNumber} — ${r.match.name}` : <span className="text-red-400">No match — will be skipped</span>}</td>
                           <td className="num">{r.qty}</td><td className="num">{fmtMoney(r.unitCost)}</td>

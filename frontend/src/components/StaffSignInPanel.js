@@ -71,11 +71,11 @@ export function StaffSignInPanel({ rid, showToast, rosterKey }) {
           {staff.map((m) => (
             <div key={m.staff_member_id} className={`${cardCls} p-3 flex items-center gap-3 flex-wrap`} data-testid={`staff-sign-in-${m.staff_member_id}`}>
               <div className="font-bold text-slate-100 text-sm flex-1 min-w-[140px]">{m.name}</div>
-              {!m.has_pin ? <Pill color="#F59E0B" bg="rgba(245,158,11,0.12)">No PIN</Pill>
-                : m.temporary_pin ? <Pill color="#38BDF8" bg="rgba(56,189,248,0.12)">First PIN issued</Pill>
-                : <Pill color="#22C55E" bg="rgba(34,197,94,0.12)">PIN set</Pill>}
-              {m.locked_until && <Pill color="#F87171" bg="rgba(248,113,113,0.12)">Locked until {new Date(m.locked_until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</Pill>}
-              {m.signed_in && <Pill color="#22C55E" bg="rgba(34,197,94,0.12)">Signed in</Pill>}
+              {!m.has_pin ? <Pill color="var(--jm-warn)" bg="var(--jm-warn-soft)">No PIN</Pill>
+                : m.temporary_pin ? <Pill color="var(--jm-info)" bg="var(--jm-info-soft)">First PIN issued</Pill>
+                : <Pill color="var(--jm-ok)" bg="var(--jm-ok-soft)">PIN set</Pill>}
+              {m.locked_until && <Pill color="var(--jm-bad)" bg="var(--jm-bad-soft)">Locked until {new Date(m.locked_until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</Pill>}
+              {m.signed_in && <Pill color="var(--jm-ok)" bg="var(--jm-ok-soft)">Signed in</Pill>}
               <span className="text-xs text-slate-500">Last sign-in: {when(m.last_signed_in_at)}</span>
               {m.locked_until && canUnlock && <button className={btnGhost} disabled={busy} onClick={() => unlock(m)} data-testid={`staff-unlock-${m.staff_member_id}`}><Unlock size={13} /> Unlock</button>}
               {canIssue && (issuing?.id === m.staff_member_id ? (

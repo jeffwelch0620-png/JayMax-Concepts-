@@ -16,6 +16,9 @@ from purchase_api import serial
 
 # The order of the one nightly walkthrough (frontend lib/prepTracks.js walkthroughFlows): Bulk first.
 FLOWS = ('bulk', 'daily', 'salad')
+# Not on the walk yet (Jeff 2026-12-23: Salad Bar waits for its item list and storage areas), so a night without its
+# count isn't missing one. Empty this together with NOT_COUNTED_YET in frontend lib/prepTracks.js.
+NOT_COUNTED_YET = ('salad',)
 NAME_COLUMNS = ('display_name', 'full_name', 'name')
 
 
@@ -54,8 +57,16 @@ async def names(conn, store, actors):
 
 
 async def scope(conn, store):
-    """How many of the store's prepared items are planned on each flow; None when prep planning is not set up."""
+    """How many of the store's prepared items are planned on each flow; None when prep planning is not set up.
+    Once counting by flow is set up these are the items each flow's count covers (prep_observations.tracks),
+    so a flow left with only retired items that were counted down to 0 asks for no count."""
     if not await conn.fetchval("SELECT to_regclass('prep_inventory.planning_versions') IS NOT NULL"): return None
+    import prep_observations  # it builds on more of the app than this read-only status needs at import time
+    by_flow = await prep_observations.tracks(conn, store)
+    if by_flow is not None:
+        out = {}
+        for track in by_flow.values(): out[track] = out.get(track, 0) + 1
+        return out
     rows = await conn.fetch('''SELECT t.track, count(*) AS n FROM prep_inventory.products p CROSS JOIN LATERAL (SELECT v.track FROM prep_inventory.planning_versions v
         WHERE v.product_id=p.id ORDER BY v.revision DESC LIMIT 1) t WHERE p.store_id=$1 GROUP BY t.track''', store)
     return {r['track']: r['n'] for r in rows}
@@ -68,6 +79,7 @@ async def read(conn, store, night):
     out = []
     for flow in flows(store):
         row = next((r for r in rows if r['track'] in (None, flow)), None)
+        if row is None and flow in NOT_COUNTED_YET: continue
         count = row and {'event_id': row['id'], 'performed_at': row['performed_at'], 'recorded_at': row['recorded_at'], 'whole_store': row['track'] is None,
                          'lines': row['lines'], 'corrected': row['revision'] > 1, 'counted_by': who[str(row['recorded_by'])],
                          # Items the closer marked "can't count", with the reason (prep_observations.NotCounted); none on older counts.

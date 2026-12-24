@@ -42,11 +42,15 @@
   --jm-saved: #FFFFFF;
   --jm-warn-soft: rgba(245,158,11,0.12);
   --jm-accent-soft: rgba(249,115,22,0.12);
+  --jm-mid: #94A3B8;            /* slate-400: quiet labels and pills */
+  --jm-mid-soft: rgba(148,163,184,0.12);
+  --jm-info-soft: rgba(56,189,248,0.12);
+  --jm-line-soft: #22304A;      /* the thin rows inside tables */
 }
 
 /*
  * Light look for the store screens (Jeff 2026-12-21), only inside an element marked
- * data-jm-theme="light" (lib/newScreens.js decides when). Back-office tabs stay on :root above.
+ * data-jm-theme="light" (lib/newScreens.js decides when). Since 2026-12-22 that is every page of the new look.
  * Text pairs are held to 4.5:1 and box edges to 3:1 by theme/tokens.test.js.
  */
 [data-jm-theme="light"] {
@@ -86,6 +90,10 @@
   --jm-saved: var(--jm-ink-strong);
   --jm-warn-soft: #FBF0DC;
   --jm-accent-soft: #E9F2FF;
+  --jm-mid: #5A6B83;
+  --jm-mid-soft: #EDF3FB;
+  --jm-info-soft: #E9F2FF;
+  --jm-line-soft: #DCE5F1;
   /* the plain `border` class reads this one (index.css) */
   --border: 214 43% 90%;
 }
@@ -93,15 +101,22 @@
 [data-jm-theme="light"][data-jm-store="rudds"] { --jm-accent: var(--jm-store-rudds); --jm-accent-soft: #F8EBDF; }
 [data-jm-theme="light"][data-jm-store="papa_leonis"] { --jm-accent: var(--jm-store-papa); --jm-accent-soft: #F0EADF; }
 
-/* The employee screens still use Tailwind's fixed slate, amber, green and red text, picked for a dark
-   page. Inside the light look those read the tokens instead, so every screen under it (Daily prep and
-   Salad Bar too) stays readable. theme/tokens.test.js fails when a screen uses one that isn't here. */
-[data-jm-theme="light"] :is(.text-slate-100, .hover\:text-white:hover) { color: var(--jm-ink-strong); }
+/* Most screens still use Tailwind's fixed slate, amber, green and red text, picked for a dark page.
+   Inside the light look those read the tokens instead, so every screen under it stays readable.
+   theme/tokens.test.js fails when a screen uses one that isn't here. */
+[data-jm-theme="light"] :is(.text-slate-100, .hover\:text-white:hover, .hover\:text-slate-300:hover) { color: var(--jm-ink-strong); }
 [data-jm-theme="light"] :is(.text-slate-200, .text-slate-300) { color: var(--jm-ink); }
+[data-jm-theme="light"] .file\:text-slate-200::file-selector-button { color: var(--jm-ink); }
 [data-jm-theme="light"] .text-slate-400 { color: var(--jm-ink-2); }
-[data-jm-theme="light"] .text-slate-500 { color: var(--jm-ink-3); }
+[data-jm-theme="light"] :is(.text-slate-500, .text-slate-600) { color: var(--jm-ink-3); }
 [data-jm-theme="light"] .placeholder\:text-slate-600::placeholder { color: var(--jm-ink-3); }
-[data-jm-theme="light"] :is(.text-amber-200, .text-amber-300, .text-amber-400) { color: var(--jm-warn); }
-[data-jm-theme="light"] :is(.text-emerald-400, .text-green-400) { color: var(--jm-ok); }
-[data-jm-theme="light"] .text-red-400 { color: var(--jm-bad); }
+[data-jm-theme="light"] :is(.text-amber-200, .text-amber-300, .text-amber-400, .text-orange-300) { color: var(--jm-warn); }
+[data-jm-theme="light"] :is(.text-emerald-200, .text-emerald-300, .text-emerald-400, .text-green-400) { color: var(--jm-ok); }
+[data-jm-theme="light"] :is(.text-blue-300, .text-blue-400) { color: var(--jm-info); }
+[data-jm-theme="light"] :is(.text-red-300, .text-red-400, .hover\:text-red-300:hover, .hover\:text-red-400:hover) { color: var(--jm-bad); }
 [data-jm-theme="light"] .border-slate-700 { border-color: var(--jm-line-strong); }
+
+/* The page behind the new look, for the edges a screen doesn't cover (pulling past the top on a phone). */
+body:has([data-jm-page="light"]) { background: #F6F9FE; }
+:root:has([data-jm-page="light"])::-webkit-scrollbar-track, [data-jm-theme="light"] ::-webkit-scrollbar-track { background: #EDF3FB; }
+:root:has([data-jm-page="light"])::-webkit-scrollbar-thumb, [data-jm-theme="light"] ::-webkit-scrollbar-thumb { background: #7F90A8; }

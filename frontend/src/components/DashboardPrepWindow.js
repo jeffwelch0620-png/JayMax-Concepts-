@@ -40,11 +40,11 @@ function listCostSummary(list, items, recipes) {
 function taskProgress(task, released) {
   const planned = Number(task.batchesPlanned) || 0;
   const done = Number(task.batchesDone) || 0;
-  if (planned <= 0) return { label: "Not needed", done: true, color: "#94A3B8", bg: "#1E293B" };
-  if (done >= planned) return { label: "Complete", done: true, color: "#10B981", bg: "rgba(16,185,129,0.12)" };
-  if (done > 0) return { label: "In progress", done: false, color: "#F59E0B", bg: "rgba(245,158,11,0.12)" };
-  if (!released) return { label: "Awaiting release", done: false, color: "#94A3B8", bg: "#1E293B" };
-  return { label: "Not started", done: false, color: "#94A3B8", bg: "#1E293B" };
+  if (planned <= 0) return { label: "Not needed", done: true, color: "var(--jm-mid)", bg: "var(--jm-surface-3)" };
+  if (done >= planned) return { label: "Complete", done: true, color: "var(--jm-ok)", bg: "var(--jm-ok-soft)" };
+  if (done > 0) return { label: "In progress", done: false, color: "var(--jm-warn)", bg: "var(--jm-warn-soft)" };
+  if (!released) return { label: "Awaiting release", done: false, color: "var(--jm-mid)", bg: "var(--jm-surface-3)" };
+  return { label: "Not started", done: false, color: "var(--jm-mid)", bg: "var(--jm-surface-3)" };
 }
 
 export function DashboardPrepWindow({ rid, items, dishes }) {
@@ -124,10 +124,10 @@ export function DashboardPrepWindow({ rid, items, dishes }) {
         </div>
         {selectedList && (
           <div className="flex gap-2 items-center">
-            <Pill color={selectedList.status === "released" ? "#10B981" : "#F59E0B"} bg={selectedList.status === "released" ? "rgba(16,185,129,0.12)" : "rgba(245,158,11,0.12)"}>
+            <Pill color={selectedList.status === "released" ? "var(--jm-ok)" : "var(--jm-warn)"} bg={selectedList.status === "released" ? "var(--jm-ok-soft)" : "var(--jm-warn-soft)"}>
               {selectedList.status === "released" ? "Released" : "Draft"}
             </Pill>
-            <Pill color="#94A3B8" bg="#1E293B">{completedCount}/{tasks.length} complete</Pill>
+            <Pill color="var(--jm-mid)" bg="var(--jm-surface-3)">{completedCount}/{tasks.length} complete</Pill>
           </div>
         )}
       </div>

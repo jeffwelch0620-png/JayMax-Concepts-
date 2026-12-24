@@ -82,3 +82,11 @@ test("a cook keeps their shift without the nightly count", async () => {
   expect(q("staff-view-night")).toBeNull();
   expect(q("night-count")).toBeNull();
 });
+
+test("the delivery receipts notice is off the nightly count, and on the other staff screens", async () => {
+  api.nativePurchasesEnabled = true;
+  try {
+    resume("night_manager"); await render(); expect(q("night-count")).not.toBeNull(); expect(q("staff-purchase-handoff")).toBeNull();
+    await act(async () => q("staff-view-tasks").click()); expect(q("staff-purchase-handoff")).not.toBeNull();
+  } finally { api.nativePurchasesEnabled = false; }
+});

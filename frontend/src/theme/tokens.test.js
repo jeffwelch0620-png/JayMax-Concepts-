@@ -30,7 +30,7 @@ const contrast = (look, a, b) => {
 };
 
 const PAGE = ["--jm-bg", "--jm-surface", "--jm-surface-2", "--jm-surface-3", "--jm-field"];
-const TEXT = ["--jm-ink-strong", "--jm-ink", "--jm-ink-2", "--jm-ink-3", "--jm-ok", "--jm-warn", "--jm-bad", "--jm-info", "--jm-accent", "--jm-brand", "--jm-shift", "--jm-saved"];
+const TEXT = ["--jm-ink-strong", "--jm-ink", "--jm-ink-2", "--jm-ink-3", "--jm-ok", "--jm-warn", "--jm-bad", "--jm-info", "--jm-accent", "--jm-brand", "--jm-shift", "--jm-saved", "--jm-mid"];
 
 test("every text colour in the light look reads on every page colour, for each store", () => {
   const weak = [];
@@ -38,7 +38,7 @@ test("every text colour in the light look reads on every page colour, for each s
     for (const text of TEXT) for (const page of PAGE) if (contrast(look, text, page) < 4.5) weak.push(`${store}: ${text} on ${page}`);
     for (const fill of ["--jm-accent", "--jm-brand", "--jm-shift"]) if (contrast(look, "--jm-on-accent", fill) < 4.5) weak.push(`${store}: button text on ${fill}`);
     for (const [text, soft] of [["--jm-ok", "--jm-ok-soft"], ["--jm-bad-ink", "--jm-bad-soft"], ["--jm-count", "--jm-count-soft"], ["--jm-brand", "--jm-brand-soft"],
-      ["--jm-warn", "--jm-warn-soft"], ["--jm-ink-strong", "--jm-accent-soft"], ["--jm-ink-2", "--jm-accent-soft"]])
+      ["--jm-warn", "--jm-warn-soft"], ["--jm-ink-strong", "--jm-accent-soft"], ["--jm-ink-2", "--jm-accent-soft"], ["--jm-info", "--jm-info-soft"], ["--jm-mid", "--jm-mid-soft"], ["--jm-accent", "--jm-brand-soft"]])
       if (contrast(look, text, soft) < 4.5) weak.push(`${store}: ${text} on ${soft}`);
     for (const box of ["--jm-surface", "--jm-field"]) if (contrast(look, "--jm-line-strong", box) < 3) weak.push(`${store}: box edge on ${box}`);
   }
@@ -50,7 +50,7 @@ test("the light look sets every colour the dark one has, and leaves the dark one
   expect(block(":root")).toMatchObject({ "--jm-bg": "#0B0F17", "--jm-surface": "#161F30", "--jm-ink": "#F1F5F9", "--jm-accent": "#F97316" });
 });
 
-test("no employee screen uses a fixed pale text colour the light look doesn't replace", () => {
+test("no screen uses a fixed pale text colour the light look doesn't replace", () => {
   const files = new Set();
   const walk = file => {
     if (files.has(file)) return;
@@ -61,8 +61,8 @@ test("no employee screen uses a fixed pale text colour the light look doesn't re
       if (found) walk(found);
     }
   };
-  walk(path.join(src, "components", "StaffSheet.js"));
-  expect(files.size).toBeGreaterThan(10);
+  walk(path.join(src, "App.js"));   // every page is light in the new look (Jeff 2026-12-22), the staff screens with them
+  expect(files.size).toBeGreaterThan(60);
   const used = new Set([...files].flatMap(f => [...fs.readFileSync(f, "utf8")
     .matchAll(/(?<![\w:-])((?:[a-z-]+:)*text-(?:slate|gray|zinc|amber|yellow|orange|emerald|green|red|rose|sky|blue)-(?:[1-5]00|600))(?![\w/])/g)].map(m => m[1])));
   const light = css.slice(css.indexOf(LIGHT));

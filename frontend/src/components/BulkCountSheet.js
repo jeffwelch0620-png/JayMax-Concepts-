@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Field, cardCls, inpCls, btnAcc, btnGhost } from "./common";
 import { locationTotal } from "../lib/overviewDecimal";
 import { DEFAULT_TIMEZONE, countStamp, lineUnit, remember, remembered, tabletInput } from "../lib/zoneCount";
-import { COUNT_TIMES, STORE_TITLES, hasUnit, matchSheet, paperLabels, sheetColumn, startUnit } from "../lib/bulkCountSheet";
+import { COUNT_TIMES, STORE_TITLES, hasUnit, isStorage, matchSheet, paperLabels, sheetColumn, startUnit } from "../lib/bulkCountSheet";
 import { RESTORED_NOTICE, countDraft, keptChoice, keptNumbers, keptText, keptUnits, typed } from "../lib/countDraft";
 
 // The nightly Bulk count on a tablet, laid out like the Dec 17 paper sheet (Jeff 2026-12-20):
@@ -37,7 +37,7 @@ export function BulkCountSheet({ code, setup, onPreview, onSave, now, draft: sco
     const own = profilesFor(p), kept = remembered(p.product_id, zone);
     if (!line && own.some(u => u.id === kept)) return kept;
     const column = sheetColumn(zones[zone]?.name);
-    return startUnit(own, column === "line" ? line?.panUnits : column ? line?.bulkUnits : []);
+    return startUnit(own, column === "line" ? line?.panUnits : isStorage(zones[zone]?.name) ? line?.bulkUnits : []);
   };
   const clock = () => now?.() || new Date();
   const [startUnits] = useState(() => Object.fromEntries([...sheetLines.map(l => [l.product, l]), ...others.map(p => [p, null])]
@@ -73,14 +73,16 @@ export function BulkCountSheet({ code, setup, onPreview, onSave, now, draft: sco
   const unitName = id => setup.profiles.find(u => u.id === id)?.source_unit || "";
   const reset = () => { attempt.current = null; setReview(null); };
   function set(id, zone, v) { if (!/^\d*\.?\d*$/.test(v)) return; reset(); setValues(x => ({ ...x, [key(id, zone)]: v })); }
-  function setUnit(id, zone, v) { reset(); if (!lineFor(id)) remember(id, zone, v); if (sheetColumn(zones[zone]?.name) === "backup") setParts(x => ({ ...x, [id]: "0" })); setUnits(x => ({ ...x, [key(id, zone)]: v })); }
+  function setUnit(id, zone, v) { reset(); if (!lineFor(id)) remember(id, zone, v); if (backups(id)[0] === zone) setParts(x => ({ ...x, [id]: "0" })); setUnits(x => ({ ...x, [key(id, zone)]: v })); }
   const counted = products.filter(p => where(p.product_id).length);
   const missing = products.filter(p => !where(p.product_id).length);
   const notSetUp = sections.flatMap(s => s.items.filter(i => !i.product));
   // The backup zone holds the full containers plus the part of the opened one. The part is a fraction
   // of the paper's container, so it is offered only while backup is counted in that container; in any
   // other unit (pounds, say) the closer enters the whole measured amount.
-  const partial = (p, zone, line) => !!line?.partial && sheetColumn(zones[zone]?.name) === "backup"
+  // An item kept in two backup areas still has one opened container, so its part is on the first of them only.
+  const backups = id => where(id).filter(z => sheetColumn(zones[z]?.name) === "backup");
+  const partial = (p, zone, line) => !!line?.partial && backups(p.product_id)[0] === zone
     && hasUnit(setup.profiles.filter(u => u.id === unit(p.product_id, zone)), line.bulkUnits);
   const amount = (p, zone, line) => partial(p, zone, line) && parts[p.product_id] && parts[p.product_id] !== "0"
     ? locationTotal([value(p.product_id, zone), parts[p.product_id]]) : value(p.product_id, zone);
@@ -125,9 +127,9 @@ export function BulkCountSheet({ code, setup, onPreview, onSave, now, draft: sco
     {profilesFor(p).length > 1 ? <select aria-label={`Unit ${p.name} ${label}`} className={tabletInput} value={unit(p.product_id, zone)} onChange={e => setUnit(p.product_id, zone, e.target.value)}>
       {profilesFor(p).map(u => <option key={u.id} value={u.id}>{u.source_unit}</option>)}</select> : <span className="text-base pb-3">{unitName(unit(p.product_id, zone)) || "No verified count unit"}</span>}
   </div>;
-  const zoneLabel = (z, line, many) => { const c = sheetColumn(zones[z]?.name), name = zones[z]?.name || z;
+  const zoneLabel = (z, line, many, twoBackups) => { const c = sheetColumn(zones[z]?.name), name = zones[z]?.name || z;
     if (line?.pieces) return many ? `Pieces, ${name}` : "Pieces";
-    return c === "backup" ? "Bulk backup" : c === "line" ? "On the line" : name; };
+    return c === "backup" && !twoBackups ? "Bulk backup" : c === "line" ? "On the line" : name; };
 
   return <section className={`${cardCls} p-4 space-y-4`} aria-label="Bulk prep count">
     <div className="flex flex-wrap gap-2 items-center justify-between bg-jm-surface-3 rounded-lg px-4 py-3">
@@ -152,7 +154,7 @@ export function BulkCountSheet({ code, setup, onPreview, onSave, now, draft: sco
               <p className="text-xs text-slate-400">{[i.bulk && `Bulk: ${i.bulk}`, `Line: ${i.pan}${i.panNote ? ` (${i.panNote})` : ""}`].filter(Boolean).join(" · ")}</p></div>
             {paperLabels(i, profilesFor(p)).changed && <p className="text-sm text-slate-300">The app has no {[i.bulk && !hasUnit(profilesFor(p), i.bulkUnits) && i.bulkUnits[0], !hasUnit(profilesFor(p), i.panUnits) && i.panUnits[0]].filter(Boolean).join(" or ")} size for this item yet, so count it in the unit shown. The paper backup asks for the same unit.</p>}
             <div className="flex flex-wrap gap-4 items-end">
-              {places.map(z => <div key={z} className="flex gap-2 items-end">{box(p, z, zoneLabel(z, i, places.length > 1))}
+              {places.map(z => <div key={z} className="flex gap-2 items-end">{box(p, z, zoneLabel(z, i, places.length > 1, backups(p.product_id).length > 1))}
                 {partial(p, z, i) && <div role="radiogroup" aria-label={`Partial bulk ${i.name}`} className="flex gap-1 pb-1">
                   {PARTS.map(([v, l]) => <button type="button" key={v} role="radio" aria-checked={(parts[p.product_id] || "0") === v} aria-label={`Partial ${l} ${i.name}`}
                     className={`${(parts[p.product_id] || "0") === v ? btnAcc : btnGhost} min-w-11 text-lg`} onClick={() => { reset(); setParts(x => ({ ...x, [p.product_id]: v })); }}>{l}</button>)}</div>}

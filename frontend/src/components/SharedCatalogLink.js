@@ -44,7 +44,7 @@ export function SharedCatalogLink({ restaurantId, drafts, onLinked, showToast })
       <select aria-label="Shared purchased product" className={inpCls} value={form.item} disabled={busy || uncertain || !data} onChange={e => { change("item",e.target.value); change("suppliers",[]); }}>
         <option value="">Choose by product identity and supplier SKU</option>{data?.products.map(p => <option key={p.item_code} value={p.item_code}>{p.name} · {p.item_code}{p.linked ? " · already linked here" : ""}</option>)}
       </select>
-      {chosen && <div><p>Catalog unit reference: {chosen.base_unit}. Review physical units at this location before counting. {chosen.linked && "This product is already registered here; use Item Setup to edit location settings."}</p>
+      {chosen && <div><p>Catalog unit reference: {chosen.base_unit}. Review physical units at this location before counting. {chosen.linked && "This product is already registered here; open it from the item list to change it here."}</p>
         {chosen.supplier_products.map(s => <label className="block" key={s.id}><input aria-label={`Link supplier ${s.id}`} type="checkbox" checked={form.suppliers.includes(s.id)} disabled={busy || uncertain || chosen.linked} onChange={e => change("suppliers",e.target.checked ? [...form.suppliers,s.id] : form.suppliers.filter(id => id !== s.id))} /> {s.vendor_name} · {s.vendor_sku} · {s.vendor_description || "Description unavailable"} · {s.purchase_unit}</label>)}
       </div>}
       {[['control','Location control number','Linked product control number'],['area','Storage area','Linked product storage area'],['countUnit','Physical count unit','Linked product count unit'],['factor','Base units per count unit','Linked product physical factor']].map(([key,label,aria]) => <label className="block" key={key}>{label}<input aria-label={aria} className={inpCls} value={form[key]} disabled={busy || uncertain} onChange={e => change(key,e.target.value)} /></label>)}
@@ -52,6 +52,6 @@ export function SharedCatalogLink({ restaurantId, drafts, onLinked, showToast })
       <button className={btnAcc} disabled={blocked}>Link product to this location</button>
     </form>
     {error && <p role="alert">{error}</p>}
-    {uncertain && <p>The save outcome is uncertain. Refresh shared products and check Item Setup before attempting another link. Your entry is retained.</p>}
+    {uncertain && <p>The save outcome is uncertain. Refresh shared products and check the item list before attempting another link. Your entry is retained.</p>}
   </section>;
 }

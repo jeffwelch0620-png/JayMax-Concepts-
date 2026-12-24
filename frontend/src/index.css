@@ -46,11 +46,13 @@
 .ops-table { width: 100%; border-collapse: collapse; }
 .ops-table th {
   text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em;
-  color: #94A3B8; border-bottom: 1px solid #334155; padding: 8px 10px;
-  background: #1A2438; font-weight: 700; white-space: nowrap;
+  color: var(--jm-mid); border-bottom: 1px solid var(--jm-line-strong); padding: 8px 10px;
+  background: var(--jm-surface-2); font-weight: 700; white-space: nowrap;
 }
-.ops-table td { padding: 9px 10px; border-bottom: 1px solid #22304A; font-size: 13.5px; color: #CBD5E1; }
-.ops-table tbody tr:hover td { background: rgba(148, 163, 184, 0.05); }
+.ops-table td { padding: 9px 10px; border-bottom: 1px solid var(--jm-line-soft); font-size: 13.5px; color: var(--jm-ink-2); }
+.ops-table tbody tr:hover td { background: color-mix(in srgb, var(--jm-mid) 5%, transparent); }
+/* In the new menu's phone layout a wide table scrolls on its own instead of widening the page. */
+@media screen and (max-width: 1023px) { [data-jm-page="light"] .ops-table { display: block; overflow-x: auto; } }
 .ops-table tbody tr { transition: background 0.12s ease; }
 
 ::-webkit-scrollbar { width: 10px; height: 10px; }
@@ -69,6 +71,11 @@
   50% { opacity: 0.4; }
 }
 .pulse-dot { animation: pulse-dot 1.4s ease-in-out infinite; }
+
+/* Forms not rebuilt yet, inside a new page: the same fields and buttons, large enough to press. */
+.jm-big button, .jm-big select, .jm-big input:not([type="checkbox"]):not([type="radio"]) { min-height: 52px; font-size: 16px; }
+.jm-big input[type="checkbox"], .jm-big input[type="radio"] { width: 24px; height: 24px; }
+.jm-big p, .jm-big li, .jm-big label { font-size: 16px; }
 
 @media print {
   body * { visibility: hidden !important; }

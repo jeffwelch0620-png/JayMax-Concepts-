@@ -108,7 +108,7 @@ function EditableAdjustmentsTab({ rid, drafts, items, adjustments, persist, show
                     <tr key={a.id} data-testid={`adj-row-${a.id}`}>
                       <td>{fmtDate(a.date)}</td>
                       <td className="font-semibold text-slate-200">{a.controlNumber} — {item?.name || "Deleted item"}</td>
-                      <td><Pill color={reason.direction === "remove" ? "#EF4444" : "#10B981"} bg={reason.direction === "remove" ? "rgba(239,68,68,0.12)" : "rgba(16,185,129,0.12)"}>{reason.label}</Pill></td>
+                      <td><Pill color={reason.direction === "remove" ? "var(--jm-bad)" : "var(--jm-ok)"} bg={reason.direction === "remove" ? "var(--jm-bad-soft)" : "var(--jm-ok-soft)"}>{reason.label}</Pill></td>
                       <td className="num">{reason.direction === "add" ? "+" : "−"}{num(a.qty, 2)} {a.qtyBasis === "portion" ? `${item?.portionSize || ""} ${item?.portionUOM || "portion"} portions` : (item?.purchaseUnit || "units")}</td>
                       <td className="num">{fmtPlanningCost(adjustmentValue(a, item))}</td>
                       <td>{a.note || "—"}</td>

@@ -21,7 +21,8 @@ module.exports = {
           field: 'var(--jm-field)', line: 'var(--jm-line)', 'line-strong': 'var(--jm-line-strong)',
           'ink-strong': 'var(--jm-ink-strong)', ink: 'var(--jm-ink)', 'ink-2': 'var(--jm-ink-2)', 'ink-3': 'var(--jm-ink-3)',
           'on-accent': 'var(--jm-on-accent)', accent: 'var(--jm-accent)',
-          ok: 'var(--jm-ok)', warn: 'var(--jm-warn)', bad: 'var(--jm-bad)', info: 'var(--jm-info)'
+          ok: 'var(--jm-ok)', warn: 'var(--jm-warn)', bad: 'var(--jm-bad)', info: 'var(--jm-info)',
+          'ok-soft': 'var(--jm-ok-soft)', 'warn-soft': 'var(--jm-warn-soft)', 'bad-soft': 'var(--jm-bad-soft)', 'accent-soft': 'var(--jm-accent-soft)'
         },
         background: 'hsl(var(--background))',
         foreground: 'hsl(var(--foreground))',

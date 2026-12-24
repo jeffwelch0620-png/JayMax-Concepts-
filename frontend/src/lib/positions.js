@@ -10,7 +10,7 @@ export const POSITIONS = [
   { code: "BPM", label: "Prep Manager (Bulk and Daily, both stores)", role: "manager", group: "Managers" },
   { code: "SL-BOH", label: "BOH Shift Leader", role: "manager", group: "Shift leaders" },
   { code: "SL-FOH", label: "FOH Shift Leader", role: "manager", group: "Shift leaders" },
-  { code: "BPC", label: "Bulk Prep Cook (both stores)", role: "staff", group: "Team" },
+  { code: "BPC", label: "Bulk Prep Cook", role: "staff", group: "Team" },
   { code: "LC-GRL", label: "Grill Cook", role: "staff", group: "Team" },
   { code: "LC-PZA", label: "Pizza Cook", role: "staff", group: "Team" },
   { code: "LC-APZ", label: "Assistant Pizza Cook", role: "staff", group: "Team" },
@@ -28,6 +28,23 @@ export const POSITIONS = [
 ];
 export const positionLabel = code => POSITIONS.find(p => p.code === code)?.label || code;
 export const positionRole = code => POSITIONS.find(p => p.code === code)?.role;
+// Preparing more or less than par for a day (positions.py par_exception). The server checks it again.
+export const canChangePar = user => user?.role === "owner" || ["OPS", "GM", "BPM"].includes(user?.position);
+// Putting people on stations (positions.py accept_staff_work) and picking the station that makes an item
+// (edit_staff_work). A manager login with no position keeps what managers could do before positions.
+const lead = extra => user => user?.role === "owner" || (user?.role === "manager" && (!user.position || ["OPS", "GM", "KM", "BPM", ...extra].includes(user.position)));
+export const canMovePeople = lead(["SL-BOH"]);
+export const canSetStations = lead([]);
+// Unlocking someone after too many wrong PINs (positions.py unlock_pins). Shift leaders can't.
+export const canUnlockStaff = lead(["FOHM"]);
+// Making, sending for approval and placing orders (positions.py create_orders), and saying yes to someone else's
+// (approve_orders). Shift leaders and the Prep Manager do neither. The server checks both again.
+const orders = codes => user => user?.role === "owner" || (user?.role === "manager" && (!user.position || codes.includes(user.position)));
+export const canOrder = orders(["OPS", "GM", "KM", "FOHM"]);
+export const canApproveOrders = orders(["OPS", "GM"]);
+// Who may hold more than one store besides owners (positions.py store_limit): the Prep Manager runs Bulk for both
+// kitchens, and a read-only login reads them all. Every other manager and staff login has one store (Jeff 2026-12-22).
+export const manyStores = (position, role) => position === "BPM" || (POSITIONS.find(p => p.code === position)?.role || role) === "readonly";
 export const POSITION_GROUPS = [...new Set(POSITIONS.map(p => p.group))];
 // Analytics is for the General Manager and above and the read-only Auditor (positions.py see_analytics,
 // Jeff 2026-11-06 and 2026-11-19); a login

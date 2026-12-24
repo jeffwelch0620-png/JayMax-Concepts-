@@ -69,7 +69,8 @@ function RecurringScheduleFields({ recurDays, toggleDay, fixedQty, setFixedQty, 
   );
 }
 
-export function PrepTab({ initialContext, drafts, showError = () => {}, rid, items, dishes, persistDishes, prepStock, prepLogs, prepReadStatus, prepCapabilities, applyPrepResult, salesPeriod, showToast }) {
+// tools: opened from the new menu, which has its own pages for the Bulk sheet, approvals, stations and the nightly count (Jeff 2026-12-22).
+export function PrepTab({ tools = false, initialContext, drafts, showError = () => {}, rid, items, dishes, persistDishes, prepStock, prepLogs, prepReadStatus, prepCapabilities, applyPrepResult, salesPeriod, showToast }) {
   // Salad Bar exists only in the native dated workflow; the legacy list and count readers are Daily/Bulk.
   const tracks = prepTracks(rid).filter(t => t.id !== "salad" || api.prepDayTasksEnabled);
   const allowed = value => tracks.some(t => t.id === value);
@@ -109,11 +110,11 @@ export function PrepTab({ initialContext, drafts, showError = () => {}, rid, ite
           : api.prepPlanningEnabled ? "Bulk prep planning, separate from Daily Prep. Production location and transfers are tracked separately." : "Commissary-kitchen prep — its own standing items, evening count, and daily list, separate from Daily Prep."}
       </div>
       <div className="flex gap-2 mb-5 flex-wrap" data-testid="prep-subtabs">
-        {SUBS.filter(s => (s.id !== "history" || api.isPostgres) && (!["stations", "accept"].includes(s.id) || (api.prepDayTasksEnabled && ["owner", "manager"].includes(api.currentSession?.()?.user?.role))) && (s.id !== "sheet" || bulkSheet)).map((s) => {
+        {SUBS.filter(s => (s.id !== "history" || api.isPostgres) && (!["stations", "accept"].includes(s.id) || (api.prepDayTasksEnabled && ["owner", "manager"].includes(api.currentSession?.()?.user?.role))) && (s.id !== "sheet" || bulkSheet) && !(tools && ["sheet", "accept", "stations", ...(api.prepObservationsEnabled ? ["count"] : [])].includes(s.id))).map((s) => {
           const Icon = s.icon;
           return (
             <button key={s.id} className={sub === s.id ? btnAcc : btnGhost} onClick={() => setSub(s.id)} data-testid={`prep-subtab-${s.id}`}>
-              <Icon size={14} /> {s.label}
+              <Icon size={14} /> {tools && s.id === "list" ? "Old prep list" : tools && s.id === "inventory" && api.prepContainersEnabled ? "Containers" : s.label}
             </button>
           );
         })}
@@ -413,8 +414,8 @@ function EveningCount({ rid, track, showToast }) {
         <Field label="Count Date"><input type="date" className={inpCls} data-testid="count-date" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
         <Field label="Counted By"><input className={inpCls} data-testid="counted-by-input" placeholder="Your name" value={countedBy} onChange={(e) => setCountedBy(e.target.value)} /></Field>
         {session.status === "submitted"
-          ? <Pill testId="count-status-pill" color="#10B981" bg="rgba(16,185,129,0.12)">Submitted{session.countedBy ? ` by ${session.countedBy}` : ""}</Pill>
-          : <Pill testId="count-status-pill" color="#F59E0B" bg="rgba(245,158,11,0.12)">Open — {uncounted} uncounted</Pill>}
+          ? <Pill testId="count-status-pill" color="var(--jm-ok)" bg="var(--jm-ok-soft)">Submitted{session.countedBy ? ` by ${session.countedBy}` : ""}</Pill>
+          : <Pill testId="count-status-pill" color="var(--jm-warn)" bg="var(--jm-warn-soft)">Open — {uncounted} uncounted</Pill>}
         <button className={btnAcc} onClick={submit} data-testid="submit-count-button"><Send size={14} /> Submit Evening Count</button>
       </div>
 
@@ -587,10 +588,10 @@ function PrepListView({ rid, track, items, dishes, prepItems, reloadPrepItems, a
         {!list && loaded && <button className={btnAcc} onClick={generate} data-testid="generate-prep-list-button"><Plus size={14} /> Generate from Latest Count</button>}
         {list && (
           <>
-            <Pill testId="list-status-pill" color={list.status === "released" ? "#10B981" : "#F59E0B"} bg={list.status === "released" ? "rgba(16,185,129,0.12)" : "rgba(245,158,11,0.12)"}>
+            <Pill testId="list-status-pill" color={list.status === "released" ? "var(--jm-ok)" : "var(--jm-warn)"} bg={list.status === "released" ? "var(--jm-ok-soft)" : "var(--jm-warn-soft)"}>
               {list.status === "released" ? `Released${list.releasedBy ? ` by ${list.releasedBy}` : ""}` : "Draft — review & release"}
             </Pill>
-            <Pill color="#94A3B8" bg="#1E293B">{doneCount}/{tasks.length} tasks done</Pill>
+            <Pill color="var(--jm-mid)" bg="var(--jm-surface-3)">{doneCount}/{tasks.length} tasks done</Pill>
             {list.status === "draft" && (
               <>
                 <button className={btnGhost} onClick={saveDraft} data-testid="save-draft-list-button">Save Adjustments</button>
@@ -626,7 +627,7 @@ function PrepListView({ rid, track, items, dishes, prepItems, reloadPrepItems, a
                           {t.note && <div className="text-[11px] text-amber-400 mt-0.5">{t.note}</div>}
                           {t.doneBy && <div className="text-[11px] text-slate-500 mt-0.5">Last prepped by {t.doneBy}</div>}
                         </td>
-                        <td className="num">{t.uncounted ? <Pill color="#F59E0B" bg="rgba(245,158,11,0.12)">not counted</Pill> : `${num(t.counted, 1)} ${isVessel ? t.vesselName : t.yieldUOM}`}</td>
+                        <td className="num">{t.uncounted ? <Pill color="var(--jm-warn)" bg="var(--jm-warn-soft)">not counted</Pill> : `${num(t.counted, 1)} ${isVessel ? t.vesselName : t.yieldUOM}`}</td>
                         <td className="num">{num(t.par, 1)}{isVessel ? ` ${t.vesselName}` : ""}</td>
                         <td className="num">{num(t.neededUnits, 1)} {isVessel ? t.vesselName : t.yieldUOM}</td>
                         <td>
@@ -671,7 +672,7 @@ function PrepListView({ rid, track, items, dishes, prepItems, reloadPrepItems, a
                   {prepItems.map((p) => (
                     <tr key={p.id} data-testid={`standing-item-${p.id}`}>
                       <td className="font-semibold text-slate-200">{p.name}</td>
-                      <td>{p.sourceType === "item" ? <Pill color="#06B6D4" bg="rgba(6,182,212,0.12)">ITEM · {p.controlNumber}</Pill> : <Pill color="#EAB308" bg="rgba(234,179,8,0.12)">PREP RECIPE</Pill>}</td>
+                      <td>{p.sourceType === "item" ? <Pill color="var(--jm-info)" bg="var(--jm-info-soft)">ITEM · {p.controlNumber}</Pill> : <Pill color="var(--jm-warn)" bg="var(--jm-warn-soft)">PREP RECIPE</Pill>}</td>
                       <td className="text-slate-300">{p.vesselName}{p.sourceType === "item" && p.vesselCapacity ? ` (${num(p.vesselCapacity, 1)})` : ""}</td>
                       <td className="num">
                         {p.schedule === "recurring"
@@ -836,10 +837,10 @@ function InventoryLog({ drafts, showError, rid, items, dishes, persistDishes, pr
                     <div className="font-semibold text-slate-100 text-sm">{r.name}</div>
                     <div className="text-[11px] text-slate-500">{FREQS.find((f) => f.id === (r.frequency || "daily"))?.label} · par {num(par, 0)} {r.yieldUOM}</div>
                   </div>
-                  <Pill color={low ? "#F59E0B" : "#10B981"} bg={low ? "rgba(245,158,11,0.12)" : "rgba(16,185,129,0.12)"}>{num(onHand, 1)} {r.yieldUOM}</Pill>
+                  <Pill color={low ? "var(--jm-warn)" : "var(--jm-ok)"} bg={low ? "var(--jm-warn-soft)" : "var(--jm-ok-soft)"}>{num(onHand, 1)} {r.yieldUOM}</Pill>
                 </div>
                 <div className="h-1.5 rounded-full bg-jm-field overflow-hidden mb-3">
-                  <div className="h-full rounded-full transition-all" style={{ width: `${par > 0 ? Math.min(100, (onHand / par) * 100) : 0}%`, background: low ? "#F59E0B" : "#10B981" }} />
+                  <div className="h-full rounded-full transition-all" style={{ width: `${par > 0 ? Math.min(100, (onHand / par) * 100) : 0}%`, background: low ? "var(--jm-warn)" : "var(--jm-ok)" }} />
                 </div>
                 <div className="flex items-center gap-2 mb-2">
                   <span className="text-[11px] text-slate-500">Par:</span>
@@ -851,7 +852,7 @@ function InventoryLog({ drafts, showError, rid, items, dishes, persistDishes, pr
                   <button className={btnGhost} disabled={!metadata[r.id]} onClick={() => saveMeta(r)} data-testid={`prep-save-meta-${r.id}`}>Save prep settings</button>
                 </div>
                 {(stock?.containers || []).length > 0 && (
-                  <div className="mt-2 border-t border-[#22304A] pt-2">
+                  <div className="mt-2 border-t border-[var(--jm-line-soft)] pt-2">
                     <div className="text-[11px] uppercase tracking-wide text-slate-500 font-bold mb-1.5 flex items-center gap-1"><Layers size={11} /> Service Containers</div>
                     <div className="flex flex-col gap-1.5">
                       {stock.containers.map((c) => (
@@ -878,10 +879,10 @@ function InventoryLog({ drafts, showError, rid, items, dishes, persistDishes, pr
                     <div className="font-semibold text-slate-100 text-sm">{s.name}</div>
                     <div className="text-[11px] text-slate-500">{def?.schedule === "oneoff" ? "One-off" : "Daily"} · from {def?.controlNumber || "—"} · par {num(par, 1)} {s.yieldUOM}</div>
                   </div>
-                  <Pill color={low ? "#F59E0B" : "#10B981"} bg={low ? "rgba(245,158,11,0.12)" : "rgba(16,185,129,0.12)"}>{num(onHand, 1)} {s.yieldUOM}</Pill>
+                  <Pill color={low ? "var(--jm-warn)" : "var(--jm-ok)"} bg={low ? "var(--jm-warn-soft)" : "var(--jm-ok-soft)"}>{num(onHand, 1)} {s.yieldUOM}</Pill>
                 </div>
                 <div className="h-1.5 rounded-full bg-jm-field overflow-hidden">
-                  <div className="h-full rounded-full transition-all" style={{ width: `${par > 0 ? Math.min(100, (onHand / par) * 100) : 0}%`, background: low ? "#F59E0B" : "#10B981" }} />
+                  <div className="h-full rounded-full transition-all" style={{ width: `${par > 0 ? Math.min(100, (onHand / par) * 100) : 0}%`, background: low ? "var(--jm-warn)" : "var(--jm-ok)" }} />
                 </div>
               </div>
             );
@@ -940,7 +941,7 @@ function InventoryLog({ drafts, showError, rid, items, dishes, persistDishes, pr
                 ))}
                 {(report.prepItems || []).map((r) => (
                   <tr key={r.prepItemId} data-testid={`report-row-${r.prepItemId}`}>
-                    <td className="font-semibold text-slate-200">{r.name} <Pill color="#06B6D4" bg="rgba(6,182,212,0.12)">ITEM</Pill></td>
+                    <td className="font-semibold text-slate-200">{r.name} <Pill color="var(--jm-info)" bg="var(--jm-info-soft)">ITEM</Pill></td>
                     <td className="text-xs text-slate-400">
                       {r.counts.length === 0 ? "—" : r.counts.map((c) => `${fmtDate(c.date)}: ${num(c.onHand, 1)}${c.by ? ` (${c.by})` : ""}`).join(" · ")}
                     </td>
@@ -1071,9 +1072,9 @@ function Planning({ drafts, showError, rid, dishes, prepItems, prepCapabilities,
             <button className={btnAcc} onClick={saveOverride} data-testid="override-add-button"><Plus size={14} /> Add Override</button>
           </div>
           {ovrList.length > 0 && ovrList.slice(0, 8).map((o) => (
-            <div key={o.id} className="flex justify-between items-center text-xs py-1.5 border-b border-[#22304A] last:border-0" data-testid={`override-row-${o.id}`}>
+            <div key={o.id} className="flex justify-between items-center text-xs py-1.5 border-b border-[var(--jm-line-soft)] last:border-0" data-testid={`override-row-${o.id}`}>
               <span className="text-slate-300">
-                <Pill color="#EAB308" bg="rgba(234,179,8,0.12)">{o.type}</Pill> {fmtDate(o.date)} — {targetName(o)}
+                <Pill color="var(--jm-warn)" bg="var(--jm-warn-soft)">{o.type}</Pill> {fmtDate(o.date)} — {targetName(o)}
                 {o.par !== null && o.par !== undefined && o.type === "par" ? ` → par ${num(o.par, 0)}` : ""}
                 {o.type === "add" ? ` × ${num(o.batches, 0)} batch` : ""}
                 {o.note ? ` (${o.note})` : ""}

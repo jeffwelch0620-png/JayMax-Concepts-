@@ -74,6 +74,19 @@ class StaffLoginModelTests(unittest.TestCase):
                              ('GET', '/purchases/berts/prep-observations/setup/extra')):
             self.assertFalse(staff_login.night_count_request(night, method, path), (method, path))
 
+    def test_a_prep_tablets_session_opens_only_its_own_kitchens_bulk_sheet(self):
+        tablet = {'kind': 'staff', 'duty': 'prep_tablet', 'store': 'rudds'}
+        for method, path in (('GET', '/purchases/rudds/bulk-prep-sheet/2026-12-25'), ('POST', '/purchases/rudds/bulk-prep-sheet/2026-12-25/entries')):
+            self.assertTrue(staff_login.duty_request(tablet, method, path), path)
+            self.assertFalse(staff_login.duty_request(tablet | {'store': 'berts'}, method, path), path)
+            for duty in ('cook', 'night_manager', 'owner_admin', None):
+                self.assertFalse(staff_login.duty_request(tablet | {'duty': duty}, method, path), (duty, path))
+        for method, path in (('POST', '/purchases/rudds/bulk-prep-sheet/2026-12-25/sign-off-preview'), ('POST', '/purchases/rudds/bulk-prep-sheet/2026-12-25'),
+                             ('GET', '/purchases/rudds/bulk-prep-sheet/2026-12-25/entries'), ('POST', f'/purchases/rudds/bulk-requests/{uuid4()}/steps'),
+                             ('POST', '/purchases/rudds/prep-batches'), ('GET', '/purchases/rudds/prep-progress/2026-12-25'),
+                             ('GET', '/purchases/rudds/prep-observations/setup'), ('GET', '/purchases/rudds/bulk-prep-sheet/2026-12-25/extra')):
+            self.assertFalse(staff_login.duty_request(tablet, method, path), (method, path))
+
     def test_the_roster_roles_match_the_migration(self):
         sql = (server.ROOT_DIR.parent / 'migrations/20261221_staff_roster_roles.sql').read_text(encoding='utf-8')
         self.assertIn("CHECK (role IN ('cook', 'owner_admin', 'night_manager', 'prep_tablet'))", sql)

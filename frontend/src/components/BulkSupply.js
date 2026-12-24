@@ -132,7 +132,7 @@ export function StepForm({ rid, request, action, onDone }) {
   const maker = storeName(request.maker_store_id), owner = storeName(request.store_id);
   return <div className="space-y-2" aria-label={sent ? "Accept Bulk delivery" : "Sign off Bulk made"}>
     <p className="text-sm">{sent ? "Enter what actually arrived. What is held at the Bulk kitchen still counts toward your par; anything less than requested stays open as a shortfall."
-      : `Enter what you made for ${owner}: what you are sending, what stays here held for ${owner} (still ${owner}'s stock, counted in ${owner}'s count), and the packaging (e.g. 3 × 4 qt deli). Enter 0 for anything not made.`}</p>
+      : `Enter what you made for ${owner}: what you are sending, what stays here held for ${owner} (still ${owner} stock, counted in ${owner} count), and the packaging (e.g. 3 × 4 qt deli). Enter 0 for anything not made.`}</p>
     {request.lines.map((l, i) => <div key={l.ordinal} className="grid md:grid-cols-4 gap-3 items-end">
       <Field label={`${l.name} (${l.base_unit})`}><input aria-label={`${sent ? "Accepted" : "Sent"} ${l.name}`} inputMode="decimal" className={inpCls} value={rows[i].base_quantity} onChange={e => edit(i, { base_quantity: e.target.value })} /></Field>
       {sent ? <p className="text-sm">Sent {amount(l.sent_base_quantity, l.base_unit)} · held at {maker} {amount(l.held_base_quantity, l.base_unit)} · {l.packaging || "no packaging"}</p>

@@ -46,3 +46,8 @@ test("a replay acknowledges the original transition and displays the newer curre
   api.orderCommand.mockResolvedValue({request_key:"key",replayed:true,order:{...po,status:"pending",orderVersion:5},current_order:{...po,status:"approved",orderVersion:7}});
   await click(button("submit"));expect(container.textContent).toContain("approved");expect(container.textContent).toContain("Version 7");expect(button("approve")).toBeUndefined();expect(toast).toHaveBeenCalledTimes(1);
 });
+test("an order opened from the Ownership dashboard comes first and is marked",async()=>{
+  api.listOrders.mockResolvedValue([po,{...po,id:"po_waiting",status:"pending",vendor:"Waiting supplier"}]);
+  await act(async()=>root.render(<NativeOrderWorkflow key="focus" rid="berts" focusOrder={{id:"po_waiting"}} showToast={toast}/>));
+  expect(container.querySelector('[data-testid="focused-order"]').textContent).toContain("Waiting supplier");expect([...container.querySelectorAll("h2")].filter(h=>h.textContent.includes("po_")).map(h=>h.textContent.split(" · ")[2])).toEqual(["po_waiting","po_test"]);
+});

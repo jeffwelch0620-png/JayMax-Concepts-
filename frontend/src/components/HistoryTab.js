@@ -39,7 +39,7 @@ export function HistoryTab({ items, purchases, focusControlNumber }) {
             {filteredItems.map((it) => (
               <div key={it.controlNumber} onClick={() => setSelectedCN(it.controlNumber)} data-testid={`history-item-${it.controlNumber}`}
                 className="px-3 py-2.5 cursor-pointer text-[13px] border-l-[3px] transition-colors"
-                style={{ background: selectedCN === it.controlNumber ? "#1A2438" : "transparent", borderLeftColor: selectedCN === it.controlNumber ? "var(--jm-accent)" : "transparent" }}>
+                style={{ background: selectedCN === it.controlNumber ? "var(--jm-surface-2)" : "transparent", borderLeftColor: selectedCN === it.controlNumber ? "var(--jm-accent)" : "transparent" }}>
                 <div className="font-bold text-[11.5px]" style={{ color: "var(--jm-accent)" }}>{it.controlNumber}</div>
                 <div className="text-slate-300">{it.name}</div>
               </div>
@@ -73,7 +73,7 @@ export function HistoryTab({ items, purchases, focusControlNumber }) {
                           return (
                             <tr key={vs.id}>
                               <td className="font-semibold text-slate-200">
-                                {vs.preferred && <Star size={12} fill="#EAB308" color="#EAB308" className="inline mr-1 -mt-0.5" />}
+                                {vs.preferred && <Star size={12} fill="var(--jm-warn)" color="var(--jm-warn)" className="inline mr-1 -mt-0.5" />}
                                 {vs.vendor}
                               </td>
                               <td>{vs.vendorSku || "—"}</td>
@@ -90,8 +90,8 @@ export function HistoryTab({ items, purchases, focusControlNumber }) {
               </div>
               <div className="grid grid-cols-4 gap-3">
                 {windows.map((w) => {
-                  const trendColor = w.past === null ? "#64748B" : w.delta > 0 ? "#EF4444" : w.delta < 0 ? "#10B981" : "#94A3B8";
-                  const cardBg = w.past === null ? "#0F1626" : w.delta > 0 ? "rgba(239,68,68,0.08)" : w.delta < 0 ? "rgba(16,185,129,0.08)" : "#0F1626";
+                  const trendColor = w.past === null ? "var(--jm-ink-3)" : w.delta > 0 ? "var(--jm-bad)" : w.delta < 0 ? "var(--jm-ok)" : "var(--jm-mid)";
+                  const cardBg = w.past === null ? "var(--jm-field)" : w.delta > 0 ? "var(--jm-bad-soft)" : w.delta < 0 ? "var(--jm-ok-soft)" : "var(--jm-field)";
                   return (
                     <div key={w.days} className="rounded-xl px-2.5 py-4 text-center border-2" style={{ background: cardBg, borderColor: trendColor }} data-testid={`history-window-${w.days}`}>
                       <div className="text-[13px] uppercase tracking-wide font-extrabold" style={{ color: trendColor }}>{w.days}-Day</div>
