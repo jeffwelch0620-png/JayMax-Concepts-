@@ -18,6 +18,13 @@ export function WasItCounted({ value, onChange, lastCountAt, disabled }) {
     <div className="flex flex-wrap gap-2">{[[false, "No, it just got here"], [true, "Yes, it's in that count"]].map(([v, t]) => <button type="button" key={t} aria-pressed={value === v} disabled={disabled} className={`${alt} ${value === v ? "!border-jm-accent !bg-jm-accent-soft" : ""}`} onClick={() => onChange(v)}>{t}</button>)}</div></div>;
 }
 
+// Bulk that nobody said wasn't in the count is taken as counted, so it is never taken off the need twice.
+export function CountNotes({ found, className = warn }) {
+  const open = found?.not_checked_in || [], later = found?.taken_as_counted || [];
+  return <>{!!open.length && <p role="alert" className={className}>Check in the delivery first: {open.join(", ")}. Until then it's taken as already in this count.</p>}
+    {!!later.length && <p role="alert" className={className}>{later.join(", ")} came in from the Bulk kitchen, and nobody said if this count has it. It's taken as already counted.</p>}</>;
+}
+
 function Lot({ rid, lot, data, lastCountAt, save, onDone }) {
   const id = lotKey(lot), line = asLine(lot), unit = unitFor(lot), [way, setWay] = useState(null), [typed, setTyped] = useState(unit.sent), [reason, setReason] = useState(lot.past_date ? "past_date" : ""), [counted, setCounted] = useState(null);
   const here = Number(lot.movable_base_quantity) > 0, waiting = !!save.waiting(id), [seen, setSeen] = useState(null), busy = !!save.busy || seen === data, ask = way === "received" && maybeCounted(lastCountAt, lot.signed_at);
@@ -52,7 +59,7 @@ function Lot({ rid, lot, data, lastCountAt, save, onDone }) {
 export function MadeNotReceived({ rid, data, maker, onDone }) {
   const save = useSave(`held:${rid}`), was = useRef({});
   // A save whose answer was lost did land when the amount it was for is different now, so it isn't sent again.
-  useEffect(() => { if (!data) return; const now = Object.fromEntries(data.lots.map(l => [lotKey(l), l.movable_base_quantity])); Object.keys(was.current).forEach(k => { if (now[k] !== was.current[k]) save.forget(k); }); was.current = now; }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!data) return; const now = Object.fromEntries(data.lots.map(l => [lotKey(l), l.movable_base_quantity])); Object.keys(was.current).forEach(k => { if (now[k] !== was.current[k]) { save.forget(k); save.clear(); } }); was.current = now; }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!data || (!data.lots.length && !data.recent.length)) return null;
   async function takeBack(m) {
     const r = await save.run(m.id, async () => ({ body: { action: "taken_back", move_id: m.id } }), a => api.moveHeldBulk(rid, a.body, a.key), (x, a) => x?.request_key === a.key);

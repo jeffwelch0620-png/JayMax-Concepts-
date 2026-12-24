@@ -165,8 +165,10 @@ async def read(conn, store, night):
                 'counted_base_quantity': counted[i['product_id']], 'incoming_base_quantity': on_way.get(i['product_id'], Decimal(0)),
                 **(need or {'days': None, 'next_run': None, 'need_base_quantity': None, 'short_base_quantity': None, 'spot_quantity': None})})
     days, run = days_before_next_run(night)
+    placed = bulk.MAKERS.get(store) is not None and bool(await not_received.installed(conn))
+    unsure = await not_received.unsure(conn, store, latest['performed_at']) if placed and latest else {}
     return serial({'store_id': store, 'business_date': night, 'par_mode': mode, 'maker_store_id': bulk.MAKERS.get(store),
-        'not_received_ready': bulk.MAKERS.get(store) is not None and bool(await not_received.installed(conn)), 'days_before_next_run': days, 'next_run': run, 'revision': latest['revision'] if latest else 0,
+        'not_received_ready': placed, **unsure, 'days_before_next_run': days, 'next_run': run, 'revision': latest['revision'] if latest else 0,
         'items': [{k: v for k, v in i.items() if k != 'plan'} for i in found], 'counts': counts, 'check': check,
         'check_complete': check is not None and all(c['counted'] for c in check)})
 

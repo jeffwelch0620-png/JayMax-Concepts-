@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import * as api from "../lib/api";
 import { RESTAURANTS, todayISO } from "../lib/calc";
 import { REASON_TEXT, partName, prepDone, receiveUnit, receivedBase } from "../lib/needsAction";
@@ -28,6 +28,8 @@ export function Receive({ rid, request, by, held = null, onDone }) {
   const [typed, setTyped] = useState(() => Object.fromEntries(lines.map(l => [l.ordinal, receiveUnit(l).sent]))), [note, setNote] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const attempt = useRef(null), [rest, setRest] = useState({}), [counted, setCounted] = useState(null);
   const ask = !!held && maybeCounted(held.last_count_at, request.events?.find(e => e.action === "fulfill")?.created_at);
+  // An answer is about one count, so a newer count asks again.
+  useEffect(() => { attempt.current = null; setCounted(null); setError(""); }, [held?.last_count_at]);
   const isShort = l => Number(typed[l.ordinal]) < Number(receiveUnit(l).sent), told = !held || lines.filter(isShort).every(l => rest[l.ordinal]);
   // Exact, as the server checks it: sent less what came.
   const stillThere = l => decimalText(overviewDecimal(String(l.sent_base_quantity)) - overviewDecimal(receivedBase(l, typed[l.ordinal])));

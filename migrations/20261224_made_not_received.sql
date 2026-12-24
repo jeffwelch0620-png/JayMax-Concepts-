@@ -34,6 +34,8 @@ ALTER TABLE prep_inventory.bulk_request_lines ADD COLUMN IF NOT EXISTS not_recei
  CHECK (not_received_base_quantity >= 0 AND not_received_base_quantity NOT IN ('NaN'::numeric, 'Infinity'::numeric));
 -- When an accepted delivery got here, if that was before it was checked in. NULL: when it was checked in.
 ALTER TABLE prep_inventory.bulk_events ADD COLUMN IF NOT EXISTS arrived_at timestamptz CHECK (arrived_at IS NULL OR action = 'accept');
+-- The count it was said not to be in: it wasn't here for that one, so nor for any before it.
+ALTER TABLE prep_inventory.bulk_events ADD COLUMN IF NOT EXISTS not_in_count_at timestamptz CHECK (not_in_count_at IS NULL OR (action = 'accept' AND arrived_at IS NULL));
 
 CREATE TABLE prep_inventory.bulk_held_moves (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -45,6 +47,7 @@ CREATE TABLE prep_inventory.bulk_held_moves (
  reason text CHECK (reason IN ('past_date', 'spoiled', 'missing', 'other')),
  takes_back uuid UNIQUE REFERENCES prep_inventory.bulk_held_moves(id),
  performed_at timestamptz NOT NULL,       -- when it got here or was thrown out
+ not_in_count_at timestamptz CHECK (not_in_count_at IS NULL OR action = 'received'),   -- as on bulk_events
  note text CHECK (note IS NULL OR length(btrim(note)) > 0),
  actor text NOT NULL,
  recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -59,26 +62,34 @@ CREATE TABLE prep_inventory.bulk_held_moves (
 CREATE INDEX bulk_held_moves_line ON prep_inventory.bulk_held_moves(request_id, ordinal);
 
 -- Every signed-off line and what is left of it, for its owner. movable: at the Bulk kitchen and free to receive or
--- throw out. waiting: sent, not checked in yet. for_need: what the owner had there as of its count (counted_at),
--- so something received after that count, and so not in it, is still included. A delivery signed off before the count
--- and not checked in is taken as being in it, so it is never taken off twice. Without a count it is what is left now.
+-- throw out. waiting: sent, not checked in yet. for_need: what the owner had there as of its count (counted_at), so
+-- something that got here after that count, and so not in it, is still included. unsure: signed off before the count
+-- and either not checked in, or checked in later with nobody saying the count hadn't got it (a paper count can be
+-- typed in after the check-in). It is taken as being in the count and left out of for_need, so nothing is ever taken
+-- off a store's need twice, and the app names it. Without a count for_need is what is left now.
 CREATE FUNCTION prep_inventory.bulk_not_received(counted_at timestamptz) RETURNS TABLE (
  request_id uuid, ordinal integer, store_id text, maker_store_id text, product_id uuid, maker_product_id uuid, base_unit text, packaging text,
- made_on date, last_day date, signed_at timestamptz, movable numeric, waiting numeric, for_need numeric)
+ made_on date, last_day date, signed_at timestamptz, movable numeric, waiting numeric, for_need numeric, unsure numeric)
 LANGUAGE sql STABLE SET search_path = pg_catalog AS $$
  SELECT r.id, l.ordinal, r.store_id, r.maker_store_id, l.product_id, l.maker_product_id, l.base_unit, f.packaging, d.made_on, d.made_on + 6, fe.created_at,
-  f.held_base_quantity + coalesce(a.held_base_quantity, 0) - m.gone,
-  CASE WHEN ae.id IS NULL THEN f.base_quantity ELSE 0 END,
-  f.held_base_quantity + coalesce(a.held_base_quantity, 0) - m.gone_for_need
-   + CASE WHEN ae.id IS NULL THEN CASE WHEN counted_at IS NULL OR fe.created_at > counted_at THEN f.base_quantity ELSE 0 END WHEN coalesce(ae.arrived_at, ae.created_at) > counted_at THEN a.base_quantity ELSE 0 END
+  k.kept - m.gone, w.waiting,
+  k.kept - m.gone + m.after_count + CASE WHEN c.late THEN w.waiting ELSE 0 END
+   + CASE WHEN ae.id IS NOT NULL AND coalesce(ae.arrived_at, ae.created_at) > counted_at AND (c.late OR coalesce(ae.not_in_count_at >= counted_at, false)) THEN a.base_quantity ELSE 0 END,
+  m.unsure + CASE WHEN c.late THEN 0 WHEN ae.id IS NULL THEN w.waiting
+   WHEN coalesce(ae.arrived_at, ae.created_at) > counted_at AND NOT coalesce(ae.not_in_count_at >= counted_at, false) THEN a.base_quantity ELSE 0 END
  FROM prep_inventory.bulk_events fe
  JOIN prep_inventory.bulk_requests r ON r.id = fe.request_id
  JOIN prep_inventory.bulk_event_lines f ON f.event_id = fe.id
  JOIN prep_inventory.bulk_request_lines l ON l.request_id = f.request_id AND l.ordinal = f.ordinal
  LEFT JOIN prep_inventory.bulk_events ae ON ae.request_id = r.id AND ae.action = 'accept'
  LEFT JOIN prep_inventory.bulk_event_lines a ON a.event_id = ae.id AND a.ordinal = f.ordinal
+ -- late: no count could have it, because it was signed off after it.
+ CROSS JOIN LATERAL (SELECT counted_at IS NULL OR fe.created_at > counted_at AS late) c
+ CROSS JOIN LATERAL (SELECT f.held_base_quantity + coalesce(a.held_base_quantity, 0) AS kept) k
+ CROSS JOIN LATERAL (SELECT CASE WHEN ae.id IS NULL THEN f.base_quantity ELSE 0 END AS waiting) w
  CROSS JOIN LATERAL (SELECT coalesce(sum(x.base_quantity), 0) AS gone,
-   coalesce(sum(x.base_quantity) FILTER (WHERE x.action = 'thrown_out' OR counted_at IS NULL OR x.performed_at <= counted_at), 0) AS gone_for_need
+   coalesce(sum(x.base_quantity) FILTER (WHERE x.action = 'received' AND x.performed_at > counted_at AND (c.late OR coalesce(x.not_in_count_at >= counted_at, false))), 0) AS after_count,
+   coalesce(sum(x.base_quantity) FILTER (WHERE x.action = 'received' AND x.performed_at > counted_at AND NOT c.late AND NOT coalesce(x.not_in_count_at >= counted_at, false)), 0) AS unsure
    FROM prep_inventory.bulk_held_moves x WHERE x.request_id = f.request_id AND x.ordinal = f.ordinal AND x.action <> 'taken_back'
     AND NOT EXISTS (SELECT 1 FROM prep_inventory.bulk_held_moves b WHERE b.takes_back = x.id)) m
  -- A run's Bulk is made on the run day, however late it is signed off, or the day it is signed off if that is earlier.

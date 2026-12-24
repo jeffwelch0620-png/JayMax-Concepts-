@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { CountNotes } from "./MadeNotReceived";
 import * as api from "../lib/api";
 import { Field, cardCls, inpCls, btnAcc, btnGhost } from "./common";
 import { todayISO } from "../lib/calc";
@@ -87,7 +88,7 @@ export function BulkQuickCount({ rid, onSpot, onPending = () => {} }) {
       {!!data.items.length && <button className={btnAcc} disabled={busy || !ready && !pending} onClick={save}>{busy ? "Saving…" : pending ? "Retry the same count" : data.revision ? "Save corrected count" : "Save count"}</button>}
       {!!data.revision && <p className="text-sm">Saved count version {data.revision} for the night of {weekday(night)} {night}.</p>}
       {data.revision > 0 && data.par_mode !== "daily" && <p className="text-sm">The spot-prep check uses daily pars. This store uses weekday / weekend pars, so the count is kept without a check.</p>}
-      {data.check && <div aria-label="Spot prep check">
+      {data.check && <div aria-label="Spot prep check"><CountNotes found={data} className="" />
         <p className="text-sm">{data.days_before_next_run.length ? `Days left before the ${weekday(data.next_run)} ${data.next_run} run: ${data.days_before_next_run.map(d => DAYS[d]).join(", ")}.` : `The ${weekday(data.next_run)} ${data.next_run} run covers tomorrow, so no spot prep is needed.`}</p>
         <div className="overflow-auto"><table className="ops-table"><thead><tr><th>Item</th><th>Needed until the run</th><th>Counted</th><th>{data.not_received_ready ? "Made or asked for, not received" : "Spot prep since the count"}</th><th>Short</th></tr></thead>
           <tbody>{data.check.map(c => <tr key={c.product_id}><td>{c.name}</td><td>{amount(c.need_base_quantity, c.base_unit)}</td><td>{c.counted === false ? <strong>Not counted</strong> : amount(c.counted_base_quantity, c.base_unit)}</td><td>{amount(c.incoming_base_quantity, c.base_unit)}</td>

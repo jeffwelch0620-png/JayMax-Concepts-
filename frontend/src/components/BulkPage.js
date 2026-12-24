@@ -10,7 +10,7 @@ import { BulkQuickCount } from "./BulkQuickCount";
 import { BulkPrepSheetNew, alt, box, card, go } from "./BulkPrepSheetNew";
 import { ManifestButton, SpotForm, StepForm, hasManifest, nextRunDate, storeName } from "./BulkSupply";
 import { Receive } from "./ManagerToday";
-import { HoldingFor, MadeNotReceived } from "./MadeNotReceived";
+import { CountNotes, HoldingFor, MadeNotReceived } from "./MadeNotReceived";
 
 // The Bulk page (Jeff 2026-12-22, step 2 of the new screens). The kitchen that makes Bulk gets the Bulk prep sheet and
 // what it still owes; a store whose Bulk is made elsewhere (Bert's at Rudd's) sends its count, checks in what arrives
@@ -54,13 +54,13 @@ export function BulkPage({ rid, user, initialDay, onOpen }) {
         <Receive rid={rid} request={r} by={user?.name || "the signed-in manager"} held={data.made_not_received} onDone={refresh} />{hasManifest(r) && <div className="mt-3"><ManifestButton rid={rid} request={r} /></div>}</section>)}
       <MadeNotReceived rid={rid} data={data.made_not_received} maker={storeName(maker)} onDone={refresh} />
       {owedCard}
-      <SendCount rid={rid} maker={maker} initialDay={bulkDayGroup(initialDay || "") ? initialDay : null} requests={mine} onDone={refresh} onOpen={onOpen} />
+      <SendCount rid={rid} maker={maker} initialDay={bulkDayGroup(initialDay || "") ? initialDay : null} requests={mine} round={epoch} onDone={refresh} onOpen={onOpen} />
       <Extra rid={rid} maker={maker} onDone={refresh} onPending={setPending} />{older}</>}
   </div>;
 }
 
 // Bert's count becomes its request: par minus what was counted and what is made and not received, shown before it goes.
-function SendCount({ rid, maker, initialDay, requests, onDone, onOpen }) {
+function SendCount({ rid, maker, initialDay, requests, round, onDone, onOpen }) {
   const [day, setDay] = useState(initialDay || nextRunDate()), [plan, setPlan] = useState(null), [error, setError] = useState(""), [again, setAgain] = useState(0), save = useSave(`bulk-count:${rid}`), seq = useRef(0);
   const sent = requests.find(r => r.kind === "scheduled" && r.run_date === day && r.status !== "cancelled"), group = bulkDayGroup(day), ident = sent?.id;
   useEffect(() => {
@@ -73,7 +73,7 @@ function SendCount({ rid, maker, initialDay, requests, onDone, onOpen }) {
       return { body, count: latest, ...await api.previewBulkRequest(rid, body) };
     })().then(p => { if (n === seq.current) setPlan(p); }).catch(e => n === seq.current && setError(errorText(e)));
     return () => { seq.current += 1; };
-  }, [rid, day, group, ident, again]);
+  }, [rid, day, group, ident, again, round]);   // round: a delivery checked in or received on this page changes what is needed
   useEffect(() => { if (ident) save.forget(day); }, [ident, day]); // eslint-disable-line react-hooks/exhaustive-deps
   async function send() {
     const r = await save.run(day, async () => ({ body: { request: plan.body, expected_review_hash: plan.reviewHash, reviewed: true } }), a => api.sendBulkRequest(rid, a.body, a.key), x => !!x?.request?.id, `${plan.reviewHash}:${plan.body.count_event_id}`);
@@ -88,7 +88,7 @@ function SendCount({ rid, maker, initialDay, requests, onDone, onOpen }) {
       : error ? <div role="alert" className={`${bad} flex flex-wrap justify-between items-center gap-3`}><span>{error}</span><button type="button" className={alt} onClick={() => setAgain(n => n + 1)}>Try again</button></div>
         : !plan ? <p role="status">Working out what you need…</p>
           : plan.missing ? <div className={`${note} flex flex-wrap justify-between items-center gap-3`}><span>There's no Bulk count from {dayText(back(day, 1))}. It can be sent once that night is counted.</span>{onOpen && back(day, 1) <= todayISO() && <button type="button" className={alt} onClick={() => onOpen({ track: "bulk", day, sub: "count" })}>Open the count</button>}</div>
-            : <>{!!plan.review?.not_checked_in?.length && <p role="alert" className={note}>Check in the delivery first: {plan.review.not_checked_in.join(", ")}. Until then it's taken as already in this count.</p>}{(plan.review?.not_counted || []).map(x => <p key={x.product_id} role="alert" className={note}>{checkFirst(x)}</p>)}
+            : <><CountNotes found={plan.review} />{(plan.review?.not_counted || []).map(x => <p key={x.product_id} role="alert" className={note}>{checkFirst(x)}</p>)}
               {ask.map(l => <div key={l.ordinal} className="border-t border-jm-line pt-3 flex flex-wrap justify-between items-center gap-3 text-base"><span><b className="block text-lg text-jm-ink-strong">{l.name}</b>Par {short(l.target_par)} {l.source_unit}, have {lineAmount(l.counted_base_quantity, l)}{Number(l.not_received_base_quantity) > 0 ? `, ${lineAmount(l.not_received_base_quantity, l)} made and not received` : ""}</span><b className="text-2xl text-jm-ink-strong">{lineAmount(l.requested_base_quantity, l)}</b></div>)}
               <p className="text-base text-jm-ink-2">{ask.length ? enough ? `${enough} more ${enough === 1 ? "item has" : "items have"} enough.` : "" : "You have enough of every item."}</p>
               <button type="button" className={go} disabled={!!save.busy} onClick={send}>{save.busy ? "Sending…" : save.waiting(day) ? "Send the same again" : `Send to ${storeName(maker)}`}</button></>}

@@ -155,7 +155,7 @@ async def preview(conn, store, body):
     keys = {r['id']: r['identity_key'] for r in await conn.fetch('SELECT id::text, identity_key FROM prep_inventory.products WHERE store_id=$1', store)}
     made = await maker_products(conn, maker)
     plans = {p['product_id']: p for p in setup['plans'] if p['active'] and p['track'] == 'bulk'}
-    lines, missing_count, not_made, missing_pars, uncounted, unchecked = [], [], [], [], [], []
+    lines, missing_count, not_made, missing_pars, uncounted, unsure = [], [], [], [], [], {}
     count = None
     if body.kind == 'scheduled':
         available = await day_tasks.counts(conn, store, body.run_date, 'bulk')
@@ -168,7 +168,7 @@ async def preview(conn, store, body):
         # item never holds the rest. Any other missing item still stops the request.
         skipped = observations.not_counted(dict(available[0]))
         waiting = await not_received.for_need(conn, store, available[0]['performed_at'], body.run_date) if placed else {}
-        unchecked = await not_received.not_checked_in(conn, store, available[0]['performed_at']) if placed else []
+        unsure = await not_received.unsure(conn, store, available[0]['performed_at']) if placed else {}
         for p in sorted(plans.values(), key=lambda p: products[p['product_id']]['name'].casefold()):
             if p['schedule'] != 'daily': continue
             name = products[p['product_id']]['name']
@@ -210,7 +210,7 @@ async def preview(conn, store, body):
     for n, line in enumerate(lines, 1): line['ordinal'] = n
     review = serial({'store_id': store, 'maker_store_id': maker, 'run_date': body.run_date, 'kind': body.kind,
         'inputs': body.model_dump(), **({'par_mode': setup['bulk_par_mode']} if body.kind == 'scheduled' else {}), 'count': count, 'lines': lines,
-        **({'not_counted': uncounted} if uncounted else {}), **({'not_checked_in': unchecked} if unchecked else {})})
+        **({'not_counted': uncounted} if uncounted else {}), **unsure})
     return {'review': review, 'reviewHash': fingerprint(review).hex()}
 
 
@@ -270,19 +270,20 @@ async def step(pool, store, request_id, actor, body, key):
             raise HTTPException(422, 'Sign off every requested item, entering zero for any not sent or not received')
         if body.action == 'fulfill' and any(l.base_quantity + l.held_base_quantity > 0 and not l.packaging for l in body.lines):
             raise HTTPException(422, 'Sign off the packaging of each item made')
-        arrived = None
+        said = {}
         if body.action == 'accept':
             signed = await conn.fetch('''SELECT l.ordinal, l.base_quantity, e.created_at FROM prep_inventory.bulk_event_lines l
                 JOIN prep_inventory.bulk_events e ON e.id=l.event_id WHERE e.request_id=$1 AND e.action='fulfill' ''', request_id)
             sent = {r['ordinal']: r['base_quantity'] for r in signed}
             if any(l.base_quantity + l.still_there_base_quantity > sent.get(l.ordinal, 0) for l in body.lines): raise HTTPException(422, 'Accepted more than was sent')
             if await not_received.installed(conn):
-                if any(l.base_quantity for l in body.lines): arrived = await not_received.in_count(conn, store, body, signed[0]['created_at'])
+                if any(l.base_quantity for l in body.lines):
+                    said = {'arrived_at': await not_received.in_count(conn, store, body, signed[0]['created_at']), 'not_in_count_at': body.not_in_count_at}
             elif body.in_count_at or body.not_in_count_at or any(l.still_there_base_quantity for l in body.lines):
                 raise HTTPException(503, "Made, not received isn't set up on this server yet")
-        event = await conn.fetchval(f'''INSERT INTO prep_inventory.bulk_events(request_id,action,store_id,handoff,note,actor,request_key,request_fingerprint{',arrived_at' if arrived else ''})
-            VALUES($1,$2,$3,$4,$5,$6,$7,$8{',$9' if arrived else ''}) RETURNING id''', request_id, body.action, store, body.handoff, body.note, actor, key, digest,
-            *([arrived] if arrived else []))
+        event = await conn.fetchval(f'''INSERT INTO prep_inventory.bulk_events(request_id,action,store_id,handoff,note,actor,request_key,request_fingerprint{''.join(',' + k for k in said)})
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8{''.join(f',${n}' for n in range(9, 9 + len(said)))}) RETURNING id''', request_id, body.action, store, body.handoff, body.note, actor, key, digest,
+            *said.values())
         for l in body.lines:
             await conn.execute('INSERT INTO prep_inventory.bulk_event_lines(event_id,request_id,ordinal,base_quantity,held_base_quantity,packaging) VALUES($1,$2,$3,$4,$5,$6)',
                 event, request_id, l.ordinal, l.base_quantity, l.still_there_base_quantity if body.action == 'accept' else l.held_base_quantity, l.packaging)

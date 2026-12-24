@@ -83,10 +83,14 @@ async def in_count(conn, store, body, signed_at):
     return None
 
 
-async def not_checked_in(conn, store, counted_at):
-    """Items on a delivery that was signed off before the count and isn't checked in: they are taken as counted."""
-    return [r['name'] for r in await conn.fetch(f'''SELECT DISTINCT {item_name('n')} FROM prep_inventory.bulk_not_received(NULL) n
-        WHERE n.store_id=$1 AND n.waiting>0 AND n.signed_at<=$2 ORDER BY 1''', store, counted_at)]
+async def unsure(conn, store, counted_at):
+    """Items signed off before the count that nobody said weren't in it, for the screens to name: they are taken as
+    counted. not_checked_in: the delivery is still to be checked in. taken_as_counted: it was checked in or received
+    after that count, which may have been typed in later."""
+    rows = await conn.fetch(f'''SELECT DISTINCT {item_name('n')}, n.waiting>0 AS waiting FROM prep_inventory.bulk_not_received($2) n
+        WHERE n.store_id=$1 AND n.unsure>0 ORDER BY 1''', store, counted_at)
+    found = {k: [r['name'] for r in rows if r['waiting'] == w] for k, w in (('not_checked_in', True), ('taken_as_counted', False))}
+    return {k: v for k, v in found.items() if v}
 
 
 def item_name(l):
@@ -154,6 +158,6 @@ async def save(pool, store, actor, body, key):
                 moves.append((l.request_id, l.ordinal, l.base_quantity, await in_count(conn, store, body, lot['signed_at']) if body.action == 'received' else None))
         for request_id, ordinal, amount, at in moves:
             await conn.execute('''INSERT INTO prep_inventory.bulk_held_moves(request_id,ordinal,store_id,action,base_quantity,reason,takes_back,performed_at,note,actor,request_key,
-                request_fingerprint) VALUES($1,$2,$3,$4,$5,$6,$7,coalesce($8,clock_timestamp()),$9,$10,$11,$12)''',
-                request_id, ordinal, store, body.action, amount, body.reason, body.move_id, at, body.note, actor, key, digest)
+                request_fingerprint,not_in_count_at) VALUES($1,$2,$3,$4,$5,$6,$7,coalesce($8,clock_timestamp()),$9,$10,$11,$12,$13)''',
+                request_id, ordinal, store, body.action, amount, body.reason, body.move_id, at, body.note, actor, key, digest, body.not_in_count_at)
         return {'request_key': str(key), 'store_id': store, 'made_not_received': await read(conn, store), 'replayed': False}

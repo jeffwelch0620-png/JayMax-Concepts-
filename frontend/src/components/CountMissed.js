@@ -27,7 +27,7 @@ export function CountMissed({ rid, eventId, maker, onClose, now }) {
     <div className={`${card} flex flex-wrap justify-between items-center gap-3`}><div><h2 className="font-display text-2xl font-bold text-jm-ink-strong">Count what was missed</h2>
         <p className="text-base">{data?.track ? `${partName(data.track)}. ` : ""}Count what is there now. It goes on last night's count, and nothing else on it changes.</p></div>
       <button type="button" className={alt} onClick={() => onClose(saved)}>Go back</button></div>
-    {!saved && (data?.items || []).filter(i => i.blocked).map(i => <p key={i.product_id} role="status" className={warn}>{i.name}: {i.blocked}. Count it tonight.</p>)}
+    {!saved && (data?.items || []).filter(i => i.blocked).map(i => <p key={i.product_id} role="status" className={warn}>{i.name}: {i.blocked}. {i.check_in_first ? "Check it in first, then open this again." : "Count it tonight."}</p>)}
     {!saved && (data?.items || []).filter(i => i.note && !i.blocked).map(i => <p key={i.product_id} role="status" className={warn}>{i.name}: {i.note}</p>)}
     {problem ? <p role="alert" className={warn}>{problem}</p> : !data ? <p role="status">Loading what was missed…</p>
       : <NightCountWalk key={eventId} rid={rid} setup={data} flows={flows} by={by} scope={null} later now={now} nextLabel="Done" onNext={() => onClose(true)}

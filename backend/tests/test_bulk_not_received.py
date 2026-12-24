@@ -16,6 +16,7 @@ import bulk_not_received as not_received
 import bulk_quick_count as quick
 import bulk_supply as bulk
 import menu_portions as portions
+import prep_missed_counts as missed_counts
 import prep_observations as observations
 import test_bulk_supply as supply
 import test_menu_portions as portion_tests
@@ -177,6 +178,31 @@ class NotReceivedDatabaseTests(supply.MakerCopyCountTests):
         self.assertEqual(before, await asked(), 'moving it after the count changes nothing')
         await self.moved('thrown_out', rid, '1', reason='spoiled')
         self.assertEqual(D((await asked())[0]), D(20))
+
+    async def test_a_count_typed_in_after_the_check_in_never_takes_stock_off_twice(self):
+        # Paper counts are typed in the next day: 6 came and were checked in, 1 more was received, and only then is the
+        # night's count of 11 saved, dated before both. Nobody could be asked about it.
+        rid = await self.made('6', '4'); at = datetime.now(timezone.utc)
+        await self.accept(rid, '6'); await self.moved('received', rid, '1')
+        count = await self.count('11', at)
+        p = (await self.catalog.post('/api/pg/purchases/rudds/bulk-requests/preview', json=self.ask(count))).json()['review']
+        self.assertEqual((D(p['lines'][0]['not_received_base_quantity']), D(p['lines'][0]['requested_base_quantity']), len(p['taken_as_counted'])), (D(3), D(16), 1))
+        self.assertNotIn('not_checked_in', p)
+
+    async def test_a_missed_item_waits_for_its_delivery_and_leaves_out_what_came_later(self):
+        rid = await self.made('2', '4'); at = datetime.now(timezone.utc)
+        event = await self.count('5', at)
+        async with self.pool.acquire() as c, c.transaction():
+            await c.execute('SET LOCAL session_replication_role = replica')
+            await c.execute('DELETE FROM prep_inventory.count_observations WHERE event_id=$1', event)
+            await c.execute('UPDATE prep_inventory.observations SET review_snapshot=$2 WHERE id=$1', event, {'body': {'track': 'bulk'}, 'not_counted': [{'product_id': self.product, 'name': 'Invented', 'reason': 'not_found'}]})
+        async def found():
+            async with self.pool.acquire() as c: return (await missed_counts.waiting(c, 'rudds', dict(await c.fetchrow('SELECT * FROM prep_inventory.observations WHERE id=$1', event)), None))[0]
+        first = await found(); self.assertEqual((first['check_in_first'], first['blocked']), (True, "a Bulk delivery of it isn't checked in yet"))
+        said = (await self.supply())['last_count_at']
+        await self.accept(rid, '2', in_count_at=said); self.assertEqual((await found())['blocked'], None); self.assertIsNone((await found())['note'])
+        await self.moved('received', rid, '1', not_in_count_at=said)
+        self.assertEqual(((await found())['blocked'], (await found())['note'][:21]), (None, 'Some of it came in fr'))
 
     async def test_after_a_count_the_server_takes_no_guess(self):
         rid = await self.made('2', '4'); await self.count('5', datetime.now(timezone.utc))

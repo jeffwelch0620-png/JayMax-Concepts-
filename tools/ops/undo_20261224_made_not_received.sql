@@ -116,8 +116,8 @@ BEGIN
  IF NOT EXISTS (SELECT 1 FROM prep_inventory.bulk_request_lines WHERE not_received_base_quantity IS NOT NULL) THEN
   ALTER TABLE prep_inventory.bulk_request_lines DROP COLUMN not_received_base_quantity;
  END IF;
- IF NOT EXISTS (SELECT 1 FROM prep_inventory.bulk_events WHERE arrived_at IS NOT NULL) THEN
-  ALTER TABLE prep_inventory.bulk_events DROP COLUMN arrived_at;
+ IF NOT EXISTS (SELECT 1 FROM prep_inventory.bulk_events WHERE arrived_at IS NOT NULL OR not_in_count_at IS NOT NULL) THEN
+  ALTER TABLE prep_inventory.bulk_events DROP COLUMN arrived_at, DROP COLUMN not_in_count_at;
  END IF;
 END $$;
 

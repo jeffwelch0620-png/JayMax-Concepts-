@@ -31,7 +31,7 @@ test("a second press after a save sends nothing until what is left is read again
 });
 test("a save whose answer was lost is done with once the page shows it landed", async () => {
   await show(data()); await p.press("Receive Sample ranch"); await p.type("Received Sample ranch", "1"); api.moveHeldBulk.mockRejectedValueOnce(new Error("Network Error")); await p.press("Receive 1 bucket"); expect(p.button("Try the same save again")).toBeDefined();
-  await show(data()); expect(p.button("Try the same save again")).toBeDefined(); await show(data([lot({ movable_base_quantity: "640" })])); expect(p.button("Try the same save again")).toBeUndefined(); expect(p.button("Receive Sample ranch").disabled).toBe(false);
+  await show(data()); expect(p.button("Try the same save again")).toBeDefined(); await show(data([lot({ movable_base_quantity: "640" })])); expect(p.button("Try the same save again")).toBeUndefined(); expect(p.text()).not.toContain("confirmed"); expect(p.button("Receive Sample ranch").disabled).toBe(false);
 });
 test("after a count it asks whether that count already has it", async () => {
   await show(data([lot()], { last_count_at: "2026-12-24 03:14:00+00:00" })); await p.press("Receive Sample ranch"); expect(p.text()).toContain("Was it here for the last count"); expect(p.button("Receive 2 bucket").disabled).toBe(true);
@@ -65,6 +65,10 @@ test("three sent and two here: the rest is still at the kitchen, or it didn't co
 test("a whole delivery checked in after a count says if that count has it; before the server is set up nothing is asked", async () => {
   await receive(data([], { last_count_at: "2026-12-24 03:14:00+00:00" })); expect(p.button("It all came").disabled).toBe(true); await p.press("Yes, it's in that count"); await p.press("It all came"); expect(step().in_count_at).toBe("2026-12-24 03:14:00+00:00");
   api.signBulkStep.mockClear(); await p.show(null); await receive(undefined); await p.type("Received Sample ranch", "2"); await p.press("Save what came"); expect(step()).toEqual({ action: "accept", note: "Received by Sample manager", lines: [{ ordinal: 1, base_quantity: "1280" }] });
+});
+test("an answer about one count isn't used for a newer one", async () => {
+  const at = t => data([], { last_count_at: t }); await receive(at("2026-12-24 03:14:00+00:00")); await p.press("No, it just got here"); expect(p.button("It all came").disabled).toBe(false);
+  await p.show(<Receive rid="berts" request={delivery} by="Sample manager" held={at("2026-12-25 03:14:00+00:00")} onDone={done} />); expect(p.button("It all came").disabled).toBe(true);
 });
 test("stock past its date is one thing for the manager to do", () => {
   const act = lots => needsAction({ supply: { store_id: "berts", requests: [], made_not_received: data(lots) } }); expect(act([lot()])).toEqual([]);
