@@ -42,7 +42,7 @@ class UsfStoreCostTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_charge_not_on_lines_posts_as_separate_store_cost(self):
         doc = await self.usf('42.00')
-        self.assertEqual(doc['status'], 'balanced')
+        self.assertEqual(doc['status'], 'awaiting_review')
         r = await self.post(doc); self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(Decimal(r.json()['document']['totals']['storeCost']), Decimal('2.00'))
         async with self.pool.acquire() as conn:
