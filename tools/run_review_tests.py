@@ -97,6 +97,8 @@ DATABASE_CASES = (
  ('bulk_forecast','BulkForecastDatabaseTests','test_a_day_typed_as_zero_in_planning_is_closed'),
  ('bulk_forecast','BulkForecastDatabaseTests','test_a_retried_load_is_saved_once_and_a_reused_key_is_refused'),
  ('bulk_forecast','BulkForecastDatabaseTests','test_items_that_dont_match_are_named_and_a_file_with_none_is_refused'),
+ ('bulk_forecast','BulkForecastDatabaseTests','test_a_retry_says_what_was_loaded_even_after_the_list_changed'),
+ ('bulk_forecast','BulkForecastDatabaseTests','test_a_trace_short_is_kept_so_pieces_round_up'),
  ('bulk_forecast','BulkForecastDatabaseTests','test_only_someone_who_sets_pars_can_load'),
  ('bulk_manifest','BulkManifestDatabaseTests','test_a_signed_off_request_prints_as_a_manifest_for_both_stores'),
  ('prep_progress_view','BulkProgressDatabaseTests','test_making_store_sees_its_own_bulk_and_the_other_stores_part_with_comments'),

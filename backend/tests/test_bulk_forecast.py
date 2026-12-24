@@ -171,6 +171,18 @@ class BulkForecastDatabaseTests(sheets.BulkPrepSheetDatabaseTests):
         self.assertEqual((first.json()['replayed'], again.json()['replayed'], await self.rows()), (False, True, 1))
         self.assertEqual((await self.load(self.file(source='Other'), key)).status_code, 409)
 
+    async def test_a_retry_says_what_was_loaded_even_after_the_list_changed(self):
+        key, data = str(uuid4()), self.file(); data['items'].append(dict(name='Added later', unit='lb', daily=['1'] * 7))
+        first = (await self.load(data, key)).json()
+        await self.copy_to_rudds('9', identity='added-later', name='Added later')
+        again = (await self.load(data, key)).json()
+        self.assertEqual((again['loaded'], again['skipped']), ([self.name], first['skipped'])); self.assertEqual((len(first['skipped']), await self.rows()), (1, 1))
+
+    async def test_a_trace_short_is_kept_so_pieces_round_up(self):
+        await self.rudds_count('12'); await self.load(self.file(items=[dict(name=self.name, unit='lb', daily=['8.001'] * 7)]))
+        item = (await self.sheet()).json()['sections'][1]['forecast']['items'][0]
+        self.assertEqual((D(item['need']), D(item['short'])), (D('32'), D('20.004')))
+
     async def test_items_that_dont_match_are_named_and_a_file_with_none_is_refused(self):
         other = dict(name='Not on the list', unit='lb', daily=['1'] * 7)
         r = await self.load(self.file(items=self.file()['items'] + [other]))

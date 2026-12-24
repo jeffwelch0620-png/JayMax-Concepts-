@@ -22,7 +22,7 @@ test("what sales say stands beside what the pars say", async () => {
   expect(row(0)).toBe("Sauce32.5 qt3 batches2 batches"); expect(p.text()).toContain("To compare only."); expect(p.text()).toContain("sales through Oct 8, for Friday to Monday");
 });
 test("steaks read in pieces and say when they're made for fewer days", async () => {
-  const name = "Ribeye 14 oz", steak = { ...item, product_id: "r", name, need: "30.40", unit: "each", short: "18.40", make: "2", cover_days: 3 };
+  const name = "Ribeye 14 oz", steak = { ...item, product_id: "r", name, need: "30.40", unit: "each", short: "18.004000", make: "2", cover_days: 3 };
   await p.show(<SalesForecast section={section({ lines: [{ store_id: "berts", product_id: "r", name, source_unit: "each", batches: "1", need_quantity: "16" }], forecast: { ...section().forecast, items: [steak] } })} />);
   expect(row(0)).toBe("Ribeye 14 oz30.4 each, 3 days only19 pieces16 pieces");
 });

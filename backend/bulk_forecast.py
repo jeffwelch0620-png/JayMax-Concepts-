@@ -147,7 +147,8 @@ async def section_forecast(conn, store, run, lines):
         issue = unit_issue(line, r['base_unit'], r['source_unit'], r['factor'])
         short, make = to_make(mapping.times(need.quantize(DUST), r['factor']), line) if not issue else (None, None)
         items.append({'product_id': r['product_id'], 'name': r['name'], 'need': need.quantize(CENT), 'unit': r['source_unit'],
-                      'short': (short / r['factor']).quantize(CENT) if short is not None else None, 'make': make, 'cover_days': own['cover_days'],
+                      'short': (short / r['factor']).quantize(DUST) if short is not None else None,  # steaks round it up to whole pieces
+                      'make': make, 'cover_days': own['cover_days'],
                       'issue': issue})
     through = date.fromisoformat(basis['sales_through'])
     return serial({'sales_through': through, 'source': basis['source'], 'days': days, 'items': items, 'issue': old_sales(through, run)})
@@ -168,6 +169,11 @@ async def load(pool, store, actor, body, request_key):
         await planning.ready(conn)
         if not await installed(conn): raise HTTPException(503, "Amounts from sales aren't set up on this server yet")
         await lock_store(conn, store)
+        prior = await conn.fetchrow("SELECT request_fingerprint, basis FROM prep_inventory.par_proposals WHERE basis->>'load'=$1 LIMIT 1", str(request_key))
+        if prior:
+            if prior['request_fingerprint'] != digest: raise HTTPException(409, 'Request key belongs to another file')
+            # What that load did, not what the Bulk list would match now.
+            return {'request_key': str(request_key), **prior['basis']['receipt'], 'replayed': True}
         plans = {}
         for r in await conn.fetch('''SELECT n.name, v.id, v.product_id, u.source_unit FROM prep_inventory.products p
             JOIN LATERAL (SELECT * FROM prep_inventory.planning_versions v WHERE v.product_id=p.id ORDER BY v.revision DESC LIMIT 1) v ON true
@@ -181,19 +187,15 @@ async def load(pool, store, actor, body, request_key):
             elif not plan: skipped.append({'name': item.name, 'why': "isn't on this store's Bulk list"})
             elif key(plan['source_unit']) != key(item.unit): skipped.append({'name': item.name, 'why': f"is set up in {plan['source_unit']}, not {item.unit}"})
             else: matched.append((item, plan))
-        answer = {'request_key': request_key, 'loaded': sorted((p['name'] for _, p in matched), key=str.casefold), 'skipped': skipped}
-        prior = await conn.fetch("SELECT request_fingerprint FROM prep_inventory.par_proposals WHERE basis->>'load'=$1", str(request_key))
-        if prior:
-            if any(r['request_fingerprint'] != digest for r in prior): raise HTTPException(409, 'Request key belongs to another file')
-            return serial(answer | {'replayed': True})
+        receipt = {'loaded': sorted((p['name'] for _, p in matched), key=str.casefold), 'skipped': skipped}
         if not matched: raise HTTPException(422, 'Nothing was loaded. ' + '; '.join(f"{s['name']} {s['why']}" for s in skipped))
-        whole = body.model_dump(mode='json', exclude={'items'}) | {'load': str(request_key)}
+        whole = body.model_dump(mode='json', exclude={'items'}) | {'load': str(request_key), 'receipt': receipt}
         for item, plan in matched:
             await conn.execute('''INSERT INTO prep_inventory.par_proposals(store_id,product_id,base_planning_version_id,week_of,daily_pars,method,basis,proposed_by,
                 request_key,request_fingerprint) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)''', store, plan['product_id'], plan['id'],
                 body.sales_through - timedelta(days=body.sales_through.weekday()), item.daily, METHOD,
                 whole | item.model_dump(mode='json', include={'fixed', 'cover_days'}), actor, uuid5(request_key, str(plan['product_id'])), digest)
-        return serial(answer | {'replayed': False})
+        return {'request_key': str(request_key), **receipt, 'replayed': False}
 
 
 def install_routes(router, context):
