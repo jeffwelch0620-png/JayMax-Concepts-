@@ -29,6 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 import analytics
 import order_calendar
+import toast_sales
 from purchase_api import serial
 from purchase_parser import fingerprint
 
@@ -121,21 +122,20 @@ async def portion_rows(conn, store, kind=None, guid=None):
         AND ($3::uuid IS NULL OR sold_guid=$3) ORDER BY recorded_at, id''', store, kind, guid)
 
 
-SOLD = '''SELECT 'item' AS kind, s.item_guid AS guid, min(s.display_name) AS name, sum(s.quantity) AS quantity, sum(s.net_amount) AS amount
-        FROM integrations.toast_item_sales s JOIN integrations.toast_location_map m ON m.toast_restaurant_guid=s.toast_restaurant_guid
-        WHERE m.store_id=$1 AND s.business_date BETWEEN $2 AND $3 AND s.item_guid IS NOT NULL GROUP BY s.item_guid
-    UNION ALL
-    SELECT 'modifier', s.option_guid, min(s.display_name), sum(s.quantity), sum(s.amount)
-        FROM integrations.toast_modifier_sales s JOIN integrations.toast_location_map m ON m.toast_restaurant_guid=s.toast_restaurant_guid
-        WHERE m.store_id=$1 AND s.business_date BETWEEN $2 AND $3 AND s.option_guid IS NOT NULL GROUP BY s.option_guid'''
+async def modifiers_with_portions(conn, store):
+    """Add-ons that have ever had portions here: the only add-ons a comparison with sales needs."""
+    if not await installed(conn): return []
+    return [r['sold_guid'] for r in await conn.fetch(f"SELECT DISTINCT sold_guid FROM {TABLE} WHERE store_id=$1 AND sold_kind='modifier'", store)]
 
 
-async def menu(conn, store, today):
+async def menu(conn, store, today, source=None):
     """What sold in the last 90 days (plus anything that already has portions) with the portions that stand today."""
     toast = analytics.TOAST_STORE.get(store)
-    if toast is None or not await analytics.toast_readable(conn): return {'available': False, 'reason': 'toast'}
+    source = source or toast_sales.Local(conn)
+    problem = toast_sales.NOT_HERE if toast is None else await source.problem()
+    if problem: return {'available': False, 'reason': problem}
     if not await installed(conn): return {'available': False, 'reason': 'migration'}
-    sold = {(r['kind'], r['guid']): dict(r) for r in await conn.fetch(SOLD, toast, today - timedelta(days=MENU_DAYS), today)}
+    sold = {(r['kind'], r['guid']): dict(r) for r in await source.sold(toast, today - timedelta(days=MENU_DAYS), today)}
     grouped = {}
     for r in await portion_rows(conn, store):
         grouped.setdefault((r['sold_kind'], r['sold_guid']), []).append(r)
@@ -152,21 +152,20 @@ async def menu(conn, store, today):
 
 
 async def save(pool, store, actor, body, key):
+    toast = analytics.TOAST_STORE.get(store)
+    fetched = await toast_sales.for_change(toast, body.sold_kind, body.sold_guid)
     digest = fingerprint(serial({'store': store, 'actor': actor, 'change': body.model_dump(mode='json')})).hex()
     async with pool.acquire() as conn, conn.transaction():
         if not await installed(conn): raise HTTPException(503, 'Menu portions are awaiting their migration')
-        toast = analytics.TOAST_STORE.get(store)
-        if toast is None or not await analytics.toast_readable(conn): raise HTTPException(503, 'Toast sales are not available to this server')
+        source = fetched or toast_sales.Local(conn)
+        if toast is None or await source.problem(): raise HTTPException(503, 'Toast sales are not available to this server')
         await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended('menu-portions:'||$1||':'||$2,0))", store, str(body.sold_guid))
         prior = await conn.fetch(f'SELECT * FROM {TABLE} WHERE request_key=$1', key)
         if prior:
             if any(r['store_id'] != store or r['recorded_by'] != actor or r['request_fingerprint'] != digest for r in prior):
                 raise HTTPException(409, 'Request key belongs to another portion change')
             return serial({'saved': len(prior), 'replayed': True})
-        table = 'toast_item_sales' if body.sold_kind == 'item' else 'toast_modifier_sales'
-        column = 'item_guid' if body.sold_kind == 'item' else 'option_guid'
-        if not await conn.fetchval(f'''SELECT EXISTS(SELECT 1 FROM integrations.{table} s JOIN integrations.toast_location_map m
-                ON m.toast_restaurant_guid=s.toast_restaurant_guid WHERE m.store_id=$1 AND s.{column}=$2)''', toast, body.sold_guid):
+        if not await source.was_sold(toast, body.sold_kind, body.sold_guid):
             raise HTTPException(422, 'That menu item has no Toast sales at this store')
         wanted = {line.product_id: line.base_quantity for line in body.lines}
         units = {r['id']: r['base_unit'] for r in await conn.fetch(
@@ -197,31 +196,24 @@ async def history(conn, store, kind, guid):
 
 # ---- Analytics section ----------------------------------------------------------------------------
 
-async def prep_against_sales(conn, store, start, end, track):
+async def prep_against_sales(conn, store, start, end, track, source=None):
     toast = analytics.TOAST_STORE.get(store)
-    if toast is None or not await installed(conn) or not await analytics.toast_readable(conn): return {'available': False}
+    if toast is None or not await installed(conn): return {'available': False}
+    source = source or toast_sales.Local(conn)
+    problem = await source.problem()
+    if problem: return analytics.no_sales(problem)
     if not await analytics._has(conn, 'prep_inventory.batch_events', 'prep_inventory.batch_movements',
                                 'prep_inventory.observations', 'prep_inventory.waste_movements', 'prep_inventory.count_observations'):
         return {'available': False}
     catalog = {r['product_id']: r for r in await products(conn, store)}
     keep = lambda p: p in catalog and (track is None or catalog[p]['track'] == track)
 
-    # Sold per day, and the portions that stood each day.
-    sold = await conn.fetch('''SELECT 'item' AS kind, s.business_date, s.item_guid AS guid, min(s.display_name) AS name,
-            sum(s.quantity) AS quantity, sum(s.net_amount) AS amount
-        FROM integrations.toast_item_sales s JOIN integrations.toast_location_map m ON m.toast_restaurant_guid=s.toast_restaurant_guid
-        WHERE m.store_id=$1 AND s.business_date BETWEEN $2 AND $3 AND s.item_guid IS NOT NULL GROUP BY s.business_date, s.item_guid
-        UNION ALL
-        SELECT 'modifier', s.business_date, s.option_guid, min(s.display_name), sum(s.quantity), sum(s.amount)
-        FROM integrations.toast_modifier_sales s JOIN integrations.toast_location_map m ON m.toast_restaurant_guid=s.toast_restaurant_guid
-        WHERE m.store_id=$1 AND s.business_date BETWEEN $2 AND $3 AND s.option_guid IS NOT NULL GROUP BY s.business_date, s.option_guid''',
-                            toast, start, end)
-    open_items = await conn.fetchval('''SELECT coalesce(sum(s.net_amount),0) FROM integrations.toast_item_sales s
-        JOIN integrations.toast_location_map m ON m.toast_restaurant_guid=s.toast_restaurant_guid
-        WHERE m.store_id=$1 AND s.business_date BETWEEN $2 AND $3 AND s.item_guid IS NULL''', toast, start, end)
+    # The portions that stood each day, and what sold.
     grouped = {}
     for r in await portion_rows(conn, store):
         grouped.setdefault((r['sold_kind'], r['sold_guid']), []).append(r)
+    sold = await source.sold_by_day(toast, start, end, [guid for kind, guid in grouped if kind == 'modifier'])
+    open_items = await source.open_items(toast, start, end)
     implied, missing, sources = {}, {}, {}
     coverage = {'mapped': Decimal(0), 'no_prep': Decimal(0), 'missing': Decimal(0), 'open_items': analytics._num(open_items)}
     modifiers_mapped = set()
@@ -336,8 +328,7 @@ async def prep_against_sales(conn, store, start, end, track):
                     'gap_percent': round(gap / use * 100) if gap is not None and use else None, 'from_sales': top})
     out.sort(key=lambda r: (not r['has_portions'], -abs(r['gap_percent'] or 0), r['name']))
     total = coverage['mapped'] + coverage['no_prep'] + coverage['missing'] + coverage['open_items']
-    days = await conn.fetch('SELECT business_date, status FROM integrations.toast_daily_sales WHERE store_id=$1 AND business_date BETWEEN $2 AND $3',
-                            toast, start, end)
+    days = await source.statuses(toast, start, end)
     return {'available': True, 'items': out[:ROW_LIMIT], 'item_count': len(out),
             'coverage': {**coverage, 'total': total,
                          'covered_percent': round((coverage['mapped'] + coverage['no_prep']) / total * 100) if total else None},
@@ -365,8 +356,10 @@ def create_router(pool_factory, store_check, manager_authorize, clock=lambda: da
     async def read(store: str, request: Request):
         if not analytics.enabled(): raise HTTPException(503, 'Analytics is not switched on')
         store_check(store); manager_authorize(request, store, False, require='see_analytics')
+        day = today()
+        source = await toast_sales.for_menu(analytics.TOAST_STORE.get(store), day - timedelta(days=MENU_DAYS), day)
         async with pool_factory().acquire() as conn, conn.transaction(isolation='repeatable_read', readonly=True):
-            return serial({**await menu(conn, store, today()), 'can_edit': can_edit(request, store), 'store_id': store})
+            return serial({**await menu(conn, store, day, source), 'can_edit': can_edit(request, store), 'store_id': store})
 
     @router.get('/api/pg/menu-portions/{store}/history')
     async def read_history(store: str, request: Request, kind: Literal['item', 'modifier'], guid: UUID):

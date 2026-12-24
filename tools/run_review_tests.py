@@ -25,7 +25,7 @@ OFFLINE_CLASSES = ('staff_login::StaffLoginModelTests stations::StationModelTest
 OFFLINE_CLASSES += ['reviewed_par_install::ParInstallGuards','reviewed_par_install::ParInstallReceiptTests',
                     's1_observation_pg::CollectorFixtureSafetyTests',
                     'par_role_preflight::ParRolePreflightGuards','deployment_readiness::ReadinessBatchTests',
-                    'batched_fingerprints::BatchedFingerprintGuards','analytics::AnalyticsModelTests','bulk_prep_sheet::SheetModelTests','prep_progress_view::ProgressModelTests','bulk_manifest::ManifestModelTests','night_count_status::StatusModelTests']
+                    'batched_fingerprints::BatchedFingerprintGuards','analytics::AnalyticsModelTests','toast_sales::ToastSalesTests','bulk_prep_sheet::SheetModelTests','prep_progress_view::ProgressModelTests','bulk_manifest::ManifestModelTests','night_count_status::StatusModelTests']
 DATABASE_CASES = (
  ('analytics','AnalyticsDatabaseTests','test_a_short_bulk_run_and_a_delivery_accepted_short'),
  ('staff_login','StaffLoginDatabaseTests','test_an_owner_issues_the_first_pin_and_the_employee_replaces_it'),
@@ -376,6 +376,13 @@ DATABASE_CASES += tuple(('agent_records','AgentRecordDatabaseTests',name) for na
  'test_an_acceptance_names_an_agent_plan_with_exactly_the_proposed_pars',
  'test_an_issue_keeps_the_words_said_and_its_status_is_a_new_row'))
 
+
+# Toast sales through another project's read-only door (2026-12-23).
+DATABASE_CASES += tuple(('toast_sales','ToastDoorDatabaseTests',name) for name in (
+ 'test_the_door_gives_the_same_figures_as_reading_the_tables',
+ 'test_the_door_needs_its_key_and_gives_nothing_but_sales',
+ 'test_the_door_refuses_wide_ranges_unknown_parts_and_stores',
+ 'test_sample_sales_are_never_shown_as_sales'))
 
 # Nightly staging prep export (2026-12-21).
 OFFLINE_CLASSES += ['staging_prep_export::ExportGuardTests']
