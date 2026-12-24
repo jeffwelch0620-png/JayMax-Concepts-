@@ -17,6 +17,12 @@ test("a read-only login without the Auditor position keeps dashboard and history
 test("staff, managers and owners keep their tabs", () => {
   expect(ids({ role: "staff" }, on)).toEqual(["dashboard", "counts", "prep"]);
   expect(ids({ role: "manager", position: "KM" }, on)).toEqual(["dashboard", "counts", "prep", "history", "managerOverview", "managerHandoff"]);
-  expect(ids({ role: "manager", position: "GM" }, on)).toContain("analytics");
   expect(ids({ role: "owner" }, { analyticsEnabled: true })).toEqual(["dashboard", "counts", "prep", "history", "analytics", "managerOverview"]);
+});
+
+test("a General Manager sees only the Managers page, Prep and Counts for the trial", () => {
+  expect(ids({ role: "manager", position: "GM" }, on)).toEqual(["counts", "prep", "managerOverview"]);
+  // Other manager positions, and a manager with no position, keep their tabs.
+  expect(ids({ role: "manager", position: "BPM" }, on)).toEqual(["dashboard", "counts", "prep", "history", "managerOverview", "managerHandoff"]);
+  expect(ids({ role: "manager" }, on)).toEqual(["dashboard", "counts", "prep", "history", "managerOverview", "managerHandoff"]);
 });

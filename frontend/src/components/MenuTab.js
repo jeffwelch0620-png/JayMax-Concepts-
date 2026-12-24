@@ -23,7 +23,7 @@ export function MenuTab({ dishes, onAddNew, onOpenDish }) {
         if (!list.length) return null;
         return (
           <div key={cat.code} className="mb-6">
-            <Banner title={cat.name} right={<Pill color="var(--jm-accent)" bg="#1E293B">{list.length}</Pill>} />
+            <Banner title={cat.name} right={<Pill color="var(--jm-accent)" bg="var(--jm-surface-3)">{list.length}</Pill>} />
             <div className={`${cardCls} overflow-hidden`}>
               <table className="ops-table">
                 <thead><tr><th>Code</th><th>Item</th><th>Description</th><th>Price</th></tr></thead>

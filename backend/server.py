@@ -271,7 +271,7 @@ async def collaboration_security(request: Request, call_next):
         return JSONResponse({"detail": "Location access denied"}, status_code=403)
     role = user.get("role")
     personal = user.get("kind") == "staff"
-    if personal and not (PERSONAL_STAFF_ROUTE.fullmatch(route_path) or staff_login.night_count_request(user, request.method, route_path)):
+    if personal and not (PERSONAL_STAFF_ROUTE.fullmatch(route_path) or staff_login.duty_request(user, request.method, route_path)):
         return JSONResponse({"detail": "Signed-in staff can use the employee screens only"}, status_code=403)
     if route_path.startswith(OWNER_PATHS) and role != "owner":
         return JSONResponse({"detail": "Owner role required"}, status_code=403)
@@ -918,6 +918,8 @@ def _access_for(position, role, locations):
             raise HTTPException(400, "Unknown position")
         role = positions.role_for(position)
     locations = sorted(RIDS) if role == "owner" else sorted(set(locations) & RIDS)
+    if len(locations) > 1 and not positions.many_stores(position, role):
+        raise HTTPException(400, "This login works at one store. Pick one.")
     return role, locations
 
 @api_router.post("/auth/users")
@@ -5984,8 +5986,9 @@ def _purchase_actor(request, store_id, write, require=None):
     if not user:
         raise HTTPException(401, 'Authentication required')
     if user.get('kind') == 'staff':
-        # A night manager's name + PIN session reads and saves its own store's nightly count, nothing else here.
-        if require or not staff_login.night_count_request(user, request.method, request.scope['path'].removeprefix('/api/pg')) \
+        # A night manager's name + PIN session reads and saves its own store's nightly count, and a prep tablet's
+        # reads its own Bulk prep sheet and enters what was made. Nothing else here.
+        if require or not staff_login.duty_request(user, request.method, request.scope['path'].removeprefix('/api/pg')) \
                 or user.get('store') != store_id:
             raise HTTPException(403, 'Signed-in staff can use the employee screens only')
         return user['sub']

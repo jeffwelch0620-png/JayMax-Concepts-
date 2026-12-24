@@ -36,6 +36,17 @@ class ZoneModelTests(unittest.TestCase):
                     {'zone_layout_id': str(uuid4()), 'lines': [self.line(quantity='1')]}):
             with self.assertRaises(ValueError): observations.CountIn(**STAMP, **bad)
 
+    def test_an_item_is_counted_or_marked_not_counted_once(self):
+        line, other = self.line(quantity='2'), str(uuid4())
+        skipped = {'product_version_id': other, 'reason': 'not_found'}
+        body = observations.CountIn(**STAMP, lines=[line], not_counted=[skipped])
+        self.assertEqual(observations.body_dump(body)['not_counted'], [skipped])
+        # A count without any keeps its earlier shape, so its fingerprint does not change.
+        self.assertNotIn('not_counted', observations.body_dump(observations.CountIn(**STAMP, lines=[line])))
+        for bad in ([skipped, skipped], [skipped | {'product_version_id': line['product_version_id']}], [skipped | {'reason': 'busy'}], [{'product_version_id': other}]):
+            with self.assertRaises(ValueError): observations.CountIn(**STAMP, lines=[line], not_counted=bad)
+        with self.assertRaises(ValueError): observations.CountIn(**STAMP, lines=[], not_counted=[skipped])
+
     def test_an_items_zones_all_carry_a_unit_or_none(self):
         unit = str(uuid4())
         both = observations.CountLine(**self.line(zones=[{'zone_code': 'walk-in', 'quantity': '1', 'profile_id': unit},

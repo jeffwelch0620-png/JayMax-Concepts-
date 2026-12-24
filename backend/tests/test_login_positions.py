@@ -47,6 +47,22 @@ class LoginPositionTests(catalog.CatalogIntegrityTests):
         for body in ({'position': 'CHEF', 'locations': ['berts']}, {'position': 'GM', 'locations': []}):
             self.assertEqual((await self.owner_client.put(f"/api/auth/users/{made.json()['id']}/access", json=body)).status_code, 400)
 
+    async def test_a_store_login_has_one_store(self):
+        def login(email, **more): return {'email': email, 'password': 'invented-store-password', 'role': 'manager', **more}
+        both = ['berts', 'rudds']
+        for more in ({'position': 'GM'}, {'position': 'KM'}, {}, {'role': 'staff'}, {'position': 'BPC'}):
+            refused = await self.owner_client.post('/api/auth/users', json=login('two@example.invalid', locations=both, **more))
+            self.assertEqual(refused.status_code, 400, more)
+            self.assertIn('one store', refused.json()['detail'])
+        gm = await self.owner_client.post('/api/auth/users', json=login('gm@example.invalid', position='GM', locations=['berts']))
+        self.assertEqual(gm.status_code, 200, gm.text)
+        widened = await self.owner_client.put(f"/api/auth/users/{gm.json()['id']}/access", json={'position': 'GM', 'locations': both})
+        self.assertEqual(widened.status_code, 400, widened.text)
+        # The Prep Manager and read-only logins may hold more than one, and an owner always has every store.
+        for email, more in (('bpm@example.invalid', {'position': 'BPM'}), ('reader@example.invalid', {'role': 'readonly'})):
+            made = await self.owner_client.post('/api/auth/users', json=login(email, locations=both, **more))
+            self.assertEqual((made.status_code, made.json().get('locations')), (200, both), made.text)
+
     async def test_database_keeps_position_and_access_class_together(self):
         async with self.pool.acquire() as c:
             with self.assertRaises(asyncpg.CheckViolationError):

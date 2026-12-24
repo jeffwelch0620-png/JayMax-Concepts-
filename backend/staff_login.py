@@ -10,7 +10,8 @@ migrations/20261101_staff_personal_login.sql holds the tables.
 
 Roster roles (Jeff 2026-12-20, "Simple Name/Pin Logins for now"): a night manager's session also opens
 their own store's nightly prep count (read the count sheet, review and save a count; never zones, waste or
-corrections); a prep tablet is an ordinary employee session that opens on Bulk prep. A session carries its
+corrections); a prep tablet's session opens its own kitchen's Bulk prep sheet and enters what was made, which a
+manager then saves and signs off. A session carries its
 person's role and ends if the role changes. migrations/20261221_staff_roster_roles.sql allows the two roles.
 """
 import asyncio
@@ -42,9 +43,14 @@ STORE_ZONE = ZoneInfo('America/New_York')  # all three stores are in Eastern Ten
 RETIRED = 'The store PIN is retired. Sign in with your own name and PIN.'
 ROLES = ('cook', 'owner_admin', 'night_manager', 'prep_tablet')
 NIGHT_MANAGER = 'night_manager'
+PREP_TABLET = 'prep_tablet'
 # The nightly count a night manager's session may use, by method and path below /api/pg.
 NIGHT_COUNT = (('GET', re.compile(r'/purchases/([^/]+)/prep-observations/setup')),
                ('POST', re.compile(r'/purchases/([^/]+)/prep-observations/count(?:/preview)?')))
+# The Bulk prep sheet a prep tablet's session may use: read it, and enter what was made for a manager to save
+# (bulk_sheet_entries.py). Never production, sign-off, or another store's sheet.
+PREP_SHEET = (('GET', re.compile(r'/purchases/([^/]+)/bulk-prep-sheet/\d{4}-\d{2}-\d{2}')),
+              ('POST', re.compile(r'/purchases/([^/]+)/bulk-prep-sheet/\d{4}-\d{2}-\d{2}/entries')))
 # Wrong PINs across a whole store, on top of each person's lockout, so cycling through names is slow.
 store_limiter = staff_pin_security.PinAttemptLimiter(Path(tempfile.gettempdir()) / 'jaymax-staff-pin' / 'personal.sqlite3', limit=30, window=60)
 
@@ -91,13 +97,27 @@ def pin_ok(pin, stored):
         return False
 
 
-def night_count_request(user, method, route_path):
-    """Whether a request is a night manager's session reading or saving their own store's nightly count."""
-    if not user or user.get('kind') != 'staff' or user.get('duty') != NIGHT_MANAGER: return False
-    for allowed, pattern in NIGHT_COUNT:
+def _own_store_request(user, duty, routes, method, route_path):
+    if not user or user.get('kind') != 'staff' or user.get('duty') != duty: return False
+    for allowed, pattern in routes:
         match = pattern.fullmatch(route_path)
         if match and method == allowed: return match.group(1) == user.get('store')
     return False
+
+
+def night_count_request(user, method, route_path):
+    """Whether a request is a night manager's session reading or saving their own store's nightly count."""
+    return _own_store_request(user, NIGHT_MANAGER, NIGHT_COUNT, method, route_path)
+
+
+def prep_sheet_request(user, method, route_path):
+    """Whether a request is a prep tablet's session reading its own kitchen's Bulk prep sheet or entering what was made."""
+    return _own_store_request(user, PREP_TABLET, PREP_SHEET, method, route_path)
+
+
+def duty_request(user, method, route_path):
+    """The few manager routes a roster role opens for its own store."""
+    return night_count_request(user, method, route_path) or prep_sheet_request(user, method, route_path)
 
 
 def acting_member(actor, member_id):

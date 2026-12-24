@@ -2,10 +2,12 @@ import React, { useEffect, useRef, useState } from "react";
 import { storeMark } from "../theme/storeMark";
 import { Lock } from "lucide-react";
 import { RESTAURANTS } from "../lib/calc";
+import { offeredStores } from "../lib/tabletStore";
 import * as api from "../lib/api";
 import { inpCls, btnAcc, btnGhost, cardCls } from "./common";
 
 const PIN = /^[0-9]{4,5}$/;
+const bigBox = "min-h-[64px] !text-xl";
 const detail = (e, fallback) => {
   const d = e?.response?.data?.detail;
   return typeof d === "string" ? d : d?.message || fallback;
@@ -13,11 +15,16 @@ const detail = (e, fallback) => {
 
 // Employee sign-in: own name and PIN (Jeff 2026-10-30). The name is typed, with matches from 2
 // letters on, so the store's roster is never listed. A first PIN from an owner is replaced here.
-export function StaffSignIn({ rid, setRid, onSignedIn }) {
+// large: the new screens' big buttons and boxes (Jeff 2026-12-21: "Large and easy to press like all others").
+export function StaffSignIn({ rid, setRid, onSignedIn, large = false, stores = RESTAURANTS }) {
+  const offered = offeredStores(stores);
   const remembered = api.rememberedStaff(rid);
   const [member, setMember] = useState(remembered ? { id: remembered.id, name: remembered.name } : null);
   const [query, setQuery] = useState("");
   const [matches, setMatches] = useState([]);
+  const [looked, setLooked] = useState("");   // the typed text the shown matches answer, so "no match" never shows early
+  const [active, setActive] = useState(-1);   // the highlighted name in the dropdown (arrow keys)
+  const [open, setOpen] = useState(true);     // Escape hides the dropdown without forgetting the matches
   const [pin, setPin] = useState("");
   const [newPin, setNewPin] = useState(null);   // set once the server asks for the employee's own PIN
   const [confirmPin, setConfirmPin] = useState("");
@@ -37,14 +44,33 @@ export function StaffSignIn({ rid, setRid, onSignedIn }) {
 
   useEffect(() => {
     const sequence = ++lookups.current;
-    if (!rid || member || query.trim().length < 2) { setMatches([]); return undefined; }
+    setActive(-1); setOpen(true);
+    if (!rid || member || query.trim().length < 2) { setMatches([]); setLooked(""); return undefined; }
+    const typed = query.trim();
     const timer = setTimeout(() => {
-      api.staffSignInNames(rid, query.trim())
-        .then(names => { if (sequence === lookups.current) setMatches(names); })
-        .catch(() => { if (sequence === lookups.current) setMatches([]); });
+      api.staffSignInNames(rid, typed)
+        .then(names => { if (sequence === lookups.current) { setMatches(names); setLooked(typed); setActive(-1); } })
+        .catch(() => { if (sequence === lookups.current) { setMatches([]); setLooked(""); } });
     }, 200);
     return () => clearTimeout(timer);
   }, [rid, member, query]);
+
+  function pick(m) { setMember(m); setMatches([]); setLooked(""); setActive(-1); setTimeout(() => pinBox.current?.focus(), 0); }
+  // The name box is a dropdown (Jeff 2026-12-21): matching names at this store open under it as they type,
+  // from 2 letters on (the store's roster is still never listed); arrows move, Enter picks, Escape closes.
+  function nameKeys(e) {
+    if (!matches.length) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (!open) { setOpen(true); setActive(e.key === "ArrowDown" ? 0 : matches.length - 1); return; }
+      setActive(i => e.key === "ArrowDown" ? (i + 1) % matches.length : (i <= 0 ? matches.length : i) - 1);
+    }
+    else if (e.key === "Enter" && open && (active >= 0 || matches.length === 1)) {
+      const m = matches[active >= 0 ? active : 0];   // a highlight left from earlier results never picks nothing
+      if (m) { e.preventDefault(); pick(m); }
+    }
+    else if (e.key === "Escape") { setOpen(false); setActive(-1); }
+  }
 
   function notMe() {
     attempts.current += 1; setBusy(false);
@@ -83,50 +109,58 @@ export function StaffSignIn({ rid, setRid, onSignedIn }) {
   const enter = (e) => { if (e.key === "Enter") signIn(); };
   return (
     <div className={`${cardCls} p-6`} data-testid="staff-sign-in">
-      <div className="flex items-center gap-2 mb-4"><Lock size={16} style={{ color: "#F97316" }} /><span className="font-display font-bold text-slate-100">Sign in with your name and PIN</span></div>
-      <div className="flex gap-2 mb-4 flex-wrap">
-        {RESTAURANTS.map((r) => (
+      <div className="flex items-center gap-2 mb-4"><Lock size={16} style={{ color: "var(--jm-brand)" }} /><span className={`font-display font-bold text-slate-100 ${large ? "text-2xl" : ""}`}>Sign in with your name and PIN</span></div>
+      {offered.length === 1 && rid === offered[0].id ? <p className={`mb-4 font-bold text-slate-100 ${large ? "text-xl" : ""}`} data-testid="staff-only-store">{offered[0].short}</p>
+      : <div className={large ? "grid grid-cols-3 gap-2 mb-4" : "flex gap-2 mb-4 flex-wrap"}>
+        {offered.map((r) => (
           <button key={r.id} onClick={() => setRid(r.id)} data-testid={`staff-store-${r.id}`}
-            className={`rounded-full px-4 py-2 text-sm font-bold border transition ${rid === r.id ? "text-jm-on-accent" : "text-slate-400 bg-jm-surface border-jm-line"}`}
+            aria-pressed={rid === r.id}
+            className={`${large ? "rounded-xl min-h-[72px] px-2 text-lg border-2" : "rounded-full px-4 py-2 text-sm border"} font-bold transition ${rid === r.id ? "text-jm-on-accent" : `bg-jm-surface ${large ? "text-jm-ink-strong border-jm-line-strong" : "text-slate-400 border-jm-line"}`}`}
             style={rid === r.id ? { background: storeMark(r.id), borderColor: storeMark(r.id) } : {}}>
             {r.short}
           </button>
         ))}
-      </div>
+      </div>}
       {member ? (
         <div className="flex items-center gap-3 mb-3" data-testid="staff-sign-in-name">
-          <span className="font-bold text-slate-100">{member.name}</span>
-          <button className={btnGhost} onClick={notMe} data-testid="staff-not-me">Not you?</button>
+          <span className={`font-bold text-slate-100 ${large ? "text-xl" : ""}`}>{member.name}</span>
+          <button className={`${btnGhost} ${large ? "min-h-[56px] !text-base" : ""}`} onClick={notMe} data-testid="staff-not-me">Not you?</button>
         </div>
       ) : (
-        <div className="mb-3">
-          <input className={`${inpCls} w-full`} aria-label="Your name" placeholder="Start typing your name" autoComplete="off"
-            value={query} onChange={(e) => setQuery(e.target.value)} disabled={!rid} data-testid="staff-name-entry" />
-          {matches.length > 0 && <div className="flex flex-col gap-1 mt-2" data-testid="staff-name-matches">
-            {matches.map((m) => (
-              <button key={m.id} className={`${cardCls} p-2 text-left font-bold text-slate-100`} onClick={() => { setMember(m); setMatches([]); setTimeout(() => pinBox.current?.focus(), 0); }}
-                data-testid={`staff-name-${m.id}`}>{m.name}</button>
+        <div className="mb-3 relative">
+          <input className={`${inpCls} w-full ${large ? bigBox : ""}`} aria-label="Your name" placeholder="Start typing your name" autoComplete="off"
+            role="combobox" aria-autocomplete="list" aria-expanded={open && matches.length > 0} aria-controls="staff-name-options"
+            aria-activedescendant={open && active >= 0 && matches[active] ? `staff-name-option-${matches[active].id}` : undefined}
+            value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={nameKeys} disabled={!rid} data-testid="staff-name-entry" />
+          {open && matches.length > 0 && <ul id="staff-name-options" role="listbox" aria-label="Matching names"
+            className="absolute left-0 right-0 top-full mt-1 z-10 rounded-lg border border-jm-line-strong bg-jm-surface shadow-lg overflow-hidden" data-testid="staff-name-matches">
+            {matches.map((m, i) => (
+              <li key={m.id} id={`staff-name-option-${m.id}`} role="option" aria-selected={i === active}
+                className={`${large ? "min-h-[60px] text-lg flex items-center" : "min-h-[44px]"} px-3 py-3 font-bold text-slate-100 cursor-pointer ${i === active ? "bg-jm-bg" : ""}`}
+                onMouseDown={(e) => e.preventDefault()} onClick={() => pick(m)} data-testid={`staff-name-${m.id}`}>{m.name}</li>
             ))}
-          </div>}
+          </ul>}
+          {rid && query.trim().length === 1 && <p className="text-xs text-slate-400 mt-1" data-testid="staff-name-hint">Keep typing: names show from 2 letters.</p>}
+          {rid && !matches.length && looked && looked === query.trim() && <p className="text-xs text-amber-300 mt-1" role="status" data-testid="staff-name-none">No one at this store matches. Check the spelling or the store, or ask your manager.</p>}
         </div>
       )}
       {/* The PIN box appears once a name is picked, with the cursor in it, so nothing moves under a tap (step E). */}
       {member && <input type="password" inputMode="numeric" autoComplete="off" aria-label={newPin === null ? "Your PIN" : "PIN you were given"}
-        className={`${inpCls} w-full text-center text-xl tracking-[0.4em] mb-3`} placeholder="••••" maxLength={5} ref={pinBox}
+        className={`${inpCls} w-full text-center text-xl tracking-[0.4em] mb-3 ${large ? bigBox : ""}`} placeholder="••••" maxLength={5} ref={pinBox}
         value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} onKeyDown={newPin === null ? enter : undefined} data-testid="staff-pin-entry" />}
       {newPin !== null && <div className="flex flex-col gap-2 mb-3" data-testid="staff-new-pin">
         <p className="text-sm text-slate-300">Choose your own PIN (4 or 5 digits). It can match your Toast clock-in code.</p>
-        <input type="password" inputMode="numeric" autoComplete="off" aria-label="New PIN" className={`${inpCls} text-center text-xl tracking-[0.4em]`}
+        <input type="password" inputMode="numeric" autoComplete="off" aria-label="New PIN" className={`${inpCls} text-center text-xl tracking-[0.4em] ${large ? bigBox : ""}`}
           maxLength={5} value={newPin} onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ""))} data-testid="staff-new-pin-entry" />
-        <input type="password" inputMode="numeric" autoComplete="off" aria-label="New PIN again" className={`${inpCls} text-center text-xl tracking-[0.4em]`}
+        <input type="password" inputMode="numeric" autoComplete="off" aria-label="New PIN again" className={`${inpCls} text-center text-xl tracking-[0.4em] ${large ? bigBox : ""}`}
           maxLength={5} value={confirmPin} onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, ""))} onKeyDown={enter} data-testid="staff-new-pin-confirm" />
       </div>}
-      <label className="flex items-center gap-2 text-sm text-slate-400 mb-4">
-        <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} data-testid="staff-remember-me" />
+      <label className={`flex items-center gap-2 text-slate-400 mb-4 ${large ? "text-base min-h-[48px]" : "text-sm"}`}>
+        <input type="checkbox" className={large ? "w-6 h-6" : undefined} checked={remember} onChange={(e) => setRemember(e.target.checked)} data-testid="staff-remember-me" />
         Remember my name on this device
       </label>
-      <button className={`${btnAcc} w-full justify-center`} onClick={signIn} disabled={busy} data-testid="staff-sign-in-button">{busy ? "Signing in…" : "Sign in"}</button>
-      {err && <div className="text-red-400 text-xs mt-3" role="alert" data-testid="staff-error">{err}</div>}
+      <button className={`${btnAcc} w-full justify-center ${large ? "min-h-[72px] !text-xl" : ""}`} onClick={signIn} disabled={busy} data-testid="staff-sign-in-button">{busy ? "Signing in…" : "Sign in"}</button>
+      {err && <div className={`text-red-400 mt-3 ${large ? "text-base font-semibold" : "text-xs"}`} role="alert" data-testid="staff-error">{err}</div>}
     </div>
   );
 }

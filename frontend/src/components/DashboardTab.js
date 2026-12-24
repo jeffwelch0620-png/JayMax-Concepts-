@@ -114,7 +114,7 @@ export function DashboardTab({ rid, items, purchases, dishes, adjustments, sales
                 <tr key={r.item.controlNumber}>
                   <td><button onClick={() => onOpenHistory(r.item.controlNumber)} className="font-bold hover:underline" style={{ color: "var(--jm-accent)" }}>{r.item.controlNumber}</button> — {r.item.name}</td>
                   <td className="num">{num(r.unexplainedPortions, 1)}</td>
-                  <td className="num font-bold" style={{ color: (r.unexplainedCost || 0) > 0 ? "#EF4444" : "#10B981" }}>{fmtMoney(r.unexplainedCost)}</td>
+                  <td className="num font-bold" style={{ color: (r.unexplainedCost || 0) > 0 ? "var(--jm-bad)" : "var(--jm-ok)" }}>{fmtMoney(r.unexplainedCost)}</td>
                 </tr>))}
               </tbody></table>
           )}
@@ -123,7 +123,7 @@ export function DashboardTab({ rid, items, purchases, dishes, adjustments, sales
           <SectionLabel>Waste / Adjustments by Reason</SectionLabel>
           {wasteRows.length === 0 ? <div className="text-slate-500 text-[13px]">No adjustments logged in this period.</div> : (
             <div>{wasteRows.map(([reason, value]) => (
-              <div key={reason} className="flex justify-between gap-3 py-2 border-b border-[#22304A] text-sm">
+              <div key={reason} className="flex justify-between gap-3 py-2 border-b border-[var(--jm-line-soft)] text-sm">
                 <span className="text-slate-300">{reason}</span><b className="num">{fmtPlanningCost(value)}</b>
               </div>))}
             </div>
@@ -141,7 +141,7 @@ export function DashboardTab({ rid, items, purchases, dishes, adjustments, sales
                   <td>{a.item.controlNumber} — {a.item.name}</td>
                   <td className="num">{fmtMoney(a.prior.unitCost)}</td>
                   <td className="num">{fmtMoney(a.latest.unitCost)}</td>
-                  <td className="num font-bold" style={{ color: a.pct > 0 ? "#EF4444" : "#10B981" }}>{a.pct > 0 ? "+" : ""}{num(a.pct, 1)}%</td>
+                  <td className="num font-bold" style={{ color: a.pct > 0 ? "var(--jm-bad)" : "var(--jm-ok)" }}>{a.pct > 0 ? "+" : ""}{num(a.pct, 1)}%</td>
                 </tr>))}
               </tbody></table>
           )}
@@ -155,7 +155,7 @@ export function DashboardTab({ rid, items, purchases, dishes, adjustments, sales
                   <td>{m.recipe.menuCode || "—"} — {m.recipe.name}</td>
                   <td className="num" title={m.costIssues.join("; ")}>{fmtPlanningCost(m.cost)}</td>
                   <td className="num">{fmtPlanningCost(m.price)}</td>
-                  <td className="num font-bold" style={{ color: m.foodCostPct !== null && m.foodCostPct > (Number(m.recipe.targetPct) || 30) ? "#EF4444" : "#10B981" }}>{m.foodCostPct === null ? "—" : `${num(m.foodCostPct, 1)}%`}</td>
+                  <td className="num font-bold" style={{ color: m.foodCostPct !== null && m.foodCostPct > (Number(m.recipe.targetPct) || 30) ? "var(--jm-bad)" : "var(--jm-ok)" }}>{m.foodCostPct === null ? "—" : `${num(m.foodCostPct, 1)}%`}</td>
                 </tr>))}
               </tbody></table>
           )}
@@ -190,7 +190,7 @@ export function DashboardTab({ rid, items, purchases, dishes, adjustments, sales
                 const st = statusOf(it), pref = preferredSku(it);
                 return (
                   <tr key={it.controlNumber} style={{ opacity: isCountActive(it) ? 1 : 0.5 }} data-testid={`inventory-row-${it.controlNumber}`}>
-                    <td><span className="w-2.5 h-2.5 rounded-full inline-block" style={{ background: isOrderEnabled(it) ? st.color : "#475569" }} title={st.label} /></td>
+                    <td><span className="w-2.5 h-2.5 rounded-full inline-block" style={{ background: isOrderEnabled(it) ? st.color : "var(--jm-line-strong)" }} title={st.label} /></td>
                     <td><button onClick={() => onOpenHistory(it.controlNumber)} className="font-bold hover:underline" style={{ color: "var(--jm-accent)" }}>{it.controlNumber}</button></td>
                     <td className="font-semibold text-slate-200">{it.name}</td>
                     <td>{it.storageArea}</td>

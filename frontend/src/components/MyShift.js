@@ -6,7 +6,7 @@ import { staffPrepTracks } from "../lib/prepTracks";
 import { inpCls, btnAcc, cardCls } from "./common";
 import { StaffPrepTaskPlan } from "./StaffPrepTasks";
 
-const ACCENT = "#f45a17";   // Companion orange (AGENTS.md: employee screens follow the Companion format)
+const ACCENT = "var(--jm-shift)";   // Companion orange (AGENTS.md: employee screens follow the Companion format)
 const detail = (e, fallback) => (typeof e?.response?.data?.detail === "string" ? e.response.data.detail : fallback);
 
 // Station check-in: the cook confirms where they are working today, which routes their station's

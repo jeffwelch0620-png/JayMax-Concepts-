@@ -102,6 +102,15 @@ def role_for(position):
     return POSITIONS[position][0]
 
 
+# One store per login (Jeff 2026-12-22): "Each GM Landing at their store dashboard with no buttons or access to
+# other stores. Each Staff Login should also be logged in only to their own store." Owners see every store; the
+# Prep Manager runs Bulk for both kitchens (Jeff 2026-12-21), and a read-only login reads the stores it is given.
+def many_stores(position, role):
+    """Whether a login may hold more than one store."""
+    if position is not None: role = role_for(position)
+    return role in ('owner', 'readonly') or position == 'BPM'
+
+
 def can(user, permission):
     """Whether a signed-in user (token payload) has a permission."""
     if permission not in PERMISSIONS: raise ValueError(f'Unknown permission: {permission}')

@@ -11,7 +11,7 @@ const SUGGESTIONS = [
   "How can I lower my highest-cost dish's food cost by 3%?",
 ];
 
-export function AiAssistant({ rid, setRid, open, onClose }) {
+export function AiAssistant({ rid, setRid, open, onClose, stores = RESTAURANTS }) {
   const [messages, setMessages] = useState(null);
   const [capabilities, setCapabilities] = useState(null);
   const [error, setError] = useState("");
@@ -108,9 +108,9 @@ export function AiAssistant({ rid, setRid, open, onClose }) {
           </div>
         </div>
         <div className="flex items-center gap-1">
-          <select className={`${inpCls} py-1 px-2 text-xs`} data-testid="ai-location-select" value={rid} onChange={(e) => setRid(e.target.value)}>
-            {RESTAURANTS.map((r) => <option key={r.id} value={r.id}>{r.short}</option>)}
-          </select>
+          {stores.length > 1 && <select className={`${inpCls} py-1 px-2 text-xs`} data-testid="ai-location-select" value={rid} onChange={(e) => setRid(e.target.value)}>
+            {stores.map((r) => <option key={r.id} value={r.id}>{r.short}</option>)}
+          </select>}
           <button onClick={clearHistory} disabled={streaming || clearing || !capabilities?.clearAvailable || messages === null} className="p-1.5 text-slate-500 hover:text-red-400 transition" title="Clear conversation" aria-label="Clear conversation" data-testid="ai-clear-button"><Trash2 size={15} /></button>
           <button onClick={onClose} className="p-1.5 text-slate-400 hover:text-white transition" data-testid="ai-close-button"><X size={17} /></button>
         </div>

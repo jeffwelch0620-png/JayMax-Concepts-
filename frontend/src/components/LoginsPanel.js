@@ -3,7 +3,7 @@ import { KeyRound, Plus, Trash2 } from "lucide-react";
 import { cardCls, inpCls, btnAcc, btnGhost, btnDanger, Pill, EmptyState } from "./common";
 import { RESTAURANTS } from "../lib/calc";
 import * as api from "../lib/api";
-import { POSITIONS, POSITION_GROUPS, positionLabel, positionRole } from "../lib/positions";
+import { POSITIONS, POSITION_GROUPS, manyStores, positionLabel, positionRole } from "../lib/positions";
 
 const LOGIN_ROLES = [
   { id: "manager", label: "Manager" },
@@ -24,15 +24,25 @@ function PositionSelect({ value, onChange, testId }) {
   </select>;
 }
 
+// One store per login, picked from a list; the Prep Manager and read-only logins can hold several.
+function StorePick({ many, value, onChange, testId, className = "" }) {
+  return <div className={`flex flex-wrap gap-4 text-xs text-slate-300 ${className}`} role={many ? "group" : "radiogroup"} aria-label={many ? "Stores" : "Store"}>
+    {RESTAURANTS.map((r) => <label key={r.id} className="flex items-center gap-1.5"><input type={many ? "checkbox" : "radio"} name={many ? undefined : testId} data-testid={`${testId}-${r.id}`} checked={many ? value.includes(r.id) : value.length === 1 && value[0] === r.id}
+      onChange={() => onChange(!many ? [r.id] : value.includes(r.id) ? value.filter((x) => x !== r.id) : [...value, r.id])} /> {r.short}</label>)}
+  </div>;
+}
+const storeError = (many, stores) => !stores.length ? (many ? "Pick at least one store" : "Pick a store") : !many && stores.length > 1 ? "Pick the one store this login works at" : "";
+
 // Change an existing login's position and stores. Takes effect at that person's next sign-in.
 function AccessEditor({ user, onSaved, onCancel }) {
   const [position, setPosition] = useState(user.position || null), [locations, setLocations] = useState(user.locations || []);
   const [busy, setBusy] = useState(false), [err, setErr] = useState("");
   const owner = (position ? positionRole(position) : user.role) === "owner";
-  const toggle = (id) => setLocations((l) => l.includes(id) ? l.filter((x) => x !== id) : [...l, id]);
+  const many = manyStores(position, user.role);
   async function save() {
     setErr("");
-    if (!owner && locations.length === 0) { setErr("Pick at least one store"); return; }
+    const wrong = !owner && storeError(many, locations);
+    if (wrong) { setErr(wrong); return; }
     setBusy(true);
     try { onSaved(await api.setLoginAccess(user.id, { position, locations })); }
     catch (e) { setErr(e?.response?.data?.detail || "Couldn't save the position"); }
@@ -40,7 +50,7 @@ function AccessEditor({ user, onSaved, onCancel }) {
   }
   return <div className="w-full flex flex-wrap items-end gap-3 mt-2" data-testid={`login-access-${user.id}`}>
     <label className="flex flex-col gap-1 text-xs text-slate-400 font-semibold">Position<PositionSelect value={position} onChange={setPosition} testId={`login-position-${user.id}`} /></label>
-    {!owner && <div className="flex flex-wrap gap-3 text-xs text-slate-300">{RESTAURANTS.map((r) => <label key={r.id} className="flex items-center gap-1.5"><input type="checkbox" checked={locations.includes(r.id)} onChange={() => toggle(r.id)} /> {r.short}</label>)}</div>}
+    {!owner && <StorePick many={many} value={locations} onChange={setLocations} testId={`login-stores-${user.id}`} />}
     <button className={btnAcc} disabled={busy} onClick={save}>{busy ? "Saving…" : "Save"}</button>
     <button className={btnGhost} disabled={busy} onClick={onCancel}>Cancel</button>
     {err && <div className="text-red-400 text-xs w-full">{err}</div>}
@@ -63,13 +73,14 @@ export function LoginsPanel({ showToast }) {
 
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
   const formRole = form.position ? positionRole(form.position) : form.role;
-  const toggleLoc = (id) => set("locations", form.locations.includes(id) ? form.locations.filter((l) => l !== id) : [...form.locations, id]);
+  const formMany = manyStores(form.position, form.role);
 
   async function add() {
     setErr("");
     if (!form.email.trim().includes("@")) { setErr("Enter a valid email"); return; }
     if (form.password.length < MIN_PW) { setErr(`Password must be at least ${MIN_PW} characters`); return; }
-    if (formRole !== "owner" && form.locations.length === 0) { setErr("Pick at least one store"); return; }
+    const wrong = formRole !== "owner" && storeError(formMany, form.locations);
+    if (wrong) { setErr(wrong); return; }
     setBusy(true);
     try {
       await api.createLogin({ ...form, role: formRole, email: form.email.trim() });
@@ -119,15 +130,7 @@ export function LoginsPanel({ showToast }) {
           </select>
         </label>}
       </div>
-      {formRole !== "owner" && (
-        <div className="flex flex-wrap gap-4 mt-3 text-xs text-slate-300">
-          {RESTAURANTS.map((r) => (
-            <label key={r.id} className="flex items-center gap-1.5">
-              <input type="checkbox" data-testid={`login-add-loc-${r.id}`} checked={form.locations.includes(r.id)} onChange={() => toggleLoc(r.id)} /> {r.short}
-            </label>
-          ))}
-        </div>
-      )}
+      {formRole !== "owner" && <StorePick many={formMany} value={form.locations} onChange={(v) => set("locations", v)} testId="login-add-loc" className="mt-3" />}
       {err && <div className="text-red-400 text-xs mt-3" data-testid="login-error">{err}</div>}
       <div className="mt-4 flex justify-end">
         <button className={btnAcc} onClick={add} disabled={busy} data-testid="login-add-submit"><Plus size={14} /> {busy ? "Creating…" : "Create Login"}</button>

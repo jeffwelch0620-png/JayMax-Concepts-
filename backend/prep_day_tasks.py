@@ -167,6 +167,10 @@ async def preview(conn,store,day,body,expected):
     recipes={r['id']:r for r in setup['recipes']};profiles={p['id']:p for p in setup['unitProfiles']};products={p['product_id']:p for p in setup['products']}
     requested=await requested_for_run(conn,store,day) if body.track=='bulk' else None
     par_mode=setup['bulk_par_mode'] if body.track=='bulk' else None
+    # With no par (T = 0) the count cannot change the plan: N = max(0, 0 - H - I) + R = R for any H. Once the
+    # database agrees (migrations/20261222_maker_copies_uncounted.sql), an item left out of the count, such as
+    # a Bulk maker's copy of another store's item, plans what was requested without assuming any stock.
+    no_par_uncounted=await observations.copies_uncounted(conn)
     tasks=[]
     for p in sorted(plans,key=lambda p:p['product_id']):
         override=overrides.get(p['id'])
@@ -188,12 +192,12 @@ async def preview(conn,store,day,body,expected):
             else:target=Decimal(p['weekend_par'] if body.day_group=='weekend' else p['weekday_par'])
             line=count_lines.get(p['product_id'])
             if target is None:issue='Enter daily pars for this Bulk item; this store uses daily Bulk pars'
-            elif not line:issue='Physical prep count is missing for this product; no zero stock assumed'
+            elif not line and not (target==0 and no_par_uncounted):issue='Physical prep count is missing for this product; no zero stock assumed'
             else:
                 # Confirmed incoming supply (I) arrives with store transfers (M3); none is recorded yet.
-                counted=line['base_quantity'];incoming=Decimal(0);batch=Decimal(str(recipe['usable_base_yield']))
+                counted=line['base_quantity'] if line else None;incoming=Decimal(0);batch=Decimal(str(recipe['usable_base_yield']))
                 asked=requested.get(p['product_id'],Decimal(0)) if requested is not None else None
-                calc=batch_plan(mapping.times(target,factor),counted,incoming,batch,asked or Decimal(0))
+                calc=batch_plan(mapping.times(target,factor),counted if line else Decimal(0),incoming,batch,asked or Decimal(0))
                 needed,batches=calc['need'],calc['batches'];qty=exact_source_quantity(calc['planned_base'],factor)
                 if qty is None:issue='Whole batches cannot be expressed within 12 decimal places in this unit; enter a reviewed fixed quantity'
         tasks.append(serial({'ordinal':len(tasks)+1,'product_id':p['product_id'],'planning_version_id':p['id'],'recipe_version_id':p['recipe_version_id'],

@@ -26,7 +26,7 @@ export function OrderScheduleEditor({ rid, schedule, onChanged }) {
       await api.changeOrderSchedule(rid, full, attempt.current.key);
       attempt.current = null; setReason(""); setDay(blankDay()); setMove({ cycle_date: "", moved_to: "", delivery_date: "" });
       await onChanged?.();
-    } catch (e) { if ([403, 404, 409, 422].includes(e?.response?.status)) attempt.current = null; setError(detail(e, "The schedule wasn't changed. Try again.")); }
+    } catch (e) { if ([403, 404, 409, 422].includes(e?.response?.status)) attempt.current = null; setError(detail(e, "That wasn't confirmed. Try again; it can't be saved twice.")); }
     finally { setBusy(false); }
   }
   const saveDay = () => send({ kind: "set_day", order_weekday: Number(day.order_weekday), count_due: day.count_due, order_due: day.order_due,

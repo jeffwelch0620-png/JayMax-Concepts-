@@ -41,7 +41,8 @@ test("a Bulk request for another day asks for a spot request instead", async () 
 test("the requesting store previews par minus count and sends the reviewed request", async () => {
   api.bulkSupply.mockResolvedValue({ store_id: "berts", maker_store_id: "rudds", makes_for: [], requests: [], open_shortfalls: [] });
   api.prepDayDraft.mockResolvedValue({ counts: [{ id: "count-1", latest: true }] });
-  api.previewBulkRequest.mockResolvedValue({ reviewHash: "a".repeat(64), review: { lines: [{ ordinal: 1, name: "Ranch", target_par: "5", source_unit: "bucket", base_unit: "bucket", counted_base_quantity: "2", requested_base_quantity: "3" }] } });
+  api.previewBulkRequest.mockResolvedValue({ reviewHash: "a".repeat(64), review: { lines: [{ ordinal: 1, name: "Ranch", target_par: "5", source_unit: "bucket", base_unit: "bucket", counted_base_quantity: "2", requested_base_quantity: "3" }],
+    not_counted: [{ product_id: "tartar", name: "Tartar sauce", reason: "not_found" }] } });
   api.sendBulkRequest.mockResolvedValue({ request: request() });
   await render(<BulkSupply rid="berts" />);
   expect(api.prepDayDraft).not.toHaveBeenCalled(); // forms open on demand
@@ -53,6 +54,7 @@ test("the requesting store previews par minus count and sends the reviewed reque
   await click(button("Preview request"));
   expect(api.previewBulkRequest.mock.calls[0][1]).toMatchObject({ run_date: "2026-11-06", kind: "scheduled", day_group: "weekend", count_event_id: "count-1", note: "Thursday close" });
   expect(container.textContent).toContain("3 bucket");
+  expect(container.textContent).toContain("Check before prep: Tartar sauce. Last night's closer couldn't find it, so no amount was asked for.");
   expect(button("Send request").disabled).toBe(true);
   await click(container.querySelector('[aria-label="Review Bulk request"]'));
   await click(button("Send request"));

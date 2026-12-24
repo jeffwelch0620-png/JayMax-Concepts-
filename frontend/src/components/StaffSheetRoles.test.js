@@ -48,6 +48,21 @@ test("signing in as a night manager lands on the count, and signing out forgets 
   expect(q("test-sign-in")).not.toBeNull();
 });
 
+test("when a night manager's sign-in ends mid-count, signing back in lands on the same nightly count", async () => {
+  resume("night_manager");
+  await render();
+  await act(async () => q("staff-view-prep").click());
+  await act(async () => q("staff-view-night").click());
+  expect(q("night-count").textContent).toBe("berts:all:staff");
+  // The server ended the sign-in (30 minutes without a request): the count screen closes.
+  await act(async () => window.dispatchEvent(new Event("test-only-staff-signed-out")));
+  expect(q("night-count")).toBeNull();
+  expect(container.textContent).toContain("Your sign-in has ended. Sign in again with your name and PIN.");
+  await act(async () => q("test-sign-in").click());
+  expect(q("night-count").textContent).toBe("rudds:all:staff");
+  expect(container.textContent).not.toContain("Your sign-in has ended"); // no stale notice over the count
+});
+
 test("a prep tablet opens on Daily at Bert's, whose Bulk is made at Rudd's, and on Bulk at Rudd's", async () => {
   resume("prep_tablet");
   await render();
@@ -66,4 +81,12 @@ test("a cook keeps their shift without the nightly count", async () => {
   expect(q("my-shift").textContent).toBe("berts:daily");
   expect(q("staff-view-night")).toBeNull();
   expect(q("night-count")).toBeNull();
+});
+
+test("the delivery receipts notice is off the nightly count, and on the other staff screens", async () => {
+  api.nativePurchasesEnabled = true;
+  try {
+    resume("night_manager"); await render(); expect(q("night-count")).not.toBeNull(); expect(q("staff-purchase-handoff")).toBeNull();
+    await act(async () => q("staff-view-tasks").click()); expect(q("staff-purchase-handoff")).not.toBeNull();
+  } finally { api.nativePurchasesEnabled = false; }
 });
