@@ -50,10 +50,11 @@ export function startCount({ scope, walk, profiles, recount = null, today }) {
 
 // A new amount or unit for an item: the value it had was for the old one, so it has to be given again.
 const without = (map, code) => { const { [code]: gone, ...rest } = map || {}; return rest; };
+export const countedElsewhere = (count, walk, code, area) => walk.areas.filter(a => a !== area && a.items.includes(code) && clean(count.qty[boxOf(code, a.code)]) != null);
 // Another unit for an item that also has numbers in other areas: those were counted in the old one, so they are cleared,
 // never read as the new unit. Gives the areas that have to be counted again.
 export function otherUnit(count, walk, code, area, unit) {
-  const again = walk.areas.filter(a => a !== area && a.items.includes(code) && clean(count.qty[boxOf(code, a.code)]) != null), qty = { ...count.qty };
+  const again = countedElsewhere(count, walk, code, area), qty = { ...count.qty };
   again.forEach(a => { delete qty[boxOf(code, a.code)]; });
   return { change: recounted(count, code, { qty, units: { ...count.units, [code]: unit } }), again: again.map(a => a.name) };
 }

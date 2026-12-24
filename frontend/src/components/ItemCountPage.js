@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import * as api from "../lib/api";
 import { todayISO } from "../lib/calc";
 import { draftOwner } from "../lib/countDraft";
-import { areasOf, boxOf, boxesOf, carry, clean, countBody, doneIn, keptCount, lockedIds, moneyTotal, okQuantity, okValue, otherUnit, progress, recounted, replacedIds, startCount, totalOf, unitReady, unitsFor } from "../lib/itemCount";
+import { areasOf, boxOf, boxesOf, carry, clean, countBody, doneIn, keptCount, lockedIds, moneyTotal, okQuantity, okValue, otherUnit, progress, recounted, replacedIds, startCount, totalOf, unitReady, unitsFor, countedElsewhere } from "../lib/itemCount";
 import { short } from "../lib/prepList";
 import { errorText, useSave } from "../lib/useSave";
 import { CountLayoutForm, ScopeForm } from "./ActualInventoryTab";
@@ -112,8 +112,12 @@ function CountWalk({ rid, scope, layout, recount, typed = null, items, profiles,
     {area ? <section className={card + " p-5"} aria-label={area.name}><h2 className={h2}>{at + 1}. {area.name}</h2><p className="text-base text-jm-ink-2">Count what's here. Leave it blank if you didn't count it; 0 means there is none.</p>
       {area.items.map(code => { const i = named[code], key = boxOf(code, area.code), u = count.units[code], more = boxesOf(walk, code).length > 1; return <div key={code} className="border-t border-jm-line mt-3 pt-3 flex flex-wrap justify-between items-center gap-3" data-testid={`area-item-${code}`}><span className="text-base min-w-[160px] flex-1"><b className="block text-lg text-jm-ink-strong">{i.name_snapshot}</b>{more ? `Also kept in ${walk.areas.filter(a => a !== area && a.items.includes(code)).map(a => a.name).join(", ")}. Total: ${totalOf(walk, count, code) == null ? "not finished" : `${short(totalOf(walk, count, code))} ${u.unit}`}` : !walk.layoutId && i.location_notes}</span>
         <span className="flex flex-wrap items-center gap-2"><input aria-label={`${i.name_snapshot} in ${area.name}`} inputMode="decimal" className={`${box} w-[110px] h-[56px] text-center !text-2xl font-bold`} value={count.qty[key] ?? ""} onChange={e => { const v = e.target.value; if (okQuantity(v)) set(c => recounted(c, code, { qty: { ...c.qty, [key]: v } })); }} />
-          <Unit key={cleared} item={i} unit={u} options={unitsFor(i, profiles)} onChange={(v, picked) => { if (!picked) { set(c => recounted(c, code, { units: { ...c.units, [code]: v } })); return; } const { change, again } = otherUnit(count, walk, code, area, v); setSwitched(s => { const all = [...new Set([...(s[code]?.again || []), ...again])]; return all.length ? { ...s, [code]: { unit: v.unit, again: all } } : s; }); set(() => change); }} /></span>
-          {switched[code] && <p role="alert" className={`${note} w-full`}>{i.name_snapshot} is counted in {switched[code].unit || "another size"} now, so its number in {switched[code].again.join(" and ")} was cleared. Count it there again.</p>}</div>; })}
+          <Unit key={cleared} item={i} unit={u} options={unitsFor(i, profiles)} onChange={(v, picked) => { if (!picked) {
+            // One size per item: a typed size also measures what was counted elsewhere, so it says so instead of changing it quietly.
+            const also = countedElsewhere(count, walk, code, area).map(a => a.name); if (also.length) setSwitched(s => ({ ...s, [code]: { also } }));
+            set(c => recounted(c, code, { units: { ...c.units, [code]: v } })); return; } const { change, again } = otherUnit(count, walk, code, area, v); setSwitched(s => { const all = [...new Set([...(s[code]?.again || []), ...again])]; return all.length ? { ...s, [code]: { unit: v.unit, again: all } } : s; }); set(() => change); }} /></span>
+          {switched[code]?.also && <p role="alert" className={`${note} w-full`}>This size is used for {i.name_snapshot} in {switched[code].also.join(" and ")} too. If it's a different size there, change that number to match.</p>}
+          {switched[code]?.again && <p role="alert" className={`${note} w-full`}>{i.name_snapshot} is counted in {switched[code].unit || "another size"} now, so its number in {switched[code].again.join(" and ")} was cleared. Count it there again.</p>}</div>; })}
       <button type="button" className={`${go} w-full mt-4`} onClick={() => go2(at + 1)}>{at + 1 < last ? `Next: ${walk.areas[at + 1].name}` : "Next: values"}</button></section>
       : <section className={card + " p-5 space-y-3"} aria-label="Values and save"><h2 className={h2}>What it's worth</h2>
         <p className="text-base text-jm-ink-2">{p.counted} counted + {p.open.length} not counted = {p.total} items. Values so far: {moneyTotal(scope, walk, count)}.</p>
