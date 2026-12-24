@@ -25,7 +25,7 @@ OFFLINE_CLASSES = ('staff_login::StaffLoginModelTests stations::StationModelTest
 OFFLINE_CLASSES += ['reviewed_par_install::ParInstallGuards','reviewed_par_install::ParInstallReceiptTests',
                     's1_observation_pg::CollectorFixtureSafetyTests',
                     'par_role_preflight::ParRolePreflightGuards','deployment_readiness::ReadinessBatchTests',
-                    'batched_fingerprints::BatchedFingerprintGuards','analytics::AnalyticsModelTests','bulk_prep_sheet::SheetModelTests','prep_progress_view::ProgressModelTests','bulk_manifest::ManifestModelTests','night_count_status::StatusModelTests']
+                    'batched_fingerprints::BatchedFingerprintGuards','analytics::AnalyticsModelTests','bulk_prep_sheet::SheetModelTests','bulk_forecast::ForecastModelTests','prep_progress_view::ProgressModelTests','bulk_manifest::ManifestModelTests','night_count_status::StatusModelTests']
 DATABASE_CASES = (
  ('analytics','AnalyticsDatabaseTests','test_a_short_bulk_run_and_a_delivery_accepted_short'),
  ('staff_login','StaffLoginDatabaseTests','test_an_owner_issues_the_first_pin_and_the_employee_replaces_it'),
@@ -91,6 +91,13 @@ DATABASE_CASES = (
  ('bulk_prep_sheet','BulkSheetEntryDatabaseTests','test_entries_reach_the_managers_sheet_and_change_nothing_else'),
  ('bulk_prep_sheet','BulkSheetEntryDatabaseTests','test_only_a_prep_tablet_at_its_own_kitchen_enters'),
  ('bulk_prep_sheet','BulkSheetEntryDatabaseTests','test_an_entry_for_a_request_that_was_sent_again_stays_off'),
+ ('bulk_forecast','BulkForecastDatabaseTests','test_loaded_amounts_show_beside_the_par_and_change_nothing_else'),
+ ('bulk_forecast','BulkForecastDatabaseTests','test_no_count_shows_the_need_and_no_amount_to_make'),
+ ('bulk_forecast','BulkForecastDatabaseTests','test_the_newest_file_from_before_the_run_is_the_one_used'),
+ ('bulk_forecast','BulkForecastDatabaseTests','test_a_day_typed_as_zero_in_planning_is_closed'),
+ ('bulk_forecast','BulkForecastDatabaseTests','test_a_retried_load_is_saved_once_and_a_reused_key_is_refused'),
+ ('bulk_forecast','BulkForecastDatabaseTests','test_items_that_dont_match_are_named_and_a_file_with_none_is_refused'),
+ ('bulk_forecast','BulkForecastDatabaseTests','test_only_someone_who_sets_pars_can_load'),
  ('bulk_manifest','BulkManifestDatabaseTests','test_a_signed_off_request_prints_as_a_manifest_for_both_stores'),
  ('prep_progress_view','BulkProgressDatabaseTests','test_making_store_sees_its_own_bulk_and_the_other_stores_part_with_comments'),
  ('prep_progress_view','BulkProgressDatabaseTests','test_requesting_store_reads_only_its_own_read_only_copy'),

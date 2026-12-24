@@ -15,6 +15,7 @@ from uuid import UUID
 
 from fastapi import HTTPException, Request
 from pydantic import Field, field_validator, model_validator
+import bulk_forecast as forecast
 import bulk_sheet_entries as entries
 import bulk_supply as bulk
 import prep_day_tasks as day_tasks
@@ -301,6 +302,7 @@ def install_routes(router, context):
             found = await entries.attach(conn, store_id, day, await read(conn, store_id, day))
             # A prep tablet's session can't read the production records, so the sheet says what is already saved.
             if str(actor).startswith('member:'): found['saved_products'] = await entries.saved_products(conn, store_id, day)
+            else: await forecast.attach(conn, day, found)  # what sales say, beside the pars; managers only
             return found
 
     # Signing off what was made for another store is the maker's step (backend/positions.py bulk_fulfill).
