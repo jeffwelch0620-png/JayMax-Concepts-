@@ -1,6 +1,7 @@
 """Evening prep count zones: per-zone quantities that add up to the one prep count line."""
 import os
 import unittest
+from datetime import datetime
 from decimal import Decimal
 from uuid import UUID, uuid4
 
@@ -53,13 +54,22 @@ class ZoneModelTests(unittest.TestCase):
         self.assertEqual(observations.body_dump(body)['answers'], [about | dict(asked='last', compared_with='14.5')])
         self.assertEqual([checks.plain(Decimal(x)) for x in ('0', '100', '1.500', '0.25')], ['0', '100', '1.5', '0.25'])
 
-    def test_a_mark_stays_on_a_correction_when_it_cannot_be_worked_out_now(self):
+    def test_a_correction_leaves_the_items_it_does_not_change_alone(self):
         old = dict(product_id='p', name='Invented sauce', asked='possible', counted='40', base_unit='lb', compared_with='10', last='10', last_night='2026-10-07', added='0', answer='delivery_missing')
         line = dict(product_id='p', product_version_id='v', base_quantity=Decimal(40), base_unit='lb'); fresh = {k: v for k, v in old.items() if k not in ('last', 'last_night', 'added')}
-        self.assertEqual((checks.with_possible([old], [line], {}, {}), checks.with_possible([fresh], [line], {}, {})), ([old], []))
-        self.assertEqual(checks.with_possible([old], [line], {}, {'p': {'most': '40', 'last': '10', 'last_night': '2026-10-07', 'added': '30'}}), [])
+        now = {'p': {'most': '39', 'last': '10', 'last_night': '2026-10-07', 'added': '29'}}; low = {'p': now['p'] | {'most': '5'}}
+        same = checks.unchanged({'lines': [{'product_id': 'p', 'base_quantity': '40.000'}]}, [line]); self.assertEqual((same, checks.unchanged(None, [line])), ({'p'}, set()))
+        # Marked or not, what was found when it was counted stands; a changed number is looked at again.
+        self.assertEqual((checks.with_possible([old], [line], {'p': 'x'}, now, same), checks.with_possible([], [line], {'p': 'x'}, low, same)), ([old], []))
+        self.assertEqual((checks.with_possible([fresh], [line], {'p': 'x'}, now), len(checks.with_possible([], [line], {'p': 'x'}, low))), ([], 1))
         both = checks.readable([dict(product_version_id=str(uuid4()), answer='delivery_missing', asked=a, compared_with='2') for a in ('par', 'possible')])
         self.assertEqual([a.answer for a in both], ['right', 'delivery_missing'])
+
+    def test_a_round_of_counting_starts_at_three_or_at_six(self):
+        start = lambda text: checks.round_start(datetime.fromisoformat(text), 'America/New_York').isoformat()
+        for at, began in (('2026-10-08T22:00:00-04:00', '2026-10-08T15:00:00-04:00'), ('2026-10-09T01:30:00-04:00', '2026-10-08T15:00:00-04:00'), ('2026-10-08T09:00:00-04:00', '2026-10-08T06:00:00-04:00'),
+                          ('2026-10-08T14:59:00-04:00', '2026-10-08T06:00:00-04:00'), ('2026-10-09T02:00:00+00:00', '2026-10-08T15:00:00-04:00'), ('2026-11-01T22:00:00-05:00', '2026-11-01T15:00:00-05:00')):
+            self.assertEqual(start(at), began)
 
     def test_a_container_question_goes_when_the_place_is_counted_in_another_one(self):
         asked = dict(product_id='p', name='Invented sauce', asked='unit', counted='35', base_unit='lb', zone_code='line', source_unit='bucket', answer='right')
@@ -67,6 +77,9 @@ class ZoneModelTests(unittest.TestCase):
         keep = lambda zones: checks.kept([], [line], {'p': 'Invented sauce'}, {'checks': [asked]}, zones)
         self.assertEqual((keep(None), keep({'p': None}), keep({'p': [dict(zone_code='line', source_unit='bucket')]})), ([asked],) * 3)
         self.assertEqual(keep({'p': [dict(zone_code='line', source_unit='quarter pan')]}), [])
+        # Every place in the line's own container: the places don't say it.
+        same = lambda unit: checks.places([{'product': {'product_id': 'p'}, 'profile': {'source_unit': unit}, 'zones': [{'zone_code': 'line', 'quantity': Decimal(1)}]}])
+        self.assertEqual((keep(same('bucket')), keep(same('pan')), checks.places([{'product': {'product_id': 'p'}, 'profile': {'source_unit': 'pan'}, 'zones': None}])), ([asked], [], {'p': []}))
         self.assertEqual([c.get('later') for c in checks.shown([asked], [{'product_id': 'p'}]) + checks.shown([asked], None)], [True, None])
 
     def test_an_item_is_counted_or_marked_not_counted_once(self):
