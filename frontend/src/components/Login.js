@@ -6,19 +6,20 @@ import { chooseOldScreens, newScreensBuilt, newScreensOn } from "../lib/newScree
 export function Login({ onLogin, onOpenStaff, notice }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState(""), [busy, setBusy] = useState(false);
   const [newLook, setNewLook] = useState(newScreensOn);
   // Someone sent here to use their own account, or signed out by the server, goes straight to the email form.
   const [byEmail, setByEmail] = useState(!!notice || !onOpenStaff);
   const submit = async (e) => {
     e.preventDefault();
-    setError("");
+    if (busy) return;   // each press is one of the few tries the server allows
+    setError(""); setBusy(true);
     try {
       const result = await authLogin(email, password);
       onLogin(result);
     } catch (err) {
       setError(err?.response?.data?.detail || "Unable to sign in");
-    }
+    } finally { setBusy(false); }
   };
   const switchLook = () => { chooseOldScreens(newLook); setNewLook(!newLook); };
   // The new sign-in (Jeff 2026-12-21: "two buttons, one Email, the other PIN. Large and easy to press").
@@ -41,7 +42,7 @@ export function Login({ onLogin, onOpenStaff, notice }) {
             <label className="block text-base font-semibold text-jm-ink">Password
               <input className={`${field} mt-1`} type="password" required value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" /></label>
             {error && <p className="text-base rounded-xl bg-jm-bad-soft text-jm-bad font-semibold p-4" role="alert">{error}</p>}
-            <button className="w-full min-h-[64px] rounded-xl bg-jm-accent text-jm-on-accent text-xl font-bold" type="submit">Sign in</button>
+            <button className="w-full min-h-[64px] rounded-xl bg-jm-accent text-jm-on-accent text-xl font-bold" type="submit" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
             {onOpenStaff && <button type="button" className="w-full min-h-[56px] rounded-xl border-2 border-jm-line-strong bg-jm-surface text-jm-ink-strong text-lg font-semibold flex items-center justify-center gap-2"
               onClick={() => { setError(""); setPassword(""); setByEmail(false); }} data-testid="sign-in-back"><ArrowLeft size={20} aria-hidden="true" />Back</button>}
           </form>}
@@ -61,7 +62,7 @@ export function Login({ onLogin, onOpenStaff, notice }) {
         <input className="w-full rounded-lg bg-jm-bg border border-jm-line-strong p-3" type="password" required value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Password" autoComplete="current-password" />
         {notice && !error && <p className="text-sm text-amber-300" data-testid="login-notice">{notice}</p>}
         {error && <p className="text-sm text-red-300">{error}</p>}
-        <button className="w-full rounded-lg bg-orange-500 text-slate-950 font-bold p-3" type="submit">Sign in</button>
+        <button className="w-full rounded-lg bg-orange-500 text-slate-950 font-bold p-3" type="submit" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
         {onOpenStaff && (
           // A real button for staff on the store tablet (Jeff 2026-12-21), not small grey text.
           <button type="button" onClick={onOpenStaff} data-testid="open-staff-pin-sign-in"

@@ -15,6 +15,7 @@ from fastapi import HTTPException
 from fastapi.responses import Response
 from starlette.requests import Request
 
+import positions
 import server
 import db_pg
 import db_auxiliary
@@ -270,6 +271,34 @@ def test_pg_staff_management_routes_require_manager_like_mongo_counterparts(monk
             asyncio.run(call)
         assert exc.value.status_code == 403
     assert conn.queries == []
+
+
+def staff_list_request(role, position=None, method="POST"):
+    token = server._token({"id": "usr_list", "email": "list@example.test", "role": role, "locations": ["papa_leonis"], "position": position})
+    return Request({"type": "http", "method": method, "path": "/api/pg/staff/papa/members", "query_string": b"", "scheme": "http",
+                    "headers": [(b"authorization", f"Bearer {token}".encode())], "server": ("testserver", 80), "client": ("127.0.0.1", 1)})
+
+
+def test_only_an_owner_or_the_ops_lead_changes_the_staff_list(monkeypatch):
+    # The list decides who can sign in with a PIN and what their role opens, so it follows issue_pins.
+    conn = FakeConnection()
+    monkeypatch.setattr(db_pg, "pool", lambda: conn)
+    monkeypatch.setattr(server, "db", None)  # the retired Mongo twins must refuse before they reach a database
+    member, old = server.PgStaffMemberIn(name="Cook"), server.StaffMemberIn(name="Cook")
+    for position in (None, "GM", "KM", "FOHM", "BPM", "SL-BOH", "SL-FOH"):
+        request = staff_list_request("manager", position)
+        for call in (server.pg_create_staff_member("papa", member, request), server.pg_update_staff_member("papa", "s1", member, request),
+                     server.pg_delete_staff_member("papa", "s1", request), server.create_staff_member("papa_leonis", old, request),
+                     server.update_staff_member("papa_leonis", "s1", old, request), server.delete_staff_member("papa_leonis", "s1", request)):
+            with pytest.raises(HTTPException) as exc:
+                asyncio.run(call)
+            assert (exc.value.status_code, exc.value.detail) == (403, positions.DENIED["edit_staff_list"]), position
+    assert conn.queries == []
+    # A manager still reads the list, to see who is on it and unlock someone.
+    assert asyncio.run(server.pg_list_staff_members("papa", staff_list_request("manager", "KM", "GET"))) == []
+    for position in (None, "OWN", "OPS"):
+        conn.fetchrow_results = [{"id": "s1", "name": "Cook", "role": "cook", "active": True}]
+        assert asyncio.run(server.pg_create_staff_member("papa", member, staff_list_request("owner", position)))["name"] == "Cook"
 
 
 def test_mongo_staff_pin_read_requires_manager_like_pg_counterpart():

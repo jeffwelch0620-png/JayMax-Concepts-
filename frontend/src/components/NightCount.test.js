@@ -77,6 +77,25 @@ test("the total is only looked at once every place is counted, and a confirmed o
   expect(sent().map(x => x.answers)).toEqual([[{ product_version_id: "v-gp", asked: "possible", answer: "delivery_missing", compared_with: "10" }], undefined]);
 });
 
+test("an answer keeps what the closer was asked when the setup changes before a second save", async () => {
+  const at = (most, added) => ({ gp: { most, last: "10", last_night: "2026-12-20", added } }), first = { ...setup, keepsAnswers: true, possible: at("10", "0") };
+  api.staffNightCountSetup.mockResolvedValue(first); await render();
+  await press("4", "Next", "Count in quarter pan", "1", "Next", "1", "Next", "It's right. A delivery isn't in the app", "2", "4", "Next");
+  // Signed out and in again after a manager entered that delivery: possible now, and still more than double par, which nobody has asked about yet.
+  api.staffNightCountSetup.mockResolvedValue({ ...first, possible: at("90", "80"), pars: { gp: "30" } });
+  await act(async () => root.unmount()); root = createRoot(container); await render(); await press("Next");
+  expect(part().querySelector('[role="alert"]').textContent).toContain("Par is 30 lb"); await press("Yes, that's right", SAVE);
+  expect(sent()[0].answers).toEqual([{ product_version_id: "v-gp", asked: "possible", answer: "delivery_missing", compared_with: "10" }, { product_version_id: "v-gp", asked: "par", answer: "right", compared_with: "30" }]);
+});
+
+test("a server put back to an older version still gets the count, without the answers", async () => {
+  api.staffNightCountSetup.mockResolvedValue({ ...setup, keepsAnswers: true, pars: { gp: "30" } }); await render();
+  await press("4", "Next", "Count in quarter pan", "1", "Next", "1", "Next", "Yes, that's right", "2", "4", "Next");
+  const was = api.staffNightCountPreview.getMockImplementation();
+  api.staffNightCountPreview.mockImplementation((rid, body) => body.answers ? Promise.reject({ response: { status: 422, data: { detail: "Extra inputs are not permitted" } } }) : was(rid, body));
+  await click(SAVE); expect(status()).toBe("Tonight's count is done and saved."); expect(sent().map(b => b.answers)).toEqual([undefined, undefined]);
+});
+
 test("can't count needs a reason, sends no number, and says it takes the other places off too", async () => {
   await render(); await press("2", "Next", "Skip for now", "Can't count");
   expect(part().textContent).toContain("This leaves the whole item off the count, the other places too. If there's just none here, go back and enter 0.");

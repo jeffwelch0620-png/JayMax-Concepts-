@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { KeyRound, Plus, Trash2 } from "lucide-react";
 import { cardCls, inpCls, btnAcc, btnGhost, btnDanger, Pill, EmptyState } from "./common";
 import { RESTAURANTS } from "../lib/calc";
@@ -12,6 +12,8 @@ const LOGIN_ROLES = [
   { id: "owner", label: "Owner (all stores)" },
 ];
 const MIN_PW = 12;
+// Too many wrong passwords (backend/login_limit.py). The lock ends by itself.
+const isLocked = (u) => !!u.lockedUntil && new Date(u.lockedUntil) > new Date();
 
 // Email/password accounts (app_users). Owner only. Separate from the PIN roster below:
 // a login is for someone who signs in on their own device; the roster is for the shared PIN.
@@ -62,12 +64,17 @@ export function LoginsPanel({ showToast }) {
   const [users, setUsers] = useState(null);
   const [form, setForm] = useState({ email: "", password: "", role: "manager", locations: [], position: null });
   const [editing, setEditing] = useState(null);
+  const [unlocking, setUnlocking] = useState(null);
   const [resetting, setResetting] = useState(null), [resetPw, setResetPw] = useState(""), [removing, setRemoving] = useState(null), [resetSaving, setResetSaving] = useState(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 
+  // Only the newest read counts, and a failed one keeps the list already shown.
+  const reads = useRef(0);
   async function refresh() {
-    try { setUsers(await api.listLogins()); } catch (e) { setErr(e?.response?.data?.detail || "Couldn't load logins"); setUsers([]); }
+    const n = ++reads.current;
+    try { const list = await api.listLogins(); if (n === reads.current) setUsers(list); }
+    catch (e) { if (n === reads.current) { setErr(e?.response?.data?.detail || "Couldn't load logins"); setUsers((shown) => shown || []); } }
   }
   useEffect(() => { refresh(); }, []);
 
@@ -97,9 +104,17 @@ export function LoginsPanel({ showToast }) {
     if (resetSaving) return;
     if (resetPw.length < MIN_PW) { setErr(`Password must be at least ${MIN_PW} characters`); return; }
     setResetSaving(u.id);
-    try { await api.resetLoginPassword(u.id, resetPw); setResetting(null); setResetPw(""); setErr(""); showToast?.("Password updated"); }
+    try { await api.resetLoginPassword(u.id, resetPw); setResetting(null); setResetPw(""); setErr(""); await refresh(); showToast?.("Password updated"); }
     catch (e) { setErr(e?.response?.data?.detail || "Couldn't update password"); }
     finally { setResetSaving(null); }
+  }
+
+  async function unlock(u) {
+    if (unlocking) return;
+    setUnlocking(u.id); setErr("");
+    try { await api.unlockLogin(u.id); await refresh(); showToast?.(`${u.email} can sign in again`); }
+    catch (e) { setErr(e?.response?.data?.detail || "Couldn't unlock this login"); }
+    finally { setUnlocking(null); }
   }
 
   async function remove(u) {
@@ -136,13 +151,18 @@ export function LoginsPanel({ showToast }) {
         <button className={btnAcc} onClick={add} disabled={busy} data-testid="login-add-submit"><Plus size={14} /> {busy ? "Creating…" : "Create Login"}</button>
       </div>
 
-      <div className="mt-5 flex flex-col gap-2" data-testid="login-list">
+      <div className="mt-5 flex justify-end"><button className={btnGhost} onClick={() => { setErr(""); refresh(); }} data-testid="login-refresh">Refresh</button></div>
+      <div className="mt-2 flex flex-col gap-2" data-testid="login-list">
         {!users ? null : users.length === 0 ? <EmptyState text="No logins yet." /> : users.map((u) => (
           <div key={u.id} className="bg-jm-field border border-jm-line rounded-lg p-3 flex flex-wrap items-center gap-3" data-testid={`login-${u.id}`}>
             <KeyRound size={14} className="text-slate-500" />
             <div className="font-bold text-slate-100 text-sm flex-1 min-w-[160px] break-all">{u.email}</div>
             <Pill>{u.position ? positionLabel(u.position) : u.role}</Pill>
             <div className="text-xs text-slate-400">{u.role === "owner" ? "All stores" : u.locations.map(storeName).join(", ") || "No stores"}</div>
+            {isLocked(u) && <>
+              <Pill color="var(--jm-bad)" bg="var(--jm-bad-soft)">Locked until {new Date(u.lockedUntil).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</Pill>
+              <button className={btnAcc} disabled={!!unlocking} onClick={() => unlock(u)} data-testid={`login-unlock-${u.id}`}>{unlocking === u.id ? "Unlocking…" : "Unlock"}</button>
+            </>}
             <button className={btnGhost} onClick={() => setEditing(editing === u.id ? null : u.id)} data-testid={`login-edit-${u.id}`}>Position &amp; stores</button>
             <button className={btnGhost} disabled={!!resetSaving} onClick={() => { setResetting(resetting === u.id ? null : u.id); setResetPw(""); }} data-testid={`login-reset-${u.id}`}>Reset password</button>
             <button className={btnDanger} onClick={() => setRemoving(removing === u.id ? null : u.id)} disabled={u.id === me?.id} title={u.id === me?.id ? "You can't remove yourself" : ""} data-testid={`login-delete-${u.id}`}><Trash2 size={12} /></button>

@@ -6,7 +6,7 @@ import { STORE_CODES, hasUnit } from "../lib/bulkCountSheet";
 import { prepTrackLabel, walkthroughFlows } from "../lib/prepTracks";
 import { baseText } from "../lib/countChecks";
 import { countDraft, countNight, draftOwner, keptChoice, keptNumbers, keptText, keptUnits, typed } from "../lib/countDraft";
-import { ANSWERS, FRACTIONS, NO_PLACE, REASONS, amountText, answered, buildCount, filled, lineState, question, saveTimes, savedTonight, toBody, totalText, unitKeys, unitOf } from "../lib/nightCount";
+import { FRACTIONS, NO_PLACE, REASONS, amountText, answerTo, answered, buildCount, filled, keptAnswers, lineState, question, saveTimes, savedTonight, toBody, totalText, unitKeys, unitOf } from "../lib/nightCount";
 
 // The new nightly count (Jeff 2026-12-21; the look and steps are his count mockup). One area at a time
 // with a number pad, a second look at an unusual number, and "can't count" with a reason in place of a
@@ -29,7 +29,6 @@ const box = "w-full rounded-xl border border-jm-line-strong bg-jm-field text-jm-
 // The same typed count, whatever order it was typed in.
 const markOf = f => JSON.stringify(Object.keys(f || {}).sort().map(k => [k, f[k] && typeof f[k] === "object" ? Object.entries(f[k]).sort(([a], [b]) => a < b ? -1 : 1) : f[k]]));
 const and = names => names.length < 3 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
-const flat = map => Object.fromEntries(Object.entries(map).filter(([, v]) => v === true || ANSWERS.includes(v)));
 const dayName = iso => new Date(`${iso}T12:00:00`).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
 
 // flows: the prep lists on this walk. before: the ones that already have a count tonight. landed: what was typed for the
@@ -58,7 +57,7 @@ export function NightCountWalk({ rid, setup, flows, by, scope, before = [], land
   const keys = boxes.map(b => b.key), ids = lines.map(l => l.id), starts = Object.fromEntries(boxes.map(b => [b.key, b.start]));
   const [entries, setEntries] = useState(() => ({ values: keptNumbers(kept?.values, keys), fracs: keptChoice(kept?.fracs, keys, FRACTIONS.map(([v]) => v)),
     units: keptUnits(kept?.units, starts, (k, id) => lineOf(k.split("|")[0])?.profiles.some(u => u.id === id)), cant: keptChoice(kept?.cant, ids, Object.keys(REASONS)) }));
-  const [ok, setOk] = useState(() => flat(kept?.ok || {}));
+  const [ok, setOk] = useState(() => keptAnswers(kept?.ok));
   const [oldest, setOldest] = useState(() => Object.fromEntries(ids.filter(id => keptText(kept?.oldest?.[id], 20)).map(id => [id, keptText(kept.oldest[id], 20)])));
   const [low, setLow] = useState(() => Object.fromEntries(ids.filter(id => kept?.low?.[id] === true).map(id => [id, true])));
   const [thrown, setThrown] = useState(() => keptText(kept?.thrown)), [notes, setNotes] = useState(() => keptText(kept?.notes));
@@ -133,7 +132,7 @@ export function NightCountWalk({ rid, setup, flows, by, scope, before = [], land
     if (q) { setAsk(q); return; }
     advance();
   }
-  function confirm(answer) { const sure = { ...ok, [ask.id]: answer }; setOk(sure); setAsk(null); next(sure); }
+  function confirm(answer) { const sure = { ...ok, [ask.id]: answerTo(ask, answer) }; setOk(sure); setAsk(null); next(sure); }
   function cantCount(reason) {
     const id = noPlace || line.id, last = lineOf(id).boxes.slice(-1)[0]?.key || null, e = { ...entries, cant: { ...entries.cant, [id]: reason } };
     edit(() => e); advance(e, last);
@@ -162,7 +161,8 @@ export function NightCountWalk({ rid, setup, flows, by, scope, before = [], land
         if (!a) {
           const body = toBody({ count, flow: f, entries, timezone, now: took[i], by, extras: { oldest, low, thrown, notes, setup, ok, ...(later ? { what: "Counted the next morning" } : {}) } });
           if (body.note.length > (later ? 1500 : 2000)) throw new Error(`Shorten the thrown out and notes boxes; together they can hold about ${later ? "1,400" : "1,900"} characters.`);
-          const checked = await onPreview(body);
+          // A server put back to an older version refuses the answers; the count still goes, without them.
+          const checked = await onPreview(body).catch(e => { if (e?.response?.status !== 422 || !body.answers) throw e; delete body.answers; return onPreview(body); });
           a = { key: crypto.randomUUID(), body: { body, expected_review_hash: checked.reviewHash, reviewed: true }, mark, flow: f }; hold(a);
         }
         const r = await onSave(a.body, a.key);

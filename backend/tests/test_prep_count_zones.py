@@ -43,11 +43,31 @@ class ZoneModelTests(unittest.TestCase):
         for bad in (dict(asked='last'), dict(asked='unit', compared_with='2'), dict(asked='unit', zone_code='line'), dict(asked='par', compared_with='-1'),
                     dict(asked='par', compared_with='2', source_unit='bucket'), dict(asked='last', compared_with='2', answer='no'), dict(asked='other', compared_with='2')):
             with self.assertRaises(ValueError): checks.Answer(**(about | bad))
+            # On a count it is left out, and the count still goes through.
+            both = observations.CountIn(**STAMP, lines=[self.line(quantity='2')], answers=[about | bad, about | dict(asked='last', compared_with='14.5')])
+            self.assertEqual([a.asked for a in both.answers], ['last'])
+        self.assertEqual(observations.CountIn(**STAMP, lines=[self.line(quantity='2')], answers='no').answers, [])
         line = self.line(quantity='2')
         self.assertNotIn('answers', observations.body_dump(observations.CountIn(**STAMP, lines=[line])))
         body = observations.CountIn(**STAMP, lines=[line], answers=[about | dict(asked='last', compared_with='14.5')])
         self.assertEqual(observations.body_dump(body)['answers'], [about | dict(asked='last', compared_with='14.5')])
         self.assertEqual([checks.plain(Decimal(x)) for x in ('0', '100', '1.500', '0.25')], ['0', '100', '1.5', '0.25'])
+
+    def test_a_mark_stays_on_a_correction_when_it_cannot_be_worked_out_now(self):
+        old = dict(product_id='p', name='Invented sauce', asked='possible', counted='40', base_unit='lb', compared_with='10', last='10', last_night='2026-10-07', added='0', answer='delivery_missing')
+        line = dict(product_id='p', product_version_id='v', base_quantity=Decimal(40), base_unit='lb'); fresh = {k: v for k, v in old.items() if k not in ('last', 'last_night', 'added')}
+        self.assertEqual((checks.with_possible([old], [line], {}, {}), checks.with_possible([fresh], [line], {}, {})), ([old], []))
+        self.assertEqual(checks.with_possible([old], [line], {}, {'p': {'most': '40', 'last': '10', 'last_night': '2026-10-07', 'added': '30'}}), [])
+        both = checks.readable([dict(product_version_id=str(uuid4()), answer='delivery_missing', asked=a, compared_with='2') for a in ('par', 'possible')])
+        self.assertEqual([a.answer for a in both], ['right', 'delivery_missing'])
+
+    def test_a_container_question_goes_when_the_place_is_counted_in_another_one(self):
+        asked = dict(product_id='p', name='Invented sauce', asked='unit', counted='35', base_unit='lb', zone_code='line', source_unit='bucket', answer='right')
+        line = dict(product_id='p', product_version_id='v', base_quantity=Decimal(35), base_unit='lb')
+        keep = lambda zones: checks.kept([], [line], {'p': 'Invented sauce'}, {'checks': [asked]}, zones)
+        self.assertEqual((keep(None), keep({'p': None}), keep({'p': [dict(zone_code='line', source_unit='bucket')]})), ([asked],) * 3)
+        self.assertEqual(keep({'p': [dict(zone_code='line', source_unit='quarter pan')]}), [])
+        self.assertEqual([c.get('later') for c in checks.shown([asked], [{'product_id': 'p'}]) + checks.shown([asked], None)], [True, None])
 
     def test_an_item_is_counted_or_marked_not_counted_once(self):
         line, other = self.line(quantity='2'), str(uuid4())
