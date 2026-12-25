@@ -16,6 +16,10 @@ test("the list shows each file, and one opens to its invoice", async () => {
   await show(); expect(p.text()).toContain("us-foods-sample.csv"); expect(p.text()).toContain("Brought in Wednesday, Dec 23"); await openFile("us-foods-sample.csv from Wednesday, Dec 23"); expect(p.text()).toContain("US Foods invoice SAMPLE-501"); expect(p.text()).toContain("Lines $430.25 + Fees $8.00 + Tax $2.34 = Invoice total $440.59");
   await p.press("Back to all invoices"); expect(p.text()).toContain("Bring an invoice in"); await p.press("Purchase history"); expect(opened).toEqual(["history"]);
 });
+test("charges on no line show in the sum as a separate store cost", async () => {
+  const d = server.doc("SAMPLE-501"); Object.assign(d.header, { fees_source: null, tax_source: null }); Object.assign(d.totals, { storeCost: "12.00", statedTotal: "442.25" });
+  await openNew(); expect(p.text()).toContain("Lines $430.25 + Store cost not on lines $12.00 = Invoice total $442.25"); expect(p.text()).toContain("kept as a separate store cost"); expect(p.text()).not.toContain("isn't explained");
+});
 test("a line says what it will record, and what's missing, and nothing is taken as right by itself", async () => {
   await openNew(); expect(line(1)).toContain("Sample shredded cheese: 5 cases of 20 lb, 100 lb in all."); expect(line(2)).toContain("Pick which item this is."); expect(p.button("SAMPLE FRIES 3/8 is right").disabled).toBe(true); expect(p.text()).toContain("3 lines still to look at."); expect(p.button("Put it on the record").disabled).toBe(true);
 });

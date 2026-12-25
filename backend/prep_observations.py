@@ -353,7 +353,8 @@ async def copies_uncounted(conn):
 async def made_for_others(conn, store):
     """A Bulk maker's copies of the stores it makes for, by product id: the maker's active to-par Bulk items
     (the plans bulk_supply.maker_products routes requests to) with the same identity as a requesting store's
-    active Bulk item and no par of their own (every par 0). A recurring item makes its own fixed quantity and a
+    Bulk item and no par of their own (every par 0), also after that store retires it, or its stock would land on
+    this store's count (Jeff 2026-12-24). A recurring item makes its own fixed quantity and a
     retired one may still have stock, so both stay counted. Copies exist so that store's requests reach this
     store's run; they are made to the request
     and leave on delivery, so the maker's nightly Bulk count leaves them out (Jeff 2026-12-21: Rudd's Bulk is
@@ -369,7 +370,7 @@ async def made_for_others(conn, store):
           AND (v.daily_pars IS NULL OR 0=ALL(v.daily_pars))
           AND p.identity_key IN (SELECT o.identity_key FROM prep_inventory.products o
             JOIN LATERAL (SELECT * FROM prep_inventory.planning_versions w WHERE w.product_id=o.id ORDER BY w.revision DESC LIMIT 1) w ON true
-            WHERE o.store_id=ANY($2::text[]) AND w.active AND w.track='bulk')''', store, requesters)
+            WHERE o.store_id=ANY($2::text[]) AND w.track='bulk')''', store, requesters)
     return {r['id'] for r in rows}
 
 
@@ -377,7 +378,8 @@ async def retired_cleared(conn, store):
     """Retired items with nothing left to count, by product id (Jeff 2026-12-22, "Build it"): the item's
     latest plan is retired and its latest saved count line was 0, or it was never counted, and no stock of
     it can have arrived since: no production, no accepted Bulk delivery, no Bulk delivery on its way, none of
-    it held for this store at the maker (bulk_supply: held goods are on this store's count) and no cook
+    it held for this store at the maker (once bulk_not_received.py is set up, held goods are a place of their own and
+    only what was received from there counts as arrived) and no cook
     report waiting (the arrival paths prep_missed_counts.waiting checks, plus held goods). A retired item that may
     be on hand stays on its flow's count until it is counted down to 0, so no stock leaves the count unseen."""
     if not await conn.fetchval("SELECT to_regclass('prep_inventory.planning_versions') IS NOT NULL"): return set()
@@ -389,7 +391,11 @@ async def retired_cleared(conn, store):
             JOIN prep_inventory.bulk_request_lines l ON l.request_id=x.request_id AND l.ordinal=x.ordinal
             WHERE l.store_id=p.store_id AND l.product_id=p.id'''
         arrivals.append(f"EXISTS(SELECT 1 {lines} AND x.base_quantity>0 AND e.action='accept' AND {since.format(at='e.created_at')})")
-        arrivals.append(f"EXISTS(SELECT 1 {lines} AND x.held_base_quantity>0 AND e.action='fulfill' AND {since.format(at='e.created_at')})")
+        if await conn.fetchval("SELECT to_regclass('prep_inventory.bulk_held_moves') IS NOT NULL"):
+            arrivals.append(f'''EXISTS(SELECT 1 FROM prep_inventory.bulk_held_moves h JOIN prep_inventory.bulk_request_lines l ON l.request_id=h.request_id AND l.ordinal=h.ordinal
+                WHERE l.store_id=p.store_id AND l.product_id=p.id AND h.action='received' AND {since.format(at='h.performed_at')}
+                AND NOT EXISTS(SELECT 1 FROM prep_inventory.bulk_held_moves b WHERE b.takes_back=h.id))''')
+        else: arrivals.append(f"EXISTS(SELECT 1 {lines} AND x.held_base_quantity>0 AND e.action='fulfill' AND {since.format(at='e.created_at')})")
         arrivals.append(f'''EXISTS(SELECT 1 {lines} AND x.base_quantity>0 AND e.action='fulfill'
             AND NOT EXISTS(SELECT 1 FROM prep_inventory.bulk_events d WHERE d.request_id=e.request_id AND d.action IN ('accept','cancel')))''')
     if await conn.fetchval("SELECT to_regclass('prep_inventory.staff_production_submissions') IS NOT NULL"):

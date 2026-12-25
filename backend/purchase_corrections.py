@@ -8,7 +8,7 @@ from pydantic import Field, field_validator
 
 from purchase_api import (PostDocument, append_review_mappings, document_preview,
                           load_version, serial)
-from purchase_parser import document_totals, fingerprint
+from purchase_parser import document_totals, fingerprint, store_cost_explanation
 
 
 class CorrectionReview(PostDocument):
@@ -175,7 +175,7 @@ async def commit_correction(pool, store, actor, version, body, key):
             await conn.execute('''INSERT INTO purchasing.reconciliation_checks
                 (document_version_id,revision,line_total,expected_document_total,stated_document_total,status,component_explanation,confirmed_by)
                 VALUES($1,$2,$3,$4,$5,'balanced',$6,$7)''',version,revision,totals['lineTotal'],totals['expectedTotal'],totals['statedTotal'],
-                {'tax':'separate','fees':'separate','correctionPlanHash':plan['planHash']},actor)
+                {'tax':'separate','fees':'separate','correctionPlanHash':plan['planHash'],**store_cost_explanation(totals)},actor)
             cid=await conn.fetchval('SELECT purchasing.correct_document($1,$2,$3,$4,$5,$6,$7,$8)',version,key,actor,digest,
                 body.expected_initial_batch_id,body.expected_correction_id,plan,body.reason)
             sizes={r['polarity']:r['n'] for r in await conn.fetch('SELECT polarity,count(*) AS n FROM purchasing.correction_lines WHERE correction_id=$1 GROUP BY polarity',cid)}

@@ -50,7 +50,7 @@ class AnalyticsModelTests(unittest.IsolatedAsyncioTestCase):
 
         class Conn:
             async def fetchval(self, *a): return True
-            async def fetch(self, sql, *a): seen.append(sql); return rows
+            async def fetch(self, sql, *a): seen.append(sql); return rows if 'waste_movements' in sql else []
 
         w = await analytics.waste(Conn(), 'berts', TODAY, TODAY, None)
         self.assertEqual((w['entries'], w['items'], w['by_reason']), (3, 2, {'storage_spoilage': 2, 'service_discard': 1}))
@@ -180,7 +180,7 @@ class AnalyticsModelTests(unittest.IsolatedAsyncioTestCase):
             async def __aexit__(self, *a): return False
         seen = []
 
-        async def summary(conn, store, start, end, now):
+        async def summary(conn, store, start, end, now, source):
             seen.append((store, start, end)); return {'store_id': store}
         app = FastAPI()
         # 2 AM Eastern on Nov 7: yesterday is Nov 6, so the week is Oct 31 - Nov 6.

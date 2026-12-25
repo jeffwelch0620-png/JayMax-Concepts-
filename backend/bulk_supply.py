@@ -2,8 +2,9 @@
 Bert's sends its Bulk count as a request (par minus on hand), Rudd's makes it in the Tuesday or
 Friday run and signs off the amounts and packaging, sent and held at Rudd's for Bert's, and
 Bert's manager accepts what arrived. There is one par per item for the owning store, met by its
-stock wherever it is held: Bert's goods held at Rudd's are counted in Bert's own count (a
-"Held at Rudd's" count zone). A shortfall stays open until a spot prep or the next run. migrations/20261030_bulk_supply.sql
+stock wherever it is held: Bert's goods still at Rudd's are Bert's "Made, not received" stock
+(bulk_not_received.py, Jeff 2026-12-24), so a request is par minus counted on site minus made and
+not received. A shortfall stays open until a spot prep or the next run. migrations/20261030_bulk_supply.sql
 enforces the same rules. No stock, purchase or accounting writes."""
 from datetime import date
 from decimal import Decimal
@@ -11,7 +12,8 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import Header, HTTPException, Request
-from pydantic import Field, field_validator, model_validator
+from pydantic import AwareDatetime, Field, field_validator, model_validator
+import bulk_not_received as not_received
 import prep_day_tasks as day_tasks
 import prep_mapping as mapping
 import prep_observations as observations
@@ -78,8 +80,10 @@ class StepLine(mapping.Strict):
     base_quantity: Decimal = QUANTITY
     held_base_quantity: Decimal = Field(default=Decimal(0), ge=0, max_digits=28, decimal_places=12)
     packaging: str | None = Field(default=None, min_length=1, max_length=500)
+    # On an acceptance: what was sent but is still at the maker. It stays made, not received; anything else missing is short.
+    still_there_base_quantity: Decimal = Field(default=Decimal(0), ge=0, max_digits=28, decimal_places=12)
 
-    @field_validator('base_quantity', 'held_base_quantity')
+    @field_validator('base_quantity', 'held_base_quantity', 'still_there_base_quantity')
     @classmethod
     def finite(cls, value):
         if not value.is_finite(): raise ValueError('Use a finite decimal')
@@ -91,6 +95,9 @@ class StepIn(mapping.Strict):
     handoff: Literal['delivery', 'pickup'] | None = None
     lines: list[StepLine] = Field(default_factory=list, max_length=500)
     note: str = Field(min_length=1, max_length=2000)
+    # The last count, when the delivery was already here for it, or when it wasn't (bulk_not_received.in_count).
+    in_count_at: AwareDatetime | None = None
+    not_in_count_at: AwareDatetime | None = None
 
     @model_validator(mode='after')
     def by_action(self):
@@ -99,8 +106,20 @@ class StepIn(mapping.Strict):
         if self.action != 'cancel' and not self.lines: raise ValueError('Sign off every requested item')
         if len({l.ordinal for l in self.lines}) != len(self.lines): raise ValueError('Sign off each item once')
         if self.action == 'accept' and any(l.packaging or l.held_base_quantity for l in self.lines): raise ValueError('Packaging and held amounts are signed off by the maker')
+        if self.action != 'accept' and (self.in_count_at or self.not_in_count_at or any(l.still_there_base_quantity for l in self.lines)): raise ValueError('Only an acceptance says what is still there')
+        if self.in_count_at and self.not_in_count_at: raise ValueError('It was in the count or it was not')
         self.lines.sort(key=lambda l: l.ordinal)
         return self
+
+    def sent_as(self):
+        """The body for the retry check, without the newer fields when they aren't used, so a save that was waiting for
+        its answer when the app was updated is still the same save."""
+        body = self.model_dump()
+        for k in ('in_count_at', 'not_in_count_at'):
+            if body[k] is None: del body[k]
+        for l in body['lines']:
+            if not l['still_there_base_quantity']: del l['still_there_base_quantity']
+        return body
 
 
 async def maker_released(conn, maker, run_date):
@@ -126,7 +145,9 @@ async def preview(conn, store, body):
         group = day_tasks.bulk_day_group(body.run_date)
         if group is None: raise HTTPException(422, 'Bulk runs are on Tuesday or Friday; send a spot request for another day')
         body.day_group = group  # Tuesday: weekday par; Friday: weekend par
-    if body.kind == 'scheduled' and await maker_released(conn, maker, body.run_date):
+    placed = await not_received.installed(conn)
+    # Once made, not received is set up, a dated Bulk list no longer carries other stores' requests, so its release holds none back.
+    if body.kind == 'scheduled' and not placed and await maker_released(conn, maker, body.run_date):
         raise HTTPException(409, "The maker already released this Bulk run; send a spot request instead")
     setup = await planning.setup(conn, store)
     products = {p['product_id']: p for p in setup['products']}
@@ -134,7 +155,7 @@ async def preview(conn, store, body):
     keys = {r['id']: r['identity_key'] for r in await conn.fetch('SELECT id::text, identity_key FROM prep_inventory.products WHERE store_id=$1', store)}
     made = await maker_products(conn, maker)
     plans = {p['product_id']: p for p in setup['plans'] if p['active'] and p['track'] == 'bulk'}
-    lines, missing_count, not_made, missing_pars, uncounted = [], [], [], [], []
+    lines, missing_count, not_made, missing_pars, uncounted, unsure = [], [], [], [], [], {}
     count = None
     if body.kind == 'scheduled':
         available = await day_tasks.counts(conn, store, body.run_date, 'bulk')
@@ -146,6 +167,8 @@ async def preview(conn, store, body):
         # Items the closer marked "can't count": named on the request but asked for nothing, so one missing
         # item never holds the rest. Any other missing item still stops the request.
         skipped = observations.not_counted(dict(available[0]))
+        waiting = await not_received.for_need(conn, store, available[0]['performed_at'], body.run_date) if placed else {}
+        unsure = await not_received.unsure(conn, store, available[0]['performed_at']) if placed else {}
         for p in sorted(plans.values(), key=lambda p: products[p['product_id']]['name'].casefold()):
             if p['schedule'] != 'daily': continue
             name = products[p['product_id']]['name']
@@ -161,11 +184,12 @@ async def preview(conn, store, body):
                 uncounted.append({'product_id': p['product_id'], 'name': name, 'reason': skipped[p['product_id']]['reason']}); continue
             if p['product_id'] not in counted: missing_count.append(name); continue
             factor = Decimal(str(profile['base_units_per_source_unit']))
-            on_hand = counted[p['product_id']]
+            on_hand, there = counted[p['product_id']], waiting.get(p['product_id'], Decimal(0))
             lines.append({'product_id': p['product_id'], 'maker_product_id': str(maker_item['id']), 'name': name,
                 'base_unit': products[p['product_id']]['base_unit'], 'source_unit': profile['source_unit'],
                 'planning_version_id': p['id'], 'factor': factor, 'target_par': target, 'counted_base_quantity': on_hand,
-                'requested_base_quantity': max(mapping.times(target, factor) - on_hand, Decimal(0)), 'reason': None})
+                **({'not_received_base_quantity': there} if placed else {}),
+                'requested_base_quantity': max(mapping.times(target, factor) - on_hand - there, Decimal(0)), 'reason': None})
     else:
         for l in body.lines:
             p = plans.get(str(l.product_id))
@@ -186,7 +210,7 @@ async def preview(conn, store, body):
     for n, line in enumerate(lines, 1): line['ordinal'] = n
     review = serial({'store_id': store, 'maker_store_id': maker, 'run_date': body.run_date, 'kind': body.kind,
         'inputs': body.model_dump(), **({'par_mode': setup['bulk_par_mode']} if body.kind == 'scheduled' else {}), 'count': count, 'lines': lines,
-        **({'not_counted': uncounted} if uncounted else {})})
+        **({'not_counted': uncounted} if uncounted else {}), **unsure})
     return {'review': review, 'reviewHash': fingerprint(review).hex()}
 
 
@@ -213,16 +237,18 @@ async def send(pool, store, actor, body, key):
             store, maker_for(store), r.run_date, r.kind, r.day_group, r.count_event_id, r.note, actor, plan['review'], key, digest)
         for l in plan['review']['lines']:
             dec = lambda k: Decimal(l[k]) if l[k] is not None else None
-            await conn.execute('''INSERT INTO prep_inventory.bulk_request_lines(request_id,store_id,maker_store_id,ordinal,product_id,maker_product_id,base_unit,
-                planning_version_id,factor,target_par,counted_base_quantity,requested_base_quantity,reason) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)''',
+            there = 'not_received_base_quantity' in l
+            await conn.execute(f'''INSERT INTO prep_inventory.bulk_request_lines(request_id,store_id,maker_store_id,ordinal,product_id,maker_product_id,base_unit,
+                planning_version_id,factor,target_par,counted_base_quantity,requested_base_quantity,reason{',not_received_base_quantity' if there else ''})
+                VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13{',$14' if there else ''})''',
                 ident, store, maker_for(store), l['ordinal'], UUID(l['product_id']), UUID(l['maker_product_id']), l['base_unit'],
                 UUID(l['planning_version_id']) if l['planning_version_id'] else None, dec('factor'), dec('target_par'), dec('counted_base_quantity'),
-                Decimal(l['requested_base_quantity']), l['reason'])
+                Decimal(l['requested_base_quantity']), l['reason'], *([Decimal(l['not_received_base_quantity'])] if there else []))
         return serial({'request_key': key, 'request': await one(conn, ident), 'replayed': False})
 
 
 async def step(pool, store, request_id, actor, body, key):
-    digest = fingerprint(serial({'store': store, 'request': request_id, 'actor': actor, 'body': body.model_dump()}))
+    digest = fingerprint(serial({'store': store, 'request': request_id, 'actor': actor, 'body': body.sent_as()}))
     async with pool.acquire() as conn, conn.transaction():
         await ready(conn)
         parent = await conn.fetchrow('SELECT * FROM prep_inventory.bulk_requests WHERE id=$1 AND $2 IN (store_id, maker_store_id)', request_id, store)
@@ -244,22 +270,31 @@ async def step(pool, store, request_id, actor, body, key):
             raise HTTPException(422, 'Sign off every requested item, entering zero for any not sent or not received')
         if body.action == 'fulfill' and any(l.base_quantity + l.held_base_quantity > 0 and not l.packaging for l in body.lines):
             raise HTTPException(422, 'Sign off the packaging of each item made')
+        said = {}
         if body.action == 'accept':
-            sent = {r['ordinal']: r['base_quantity'] for r in await conn.fetch('''SELECT l.ordinal, l.base_quantity FROM prep_inventory.bulk_event_lines l
-                JOIN prep_inventory.bulk_events e ON e.id=l.event_id WHERE e.request_id=$1 AND e.action='fulfill' ''', request_id)}
-            if any(l.base_quantity > sent.get(l.ordinal, 0) for l in body.lines): raise HTTPException(422, 'Accepted more than was sent')
-        event = await conn.fetchval('''INSERT INTO prep_inventory.bulk_events(request_id,action,store_id,handoff,note,actor,request_key,request_fingerprint)
-            VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id''', request_id, body.action, store, body.handoff, body.note, actor, key, digest)
+            signed = await conn.fetch('''SELECT l.ordinal, l.base_quantity, e.created_at FROM prep_inventory.bulk_event_lines l
+                JOIN prep_inventory.bulk_events e ON e.id=l.event_id WHERE e.request_id=$1 AND e.action='fulfill' ''', request_id)
+            sent = {r['ordinal']: r['base_quantity'] for r in signed}
+            if any(l.base_quantity + l.still_there_base_quantity > sent.get(l.ordinal, 0) for l in body.lines): raise HTTPException(422, 'Accepted more than was sent')
+            if await not_received.installed(conn):
+                if any(l.base_quantity for l in body.lines):
+                    said = {'arrived_at': await not_received.in_count(conn, store, body, signed[0]['created_at']), 'not_in_count_at': body.not_in_count_at}
+            elif body.in_count_at or body.not_in_count_at or any(l.still_there_base_quantity for l in body.lines):
+                raise HTTPException(503, "Made, not received isn't set up on this server yet")
+        event = await conn.fetchval(f'''INSERT INTO prep_inventory.bulk_events(request_id,action,store_id,handoff,note,actor,request_key,request_fingerprint{''.join(',' + k for k in said)})
+            VALUES($1,$2,$3,$4,$5,$6,$7,$8{''.join(f',${n}' for n in range(9, 9 + len(said)))}) RETURNING id''', request_id, body.action, store, body.handoff, body.note, actor, key, digest,
+            *said.values())
         for l in body.lines:
             await conn.execute('INSERT INTO prep_inventory.bulk_event_lines(event_id,request_id,ordinal,base_quantity,held_base_quantity,packaging) VALUES($1,$2,$3,$4,$5,$6)',
-                event, request_id, l.ordinal, l.base_quantity, l.held_base_quantity, l.packaging)
+                event, request_id, l.ordinal, l.base_quantity, l.still_there_base_quantity if body.action == 'accept' else l.held_base_quantity, l.packaging)
         return serial({'request_key': key, 'request': await one(conn, request_id), 'replayed': False})
 
 
 async def one(conn, request_id):
     r = dict(await conn.fetchrow('SELECT * FROM prep_inventory.bulk_requests WHERE id=$1', request_id))
     lines = [dict(l) for l in await conn.fetch('SELECT * FROM prep_inventory.bulk_request_lines WHERE request_id=$1 ORDER BY ordinal', request_id)]
-    events = [dict(e) for e in await conn.fetch('SELECT id,action,store_id,handoff,note,actor,created_at FROM prep_inventory.bulk_events WHERE request_id=$1 ORDER BY created_at,id', request_id)]
+    events = [dict(e) for e in await conn.fetch("""SELECT id,action,store_id,handoff,note,actor,created_at,
+        (to_jsonb(e)->>'arrived_at')::timestamptz AS arrived_at FROM prep_inventory.bulk_events e WHERE request_id=$1 ORDER BY created_at,id""", request_id)]
     amounts = {}
     for row in await conn.fetch('''SELECT e.action, l.ordinal, l.base_quantity, l.held_base_quantity, l.packaging FROM prep_inventory.bulk_event_lines l
         JOIN prep_inventory.bulk_events e ON e.id=l.event_id WHERE e.request_id=$1''', request_id):
@@ -272,8 +307,9 @@ async def one(conn, request_id):
         l['held_base_quantity'] = sent['held_base_quantity'] if sent else None
         l['packaging'] = sent['packaging'] if sent else None
         l['accepted_base_quantity'] = got['base_quantity'] if got else None
-        # Held at the maker still counts toward the owner's par (one par, any location).
-        l['shortfall_base_quantity'] = max(l['requested_base_quantity'] - got['base_quantity'] - sent['held_base_quantity'], Decimal(0)) if got else None
+        l['still_there_base_quantity'] = got['held_base_quantity'] if got else None
+        # What is still at the maker counts toward the owner's par (one par, any location).
+        l['shortfall_base_quantity'] = max(l['requested_base_quantity'] - got['base_quantity'] - sent['held_base_quantity'] - got['held_base_quantity'], Decimal(0)) if got else None
     actions = [e['action'] for e in events]
     r['status'] = ('cancelled' if 'cancel' in actions else 'accepted' if 'accept' in actions else 'sent' if 'fulfill' in actions else 'requested')
     r['lines'] = lines; r['events'] = events
@@ -293,7 +329,7 @@ def open_shortfalls(requests):
     for r in sorted((r for r in requests if r['status'] == 'accepted'), key=lambda r: (accepted_at(r), r['id'])):
         for l in r['lines']:
             key = (r['store_id'], l['product_id'])
-            supplied = Decimal(l['accepted_base_quantity'] or 0) + Decimal(l.get('held_base_quantity') or 0)
+            supplied = Decimal(l['accepted_base_quantity'] or 0) + Decimal(l.get('held_base_quantity') or 0) + Decimal(l.get('still_there_base_quantity') or 0)
             newest = r.get('kind') != 'spot' and r['run_date'] >= latest_run.get(key, r['run_date'])
             if newest:
                 latest_run[key] = r['run_date']
@@ -327,7 +363,7 @@ async def read(conn, store, since):
         OR EXISTS(SELECT 1 FROM prep_inventory.bulk_request_lines q
             JOIN prep_inventory.bulk_event_lines a ON a.request_id=q.request_id AND a.ordinal=q.ordinal JOIN prep_inventory.bulk_events ae ON ae.id=a.event_id AND ae.action='accept'
             JOIN prep_inventory.bulk_event_lines f ON f.request_id=q.request_id AND f.ordinal=q.ordinal JOIN prep_inventory.bulk_events fe ON fe.id=f.event_id AND fe.action='fulfill'
-            WHERE q.request_id=r.id AND a.base_quantity+f.held_base_quantity<q.requested_base_quantity))
+            WHERE q.request_id=r.id AND a.base_quantity+a.held_base_quantity+f.held_base_quantity<q.requested_base_quantity))
         ORDER BY r.run_date DESC, r.created_at DESC LIMIT 500''', store, since)]
     loaded = {i: await one(conn, i) for i in ids}
     # A short request is closed by a delivery accepted after it, whatever that request's own date.
@@ -342,12 +378,15 @@ async def read(conn, store, since):
     shown = sorted((r for r in loaded.values() if r['run_date'] >= since.isoformat() or r['status'] in ('requested', 'sent') or r['id'] in owed_ids),
         key=lambda r: (r['run_date'], r['created_at']), reverse=True)
     return serial({'store_id': store, 'maker_store_id': MAKERS.get(store), 'makes_for': sorted(s for s, m in MAKERS.items() if m == store),
-        'requests': shown, 'open_shortfalls': owed})
+        'requests': shown, 'open_shortfalls': owed, 'made_not_received': await not_received.read(conn, store)})
 
 
 async def requested_for_run(conn, maker, run_date):
-    """Other stores' live scheduled requests for the maker's Bulk run: {maker product id: base amount}."""
+    """Other stores' live scheduled requests for the maker's dated Bulk list: {maker product id: base amount}. None are
+    on it once made, not received is set up: they are made from the Bulk prep sheet and signed off to their store, and
+    a dated list records the maker's own production (Jeff 2026-12-24)."""
     if not await installed(conn): return None
+    if await not_received.installed(conn): return {}
     rows = await conn.fetch('''SELECT l.maker_product_id::text AS product_id, sum(l.requested_base_quantity) AS amount FROM prep_inventory.bulk_request_lines l
         JOIN prep_inventory.bulk_requests r ON r.id=l.request_id WHERE r.maker_store_id=$1 AND r.run_date=$2 AND r.kind='scheduled'
         AND NOT EXISTS(SELECT 1 FROM prep_inventory.bulk_events e WHERE e.request_id=r.id AND e.action='cancel') GROUP BY l.maker_product_id''', maker, run_date)
@@ -375,3 +414,9 @@ def install_routes(router, context):
     async def sign_step(store_id: str, request_id: UUID, body: StepIn, request: Request, idempotency_key: UUID = Header(...)):
         actor, pool = await context(request, store_id, True, require='bulk_fulfill' if body.action == 'fulfill' else 'bulk_request')
         return await step(pool, store_id, request_id, actor, body, idempotency_key)
+
+    # The owner's managers receive or throw out what is still at the Bulk kitchen, as they accept a delivery.
+    @router.post('/{store_id}/bulk-held-moves')
+    async def move_held(store_id: str, body: not_received.MoveIn, request: Request, idempotency_key: UUID = Header(...)):
+        actor, pool = await context(request, store_id, True, require='bulk_request')
+        return await not_received.save(pool, store_id, actor, body, idempotency_key)

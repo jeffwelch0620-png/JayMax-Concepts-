@@ -83,21 +83,29 @@ async def waiting(conn, store, old, layout):
     """Each item the count names as not counted: whether it can be counted now, and what to leave out of the number."""
     out, bulk = [], await conn.fetchval("SELECT to_regclass('prep_inventory.bulk_event_lines') IS NOT NULL")
     cooks = await conn.fetchval("SELECT to_regclass('prep_inventory.staff_production_submissions') IS NOT NULL")
+    held = await conn.fetchval("SELECT to_regclass('prep_inventory.bulk_held_moves') IS NOT NULL")
     placed, track, newest = count_zones.placements(layout) if layout else None, (old['review_snapshot'].get('body') or {}).get('track'), {}
     for item in old['review_snapshot'].get('not_counted') or []:
         product = UUID(item['product_id']); flow = track or await flow_of(conn, store, product)
         if flow not in newest: newest[flow] = (await day_tasks.counts(conn, store, old['business_date'] + timedelta(days=1), flow))[0]['id']
-        blocked = note = None
+        blocked = note = None; first = False
         if newest[flow] != old['id']: blocked = 'a newer count is in use'
         elif placed is not None and item['product_id'] not in placed: blocked = "it was given its place after last night's count"
         # On the shelf now, but not when the rest of this was counted.
         elif await conn.fetchval('''SELECT EXISTS(SELECT 1 FROM prep_inventory.batch_events e WHERE e.store_id=$1 AND e.product_id=$2 AND e.kind<>'void'
                 AND e.performed_at>$3 AND NOT EXISTS(SELECT 1 FROM prep_inventory.batch_events n WHERE n.predecessor_id=e.id))''', store, product, old['performed_at']):
             blocked = 'more of it was made since the count'
-        elif bulk and await conn.fetchval('''SELECT EXISTS(SELECT 1 FROM prep_inventory.bulk_events e JOIN prep_inventory.bulk_event_lines x ON x.event_id=e.id
+        elif bulk and not held and await conn.fetchval('''SELECT EXISTS(SELECT 1 FROM prep_inventory.bulk_events e JOIN prep_inventory.bulk_event_lines x ON x.event_id=e.id
                 JOIN prep_inventory.bulk_request_lines l ON l.request_id=x.request_id AND l.ordinal=x.ordinal
                 WHERE l.store_id=$1 AND l.product_id=$2 AND e.action='accept' AND e.created_at>$3 AND x.base_quantity>0)''', store, product, old['performed_at']):
             blocked = 'more of it was checked in since the count'
+        # Made, not received (bulk_not_received.py): the request takes off what came after the count, so this number leaves
+        # it out; a delivery it takes as counted has to be checked in first, which asks whether it was here.
+        elif held and await conn.fetchval('SELECT EXISTS(SELECT 1 FROM prep_inventory.bulk_not_received($3) WHERE store_id=$1 AND product_id=$2 AND waiting>0 AND signed_at<=$3)', store, product, old['performed_at']):
+            blocked, first = "a Bulk delivery of it isn't checked in yet", True
+        elif held and await conn.fetchval('''SELECT EXISTS(SELECT 1 FROM prep_inventory.bulk_not_received($3) WHERE store_id=$1 AND product_id=$2
+                AND for_need>movable+CASE WHEN signed_at>$3 THEN waiting ELSE 0 END)''', store, product, old['performed_at']):
+            note = 'Some of it came in from the Bulk kitchen after that count. Leave that out of the number.'
         elif bulk and await conn.fetchval('''SELECT EXISTS(SELECT 1 FROM prep_inventory.bulk_events e JOIN prep_inventory.bulk_event_lines x ON x.event_id=e.id
                 JOIN prep_inventory.bulk_request_lines l ON l.request_id=x.request_id AND l.ordinal=x.ordinal WHERE l.store_id=$1 AND l.product_id=$2 AND e.action='fulfill' AND x.base_quantity>0
                 AND NOT EXISTS(SELECT 1 FROM prep_inventory.bulk_events d WHERE d.request_id=e.request_id AND d.action IN ('accept','cancel')))''', store, product):
@@ -107,7 +115,7 @@ async def waiting(conn, store, old, layout):
                 AND NOT EXISTS(SELECT 1 FROM prep_inventory.staff_production_submissions n WHERE n.predecessor_id=s.id)
                 AND NOT EXISTS(SELECT 1 FROM prep_inventory.staff_production_decisions d WHERE d.submission_id=s.id))''', store, product, old['performed_at']):
             note = 'A cook reported making more, and it is waiting to be accepted. Leave what was made out of the number.'
-        out.append({**item, 'track': flow, 'blocked': blocked, 'note': note})
+        out.append({**item, 'track': flow, 'blocked': blocked, 'note': note, **({'check_in_first': True} if first else {})})
     return out
 
 
