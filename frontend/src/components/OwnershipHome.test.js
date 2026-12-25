@@ -5,7 +5,7 @@ import * as api from "../lib/api";
 import { todayISO } from "../lib/calc";
 
 // Invented figures for all three stores.
-jest.mock("../lib/api", () => ({ __esModule: true, analyticsEnabled: true, nativePurchasesEnabled: true, ownerOrders: jest.fn(), ownerSummary: jest.fn(), analyticsSummary: jest.fn(), nightCountStatus: jest.fn(), bulkSupply: jest.fn(), prepProgress: jest.fn() }));
+jest.mock("../lib/api", () => ({ __esModule: true, analyticsEnabled: true, nativePurchasesEnabled: true, foodCostEnabled: true, foodCostSummary: jest.fn(), ownerOrders: jest.fn(), ownerSummary: jest.fn(), analyticsSummary: jest.fn(), nightCountStatus: jest.fn(), bulkSupply: jest.fn(), prepProgress: jest.fn() }));
 
 const day = todayISO(), pg = rid => rid === "papa_leonis" ? "papa" : rid;
 const flow = (track, more = {}) => ({ track, status: "submitted", items_in_scope: 3, count: { counted_by: "Invented closer", performed_at: "2026-12-22 02:04:00+00:00", lines: 3, not_counted: [] }, ...more });
@@ -17,6 +17,7 @@ beforeEach(() => {
   api.ownerOrders.mockResolvedValue([]);
   api.ownerSummary.mockResolvedValue({ inventoryBasis: "native_received_purchases_and_explicit_counts", stores: ["berts", "rudds", "papa_leonis"].map(id => ({ id, spend30: 100 })), totals: {} });
   api.analyticsSummary.mockResolvedValue({ start: "2026-12-15", end: "2026-12-21", stores: ["berts", "rudds", "papa"].map(id => sales(id)) });
+  api.foodCostSummary.mockResolvedValue({ stores: ["berts", "rudds"].map(store_id => ({ store_id, available: true, average: { weeks: 4, food_percent: "30.6" } })) });
   api.nightCountStatus.mockImplementation(rid => Promise.resolve({ store_id: pg(rid), flows: [flow("bulk"), flow("daily")] }));
   api.bulkSupply.mockResolvedValue({ store_id: "berts", requests: [] });
   api.prepProgress.mockImplementation((rid, asked, track) => Promise.resolve({ store_id: pg(rid), prep_date: asked, track, dated: { items: [] }, bulk_run: null }));
@@ -82,4 +83,12 @@ test("an odd number on a count shows on that store's card only", async () => {
   await render();
   expect(find("store-card-berts").textContent).toContain("Counted, 1 number to check"); expect(find("store-actions-berts").textContent).toBe("Check last night's number for Invented sauce");
   expect(find("store-head-rudds").textContent).toBe("Nothing needs a manager"); expect(find("store-card-rudds").textContent).not.toContain("Invented sauce");
+});
+
+test("food cost shows for the stores that have it, and a failed or thin one says so", async () => {
+  await render(); const line = id => find(`store-card-${id}`).textContent;
+  expect(line("berts")).toContain("Food cost, last 4 whole weeks30.6%"); expect(line("papa_leonis")).not.toContain("Food cost");
+  api.foodCostSummary.mockResolvedValue({ stores: [{ store_id: "berts", available: true, average: null }, { store_id: "rudds", available: true, average: { weeks: 2, food_percent: "28.0" } }] }); await act(async () => find("owner-refresh").click());
+  expect(line("berts")).toContain("No whole week in yet"); expect(line("rudds")).toContain("28.0%, only 2 in");
+  api.foodCostSummary.mockRejectedValue(new Error("down")); await act(async () => find("owner-refresh").click()); expect(line("berts")).toContain("Food cost, last 4 whole weeksCouldn't read");
 });

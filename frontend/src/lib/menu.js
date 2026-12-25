@@ -1,4 +1,4 @@
-import { canOrder, canUnlockStaff } from "./positions";
+import { canOrder, canSeeAnalytics, canUnlockStaff } from "./positions";
 
 // The new menu (Jeff 2026-12-22): "I also want to remove the number of tabs available and possibly only have
 // several tabs, with other screens nested below or dropped down in Side Menus." Five tabs, each with its own
@@ -8,7 +8,7 @@ export const MENU = [
   { id: "prep", label: "Prep", pages: [{ id: "prep", label: "Prep list" }, { id: "bulk", label: "Bulk" }, { id: "stock", label: "Stock and batches" }, { id: "stations", label: "Stations" }, { id: "prepMore", label: "More prep" }] },
   { id: "counts", label: "Counts", pages: [{ id: "nightCount", label: "Nightly count" }, { id: "counts", label: "Item count" }] },
   { id: "buying", label: "Buying", pages: [{ id: "order", label: "Plan an order" }, { id: "purchaseOrders", label: "Orders" }, { id: "invoices", label: "Invoices" }, { id: "history", label: "Purchase history" }] },
-  { id: "reports", label: "Reports", pages: [{ id: "analytics", label: "Sales and prep" }, { id: "dashboard", label: "Food cost" }] },
+  { id: "reports", label: "Reports", pages: [{ id: "foodCost", label: "Weekly food cost" }, { id: "analytics", label: "Sales and prep" }, { id: "dashboard", label: "Food cost from counts" }] },
 ];
 export const SETUP = [{ id: "setup", label: "Items and pars" }, { id: "prepItems", label: "Prep items" }, { id: "costing", label: "Recipes and costs" }, { id: "menu", label: "Menu items" },
   { id: "recipeCards", label: "Recipe cards" }, { id: "team", label: "Staff and PINs" }, { id: "storeSetup", label: "Store setup" }, { id: "logins", label: "Logins" }, { id: "setupMore", label: "More setup" }];
@@ -24,11 +24,15 @@ const STORE_PAGES = ["managerOverview", "approvals", "prep", "bulk", "stock", "s
 // Buying is for the managers who may make an order (positions.py create_orders). Shift leaders and the Prep Manager may not.
 const BUYING = ["order", "purchaseOrders", "invoices", "history"];
 const setupPages = user => [...(user?.position === "GM" ? ["setup"] : []), ...(canUnlockStaff(user) ? ["team"] : [])];
-// The pages a login sees in the new menu. Reports wait for the General Manager until they are rebuilt (Jeff 2026-12-21: other tabs after rework). The server checks every permission again.
+// The pages a login sees in the new menu. Reports wait for the General Manager until they are rebuilt (Jeff 2026-12-21: other tabs after rework), except Weekly food cost. The server checks every permission again.
 // prepPages: false where this build has no dated prep lists; Prep then stays the one old page.
 // buying: the buying pages this build has rebuilt; a manager gets only those.
 // journal: false where it has no counts or batches of its own to show, so neither has a page.
-export function menuPages(user, visible, { prepPages = true, journal = true, buying = BUYING } = {}) {
+// foodCost: Weekly food cost, for the General Manager and above and the Auditor (Jeff 2026-12-25). It is the one report a General Manager has for now.
+export function menuPages(user, visible, { foodCost = false, ...built } = {}) {
+  return [...pagesFor(user, visible, built), ...(foodCost && canSeeAnalytics(user) ? ["foodCost"] : [])];
+}
+function pagesFor(user, visible, { prepPages = true, journal = true, buying = BUYING }) {
   const manages = prepPages && managesStore(user);
   const ids = visible.map(t => t.id).filter(id => !RETIRED.includes(id)).flatMap(id => [id, ...(manages ? NEW_PAGES[id] || [] : [])]).filter(id => journal || !["stock", "nightCount"].includes(id));
   if (user?.role === "owner") return [...ids, "logins"];
