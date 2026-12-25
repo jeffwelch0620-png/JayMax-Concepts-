@@ -117,7 +117,7 @@ def test_an_email_with_no_login_answers_the_same_way(clock):
 
 def test_a_flood_of_made_up_emails_never_keeps_a_real_login_out(clock, monkeypatch, tmp_path):
     monkeypatch.setattr(login_limit, 'strangers', login_limit.LoginLimiter(tmp_path / 'full.sqlite3', capacity=2, clock=clock))
-    assert [sign_in(email=f'made-up-{n}@example.invalid')[0] for n in range(4)] == [401, 401, 429, 429]
+    assert [sign_in(email=f'made-up-{n}@example.invalid')[0] for n in range(4)] == [401] * 4   # a full counter tells nothing about which emails have a login
     assert sign_in(RIGHT)[0] == 200
 
 

@@ -4,7 +4,7 @@ The ways back in:
 - The wait ends by itself, and trying again never lengthens it.
 - A browser this login has signed in on before has 5 tries of its own, so a stranger who keeps trying the login can't keep
   its owner out, and a shared tablet can't lock the owner's phone. The browser holds a mark (server.py _browser_mark)
-  that opens nothing.
+  that opens nothing and lasts through a new password. When someone leaves, remove their login.
 - Any owner who is signed in presses Unlock on the Logins page (their own login included), or gives a new password. A lock
   only stops new sign-ins, so someone already signed in stays in.
 - On Render a restart or a deploy starts a new counter, which clears every lock.
@@ -55,8 +55,12 @@ def _login(user_id, browser=None):
 
 async def count_try(user_id, email, browser=None):
     """Counts a sign-in as wrong before its password is checked, so tries sent together can't pass the limit."""
-    limiter, key = (logins, _login(user_id, browser)) if user_id else (strangers, _key(email))
-    await asyncio.to_thread(limiter.reserve, key)
+    if user_id:
+        return await asyncio.to_thread(logins.reserve, _login(user_id, browser))
+    try:
+        await asyncio.to_thread(strangers.reserve, _key(email))
+    except HTTPException as e:
+        if e.detail != strangers.FULL: raise   # a full counter answers like any wrong password; there is none to guess
 
 
 async def passed(user_id, browser=None):
