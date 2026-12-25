@@ -197,10 +197,11 @@ class ManagerCatalogTests(permissions.RuntimeRoleMixin, catalog.SharedCatalogTes
 
 class ManagerRosterTests(permissions.RuntimeRoleMixin, roster.StaffTaskTests):
     async def roster_request(self, method, path='', body=None, token=None):
-        manager = server._token({'id': 'synthetic-roster-manager', 'role': 'manager',
-            'email': 'manager@example.invalid', 'locations': ['berts']})
+        # Owners change the staff list (positions.py edit_staff_list); a manager only reads it.
+        owner = server._token({'id': 'synthetic-roster-owner', 'role': 'owner',
+            'email': 'owner@example.invalid', 'locations': ['berts']})
         return await self.portal.request(method, '/api/pg/staff/berts/members' + path, json=body,
-                                         headers={'Authorization': 'Bearer ' + (token or manager)})
+                                         headers={'Authorization': 'Bearer ' + (token or owner)})
 
     async def test_manager_runtime_roster_assignment_delete_race_cannot_orphan(self):
         _, task = await self.start()
@@ -236,7 +237,7 @@ class ManagerRosterTests(permissions.RuntimeRoleMixin, roster.StaffTaskTests):
         updated = await self.roster_request('PUT', '/' + identity, {'name': 'Invented corrected employee', 'role': 'cook', 'active': True})
         self.assertEqual(updated.status_code, 200, updated.text)
         self.assertEqual(updated.json()['id'], identity)
-        for role, locations in (('staff', ['berts']), ('readonly', ['berts']), ('manager', ['rudds'])):
+        for role, locations in (('staff', ['berts']), ('readonly', ['berts']), ('manager', ['rudds']), ('manager', ['berts'])):
             token = server._token({'id': 'synthetic-denied-roster-' + role, 'role': role, 'email': 'invented@example.invalid', 'locations': locations})
             for method, path, body in (('POST', '', {'name': 'Forbidden employee', 'role': 'cook'}),
                                        ('PUT', '/' + identity, {'name': 'Forbidden change', 'role': 'cook'}),

@@ -9,7 +9,7 @@ jest.mock("../lib/api", () => ({ __esModule: true, staffBulkPrepSheet: jest.fn()
 const math = { incoming_base_quantity: "0", incoming_batches: "0.00", batch_yield: "1", batch_base_yield: "640", base_unit: "fl_oz", source_unit: "bucket", factor: "640", issue: null, container_unit: null, on_hand_containers: null };
 const mac = { ...math, store_id: "rudds", product_id: "mac-r", name: "Mac sauce", par: "4", par_batches: "4.00", on_hand_batches: "1.50", on_hand_base_quantity: "960", need_batches: "2.50", need_base_quantity: "1600", batches: "3" };
 const sauce = { ...math, store_id: "berts", product_id: "sauce-b", ordinal: 1, name: "Pizza sauce", par: "3", par_batches: "3.00", on_hand_batches: "1.00", on_hand_base_quantity: "640", need_batches: "2.00", need_base_quantity: "1280", batches: "2" };
-const ribeye = { ...math, store_id: "berts", product_id: "rib-b", ordinal: 2, name: "Ribeye 14 oz", base_unit: "each", source_unit: "each", factor: "1", batch_base_yield: "9", par: "60", on_hand_quantity: "22", on_hand_base_quantity: "22", need_quantity: "38", need_base_quantity: "38", batches: "38" };
+const ribeye = { ...math, store_id: "berts", product_id: "rib-b", ordinal: 2, name: "Ribeye 14 oz", base_unit: "each", source_unit: "each", factor: "1", batch_base_yield: "9", par: "60", on_hand_quantity: "22", on_hand_base_quantity: "22", need_quantity: "38", need_base_quantity: "38", batches: "5" };
 const sheet = (own, theirs, more = {}, request = { id: "req-1", status: "requested" }) => ({ store_id: "rudds", run_date: "2026-12-22", entries_ready: true, saved_products: [],
   sections: [{ store_id: "rudds", kind: "own", issue: null, request: null, lines: own }, { store_id: "berts", kind: "made_for", issue: null, request, lines: theirs, not_counted: [] }], ...more });
 
@@ -99,4 +99,11 @@ test("an entry that no longer counts opens the line again and says why", async (
   await open([{ ...mac, entry }], [{ ...sauce, entry: { ...entry, made: "1", batch_base_yield: "640", reason: null } }]);
   expect(line("rudds:mac-r").textContent).toContain("the batch size has changed since. Enter it again.");
   expect(line("berts:1").textContent).toContain("1 short. Why?");     // the need went up after it was entered
+});
+
+test("an odd number is said above the lines, also when it leaves nothing to make", async () => {
+  const enough = { ...sauce, on_hand_batches: "3.00", on_hand_base_quantity: "1920", need_batches: "0.00", need_base_quantity: "0", batches: "0" };
+  const checks = [{ product_id: "sauce-b", name: "Pizza sauce", asked: "possible", counted: "1664", compared_with: "976", base_unit: "fl_oz", answer: "right" }];
+  await open([mac], [enough], { sections: [{ store_id: "rudds", kind: "own", issue: null, request: null, lines: [mac], checks: [] }, { store_id: "berts", kind: "made_for", issue: null, request: { id: "req-1", status: "requested" }, lines: [enough], not_counted: [], checks }] });
+  expect(line("berts:1")).toBeNull(); expect(has("Check before prep: Pizza sauce for Bert's: 52 qt counted, and there could be 30.5 qt at most. Marked as right.")).toBe(true);
 });

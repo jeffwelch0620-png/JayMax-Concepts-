@@ -96,6 +96,23 @@ test("line unit: one unit for every zone keeps it; mixed units count each zone i
   expect(lineUnit(pepperUnits, ["u-bucket", "u-third"])).toEqual({ profile_id: "u-lb", perZone: true });
 });
 
+test("line unit: a smallest unit the containers don't divide into evenly is passed over, so no total is refused at save", () => {
+  const u = (id, size) => ({ id, source_unit: id, base_units_per_source_unit: size });
+  const pork = [u("bag", "0.375"), u("lb", "1"), u("half pan", "10"), u("bucket", "20")];
+  // 20 lb is 53.333... bags. The line is kept in pounds instead, whatever was typed.
+  expect(lineUnit(pork, ["bucket", "half pan"])).toEqual({ profile_id: "lb", perZone: true });
+  expect(lineUnit(pork, ["bag", "half pan"])).toEqual({ profile_id: "lb", perZone: true });
+  expect(lineUnit(pork, ["bag", "bag"])).toEqual({ profile_id: "bag", perZone: false });
+  // Units that do divide evenly keep the smallest one, as before.
+  expect(lineUnit([u("portion", "0.3125"), u("lb", "1"), u("half pan", "10")], ["lb", "half pan"]).profile_id).toBe("portion");
+  expect(lineUnit([u("qt", "32"), u("half pan", "272"), u("bucket", "320")], ["bucket", "half pan"]).profile_id).toBe("qt");
+  expect(lineUnit([u("each", 1), u("half pan", 15)], ["each", "half pan"]).profile_id).toBe("each");   // sizes sent as numbers
+  // A larger unit can be the one that fits: a 1.5 lb pan is three quarters of a 2 lb pack, but a pack is 1.333... pans.
+  expect(lineUnit([u("pan", "1.5"), u("pack", "2")], ["pan", "pack"]).profile_id).toBe("pack");
+  // With no unit that fits, it stays the smallest, and the server decides whether that night's total is exact.
+  expect(lineUnit([u("pan", "1.5"), u("tub", "3.5")], ["pan", "tub"])).toEqual({ profile_id: "pan", perZone: true });
+});
+
 test("each zone takes its own container, sends its unit, and the choice is kept for the next count", async () => {
   const preview = jest.fn().mockResolvedValue({ reviewHash: "c".repeat(64), review: { lines: [{ product_id: "pep", profile_id: "u-lb", quantity: "35" }] } });
   await render(<ZoneCountForm setup={sheet} onPreview={preview} onSave={jest.fn()} now={now} />);

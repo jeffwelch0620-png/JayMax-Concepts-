@@ -354,7 +354,7 @@
     "header": "Weight",
     "occurrence": 1,
     "target": "lines.weight_source",
-    "type": "numeric"
+    "type": "weight"
   },
   {
     "vendor": "US Foods",
@@ -543,7 +543,7 @@
     "header": "Weight",
     "occurrence": 1,
     "target": "lines.weight_source",
-    "type": "numeric"
+    "type": "weight"
   },
   {
     "vendor": "PFG",

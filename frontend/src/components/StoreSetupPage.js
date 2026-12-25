@@ -3,6 +3,7 @@ import * as api from "../lib/api";
 import { canonicalStoreId } from "../lib/purchaseContract";
 import { errorText } from "../lib/useSave";
 import { alt, box, card, go } from "./BulkPrepSheetNew";
+import { LoadForecast } from "./BulkForecast";
 import { BulkParMode } from "./BulkParMode";
 import { OrderScheduleEditor } from "./OrderScheduleEditor";
 
@@ -47,6 +48,7 @@ export function StoreSetupPage({ rid, items, areas, onSaveAreas, onRefresh, onOp
         {schedule.days.map(d => <p key={d.order_weekday} className="border-t border-jm-line mt-3 pt-3 text-base"><b className="text-lg text-jm-ink-strong">{WEEK[d.order_weekday]}</b>: count by {d.count_due_label}, order by {d.order_due_label}, delivered {WEEK[d.delivery_weekday]}. {d.vendor_ids.map(vendor).join(", ")}</p>)}{!schedule.days.length && <p className="text-base mt-2">No order days yet.</p>}
         <div className="jm-big mt-3"><OrderScheduleEditor rid={rid} schedule={schedule} onChanged={load} /></div></>}</section>}
     {api.prepPlanningEnabled && <section className={card + " p-5"} aria-label="How Bulk pars work"><h2 className={h2}>How Bulk pars work</h2><div className="jm-big mt-2"><BulkParMode rid={rid} drafts={drafts} showToast={showToast} /></div></section>}
+    {api.prepPlanningEnabled && <section className={card + " p-5"} aria-label="Bulk amounts from sales"><h2 className={h2}>Bulk amounts from sales</h2><LoadForecast rid={rid} drafts={drafts} /></section>}
     <section className={card + " p-5"} aria-label="Set on its own page"><h2 className={h2}>Set on its own page</h2>
       {jump("nightCount", "Night count areas", "Which rooms the closer walks, and what's in each.", "Open Nightly count")}{jump("counts", "Item count list and walk order", "What's on the item count, and the order you walk it.", "Open Item count")}{jump("stations", "Which station makes each item", "Where work goes when nobody is named on it.", "Open Stations")}{jump("prepItems", "Batch sizes, containers and prep pars", "One page per prep item.", "Open Prep items")}</section>
   </div>;

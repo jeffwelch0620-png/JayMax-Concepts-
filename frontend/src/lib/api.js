@@ -88,6 +88,8 @@ export const sendBulkRequest = (rid, body, key) => axios.post(`${purchaseUrl(rid
 export const bulkQuickCount = (rid, night) => axios.get(`${purchaseUrl(rid)}/bulk-quick-counts`, { params: { night } }).then(r => r.data);
 export const saveBulkQuickCount = (rid, body, version, key) => axios.post(`${purchaseUrl(rid)}/bulk-quick-counts`, body, { headers: { "If-Match": `"${version}"`, "Idempotency-Key": key } }).then(r => r.data);
 export const signBulkStep = (rid, id, body, key) => axios.post(`${purchaseUrl(rid)}/bulk-requests/${encodeURIComponent(id)}/steps`, body, { headers: { "Idempotency-Key": key } }).then(r => r.data);
+// Receive or throw out this store's Bulk that is still at the Bulk kitchen (backend/bulk_not_received.py).
+export const moveHeldBulk = (rid, body, key) => axios.post(`${purchaseUrl(rid)}/bulk-held-moves`, body, { headers: { "Idempotency-Key": key } }).then(r => r.data);
 // The tablet Bulk Prep Sheet for one run (backend/bulk_prep_sheet.py) and its made sign-off preview.
 // The delivery manifest PDF for one signed-off Bulk request (backend/bulk_manifest.py), with the file name the server gives it.
 export const bulkManifestPdf = (rid, id) => axios.get(`${purchaseUrl(rid)}/bulk-requests/${encodeURIComponent(id)}/manifest.pdf`, { responseType: "blob" })
@@ -104,10 +106,18 @@ export const moveStation = (rid, day, body, key) => axios.post(`${purchaseUrl(ri
 export const setProductStation = (rid, productId, body, key) => axios.put(`${purchaseUrl(rid)}/stations/products/${encodeURIComponent(productId)}`, body, { headers: { "Idempotency-Key": key } }).then(r => r.data);
 export const prepPlanning = rid => axios.get(`${purchaseUrl(rid)}/prep-planning`).then(r => r.data);
 export const savePrepPlan = (rid, product, body, version, key) => axios.put(`${purchaseUrl(rid)}/prep-planning/${encodeURIComponent(product)}`, body, { headers: { ...revisionHeaders(version), "Idempotency-Key": key } }).then(r => r.data);
+// What sales say a Bulk run needs, beside its pars (backend/bulk_forecast.py): the file of amounts for one store.
+export const loadBulkForecast = (rid, body, key) => axios.post(`${purchaseUrl(rid)}/bulk-forecast`, body, { headers: { "Idempotency-Key": key } }).then(r => r.data);
 export const bulkParMode = rid => axios.get(`${purchaseUrl(rid)}/bulk-par-mode`).then(r => r.data);
 export const saveBulkParMode = (rid, body, version, key) => axios.put(`${purchaseUrl(rid)}/bulk-par-mode`, body, { headers: { ...revisionHeaders(version), "Idempotency-Key": key } }).then(r => r.data);
 export const prepBatchesEnabled = prepSetupEnabled && process.env.REACT_APP_PREP_BATCHES === "true";
 export const prepObservationsEnabled = prepBatchesEnabled && process.env.REACT_APP_PREP_OBSERVATIONS === "true";
+// Raw waste reports the Staff Companion sent, and their review (backend/waste_intake.py), off by default.
+export const wasteIntakeEnabled = prepObservationsEnabled && process.env.REACT_APP_WASTE_INTAKE === "true";
+const wasteReportUrl = rid => `${PG_API}/waste-reports/${pgStoreId(rid)}`;
+export const wasteReports = (rid, day) => axios.get(wasteReportUrl(rid), { params: day ? { day } : {}, timeout: 60000 }).then(r => r.data);
+export const recordWasteReport = (rid, id, body, key) => axios.post(`${wasteReportUrl(rid)}/${encodeURIComponent(id)}/record`, body, { timeout: 60000, headers: { "Idempotency-Key": key } }).then(r => r.data);
+export const decideWasteReport = (rid, id, body, key) => axios.post(`${wasteReportUrl(rid)}/${encodeURIComponent(id)}/decisions`, body, { timeout: 60000, headers: { "Idempotency-Key": key } }).then(r => r.data);
 export const prepContainersEnabled = prepObservationsEnabled && process.env.REACT_APP_PREP_CONTAINERS === "true";
 export const prepContainers = rid => axios.get(`${purchaseUrl(rid)}/prep-containers`).then(r => r.data);
 export const previewPrepContainer = (rid, body) => axios.post(`${purchaseUrl(rid)}/prep-containers/preview`, body).then(r => r.data);
@@ -337,15 +347,26 @@ axios.interceptors.response.use(undefined, (error) => {
   return Promise.reject(error);
 });
 
-export const authLogin = (email, password) => axios.post(`${API}/auth/login`, { email, password }).then((r) => {
-  localStorage.setItem(TOKEN_KEY, JSON.stringify(r.data));
-  return r.data;
+// Marks from logins that have signed in on this browser before. They open nothing: they give this browser its own password
+// tries, so someone else trying a login can't keep its owner out here (backend/login_limit.py).
+const KNOWN_KEY = "jaymax_known_browser", KNOWN_MAX = 8;
+function knownMarks() {
+  try { const kept = JSON.parse(localStorage.getItem(KNOWN_KEY) || "[]"); return Array.isArray(kept) ? kept.filter(m => typeof m === "string").slice(0, KNOWN_MAX) : []; }
+  catch { return []; }
+}
+export const authLogin = (email, password) => axios.post(`${API}/auth/login`, { email, password, knownBrowsers: knownMarks() }).then((r) => {
+  const { knownBrowser, ...signedIn } = r.data;
+  if (knownBrowser) try { localStorage.setItem(KNOWN_KEY, JSON.stringify([knownBrowser, ...knownMarks().filter(m => m !== knownBrowser)].slice(0, KNOWN_MAX))); } catch { /* it signs in without one */ }
+  localStorage.setItem(TOKEN_KEY, JSON.stringify(signedIn));
+  return signedIn;
 });
 // Email/password logins (owner only).
 export const listLogins = () => axios.get(`${API}/auth/users`).then((r) => r.data);
 export const createLogin = (body) => axios.post(`${API}/auth/users`, body).then((r) => r.data);
 export const setLoginAccess = (id, body) => axios.put(`${API}/auth/users/${id}/access`, body).then((r) => r.data);
 export const resetLoginPassword = (id, password) => axios.put(`${API}/auth/users/${id}/password`, { password }).then((r) => r.data);
+// Lets someone sign in again after too many wrong passwords, their own login included.
+export const unlockLogin = (id) => axios.post(`${API}/auth/users/${id}/unlock`).then((r) => r.data);
 export const deleteLogin = (id) => axios.delete(`${API}/auth/users/${id}`).then((r) => r.data);
 export const authLogout = () => localStorage.removeItem(TOKEN_KEY);
 export const currentSession = () => session();

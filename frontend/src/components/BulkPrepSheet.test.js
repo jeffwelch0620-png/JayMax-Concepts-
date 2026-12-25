@@ -54,7 +54,7 @@ test("one page lists both stores' Bulk for the run with par, on hand, need and b
   expect(mine.textContent).toContain("2 bucket"); expect(mine.textContent).toContain("0.5 batches · 0.5 bucket");
   expect(theirs.querySelector('[aria-label="Need Mac sauce"]').textContent).toBe("2 batches");
   expect(theirs.querySelector('[aria-label="On hand Mac sauce"]').textContent).toBe("1 batch");
-  expect(theirs.querySelector('[aria-label="On the way Mac sauce"]').textContent).toBe("0 batches");
+  expect(theirs.querySelector('[aria-label="Made, not received Mac sauce"]').textContent).toBe("0 batches");
   expect(container.querySelector(".count-print-sheet").textContent).toContain("Made");
 });
 
@@ -221,4 +221,14 @@ test("items the closer couldn't count are named on the screen and on the paper b
   const paper = container.querySelector(".count-print-sheet").textContent;
   expect(q("Bert's Bulk made at Rudd's").textContent).toContain("Check before prep: Tartar sauce for Bert's. Last night's closer couldn't get to it");
   expect(paper).toContain("Check before prep: Tartar sauce."); expect(paper).toContain("Pork, pulledCheck before prep: last night's closer couldn't find it.");
+});
+
+test("an odd number on either count is on the screen and on the paper backup", async () => {
+  const odd = name => ({ product_id: name, name, asked: "possible", counted: "1664", compared_with: "976", base_unit: "fl_oz", answer: null }), data = sheet();
+  data.sections[0].checks = [odd("Mac sauce")]; data.sections[1].checks = [odd("Tartar sauce")];
+  api.bulkPrepSheet.mockResolvedValue(data);
+  await render(<BulkPrepSheet rid="rudds" />);
+  expect(q("Bert's Bulk made at Rudd's").textContent).toContain("Check before prep: Tartar sauce for Bert's: 52 qt counted"); expect(q("Rudd's Bulk").textContent).toContain("Check before prep: Mac sauce: 52 qt counted");
+  const paper = container.querySelector(".count-print-sheet").textContent;
+  expect(paper).toContain("Check before prep: Mac sauce: 52 qt"); expect(paper).toContain("Check before prep: Tartar sauce: 52 qt");
 });

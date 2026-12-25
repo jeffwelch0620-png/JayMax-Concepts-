@@ -20,6 +20,7 @@ import asyncpg
 import anthropic
 import db_pg
 import db_auxiliary
+import login_limit
 import catalog_mapping
 from catalog_decimals import CatalogDecimal, catalog_text
 import planning_numbers as planning
@@ -131,6 +132,20 @@ def _password_tag(password_hash):
     """Keyed fingerprint of the stored hash: tokens are readable, so the hash itself never goes in one."""
     return hmac.new(AUTH_SECRET.encode(), password_hash.encode(), hashlib.sha256).hexdigest()[:16] if password_hash else None
 
+# A mark says only that a login has signed in on a browser before, which gives that browser its own password tries
+# (login_limit.py). It is no session and opens nothing. A login's browsers share this many numbers, so however many marks
+# someone collects while they know a password, the tries they get after it changes stay bounded.
+BROWSER_SLOTS = 16
+
+def _browser_mark(user_id, slot):
+    return f"{slot}.{_b64(hmac.new(AUTH_SECRET.encode(), f'known-browser-v1:{user_id}:{slot}'.encode(), hashlib.sha256).digest())}"
+
+def _browser_slot(user_id, marks):
+    """Which of a login's browsers sent these marks, or None."""
+    sent = [m.encode(errors="replace") for m in (marks or [])[:8]]
+    return next((slot for slot in range(BROWSER_SLOTS)
+                 if any(hmac.compare_digest(_browser_mark(user_id, slot).encode(), m) for m in sent)), None)
+
 def _staff_token(payload):
     """A personal staff session (staff_login.py); its session row decides whether it is still open."""
     return _sign({**payload, "locations": [PG_STORE_TO_RESTAURANT[payload["store"]]]})
@@ -232,7 +247,8 @@ async def collaboration_security(request: Request, call_next):
     # The path the router uses. request.url is rebuilt from the Host header, which a client controls
     # (Starlette GHSA-86qp), so access decisions never read it.
     path = request.scope["path"]
-    if not path.startswith("/api") or path in ("/api/health", "/api/auth/login", "/api/auth/bootstrap"):
+    # The waste intake has its own key, checked in waste_intake.py; it is not a login and opens nothing else.
+    if not path.startswith("/api") or path in ("/api/health", "/api/auth/login", "/api/auth/bootstrap", "/api/pg/waste-intake"):
         return await call_next(request)
     if AUTH_REQUIRED and not AUTH_SECRET:
         return JSONResponse({"detail": "AUTH_SECRET is not configured"}, status_code=503)
@@ -751,6 +767,7 @@ async def health():
 class LoginIn(BaseModel):
     email: str
     password: str
+    knownBrowsers: Optional[List[str]] = None  # marks this browser holds (_browser_mark); the app sends them, other callers don't
 
 class BootstrapIn(BaseModel):
     bootstrapToken: str
@@ -826,9 +843,15 @@ async def auth_login(body: LoginIn):
         user = _pg_user_row(row) if row else None
     else:
         user = await db.users.find_one({"email": email})
+    slot = _browser_slot(user["id"], body.knownBrowsers) if user else None
+    await login_limit.count_try(user and user["id"], email, slot)
     if not user or not _password_ok(body.password, user.get("passwordHash", "")):
         raise HTTPException(401, "Invalid email or password")
-    return {"user": _clean_user(user), "token": _token(user)}
+    await login_limit.passed(user["id"], slot)
+    answer = {"user": _clean_user(user), "token": _token(user)}
+    if body.knownBrowsers is not None:
+        answer["knownBrowser"] = _browser_mark(user["id"], secrets.randbelow(BROWSER_SLOTS) if slot is None else slot)
+    return answer
 
 @api_router.get("/auth/me")
 async def auth_me(request: Request):
@@ -853,9 +876,11 @@ async def auth_list_users(request: Request):
     _require_owner(request)
     if USE_PG:
         rows = await db_auxiliary.pool().fetch("SELECT * FROM app_users ORDER BY email")
-        # A position is listed only when set, so logins without one keep the original shape.
+        locks = await login_limit.locked_until([r["id"] for r in rows])
+        # A position is listed only when set and a lock only while it holds, so other logins keep the original shape.
         return [{"id": r["id"], "email": r["email"], "role": r["role"], "locations": list(r["locations"] or []),
                  **({"position": r["position"]} if "position" in r.keys() and r["position"] else {}),
+                 **({"lockedUntil": locks[r["id"]]} if r["id"] in locks else {}),
                  "createdAt": r["created_at"].isoformat() if r["created_at"] else None} for r in rows]
     docs = await db.users.find({}, {"_id": 0, "passwordHash": 0}).sort("email", 1).to_list(1000)
     return [{**_clean_user(d), "createdAt": d.get("createdAt")} for d in docs]
@@ -888,6 +913,7 @@ async def auth_reset_password(user_id: str, body: PasswordIn, request: Request):
     if len(body.password) < 12:
         raise HTTPException(400, "Password must be at least 12 characters")
     pw_hash = _password_hash(body.password)
+    await login_limit.clear(user_id)  # before the change, so a refusal here means nothing was saved
     if USE_PG:
         found = await db_auxiliary.pool().fetchval("UPDATE app_users SET password_hash=$2 WHERE id=$1 RETURNING id", user_id, pw_hash)
         _account_cache.pop(user_id, None)  # sessions opened with the old password end on their next request
@@ -895,6 +921,13 @@ async def auth_reset_password(user_id: str, body: PasswordIn, request: Request):
         found = (await db.users.update_one({"id": user_id}, {"$set": {"passwordHash": pw_hash}})).matched_count
     if not found:
         raise HTTPException(404, "User not found")
+    return {"ok": True}
+
+@api_router.post("/auth/users/{user_id}/unlock")
+async def auth_unlock(user_id: str, request: Request):
+    """An owner lets someone sign in again after too many wrong passwords (login_limit.py), their own login included."""
+    _require_owner(request)
+    await login_limit.clear(user_id)
     return {"ok": True}
 
 @api_router.delete("/auth/users/{user_id}")
@@ -1841,7 +1874,7 @@ async def list_staff_members(rid: str, request: Request):
 @api_router.post("/staff/{rid}/members")
 async def create_staff_member(rid: str, body: StaffMemberIn, request: Request):
     check_rid(rid)
-    _require_manager(request)
+    _require_staff_list_editor(request)
     name = _validate_staff_member(body)
     doc = {"id": "stf_" + uuid.uuid4().hex[:10], "restaurantId": rid, "name": name,
            "role": body.role, "active": True, "createdAt": _now_iso()}
@@ -1851,7 +1884,7 @@ async def create_staff_member(rid: str, body: StaffMemberIn, request: Request):
 @api_router.put("/staff/{rid}/members/{staff_id}")
 async def update_staff_member(rid: str, staff_id: str, body: StaffMemberIn, request: Request):
     check_rid(rid)
-    _require_manager(request)
+    _require_staff_list_editor(request)
     name = _validate_staff_member(body)
     res = await db.staff_members.update_one({"restaurantId": rid, "id": staff_id},
         {"$set": {"name": name, "role": body.role, "active": bool(body.active)}})
@@ -1863,7 +1896,7 @@ async def update_staff_member(rid: str, staff_id: str, body: StaffMemberIn, requ
 @api_router.delete("/staff/{rid}/members/{staff_id}")
 async def delete_staff_member(rid: str, staff_id: str, request: Request):
     check_rid(rid)
-    _require_manager(request)
+    _require_staff_list_editor(request)
     await db.staff_members.delete_one({"restaurantId": rid, "id": staff_id})
     return {"ok": True}
 
@@ -2121,6 +2154,11 @@ def _require_manager(request: Request):
     if not user or user.get("role") not in ("owner", "manager"):
         raise HTTPException(403, "Manager role required")
     return user
+
+def _require_staff_list_editor(request: Request):
+    """Who may add, change or remove someone on a staff list (positions.py edit_staff_list)."""
+    if not positions.can(_require_manager(request), "edit_staff_list"):
+        raise HTTPException(403, positions.DENIED["edit_staff_list"])
 
 class StaffTaskIn(BaseModel):
     taskType: str  # "count" | "prep"
@@ -5507,7 +5545,7 @@ _ROLES_AWAITING = "The night manager and prep tablet roles are awaiting setup (m
 @pg_router.post("/staff/{store_id}/members")
 async def pg_create_staff_member(store_id: str, body: PgStaffMemberIn, request: Request):
     check_store_id(store_id)
-    _require_manager(request)
+    _require_staff_list_editor(request)
     name = _pg_validate_staff_member(body)
     try:
         row = await db_pg.pool().fetchrow(
@@ -5520,7 +5558,7 @@ async def pg_create_staff_member(store_id: str, body: PgStaffMemberIn, request: 
 @pg_router.put("/staff/{store_id}/members/{staff_id}")
 async def pg_update_staff_member(store_id: str, staff_id: uuid.UUID, body: PgStaffMemberIn, request: Request):
     check_store_id(store_id)
-    _require_manager(request)
+    _require_staff_list_editor(request)
     name = _pg_validate_staff_member(body)
     async with db_pg.pool().acquire() as conn, conn.transaction():
         before = await conn.fetchval("SELECT role FROM staff_members WHERE id=$1 AND store_id=$2 FOR UPDATE", staff_id, store_id)
@@ -5544,7 +5582,7 @@ async def pg_update_staff_member(store_id: str, staff_id: uuid.UUID, body: PgSta
 @pg_router.delete("/staff/{store_id}/members/{staff_id}")
 async def pg_delete_staff_member(store_id: str, staff_id: uuid.UUID, request: Request):
     check_store_id(store_id)
-    _require_manager(request)
+    _require_staff_list_editor(request)
     async with db_pg.pool().acquire() as conn:
         if await conn.fetchval("SELECT to_regclass('prep_inventory.task_assignments') IS NOT NULL"):
             if await conn.fetchval('SELECT 1 FROM prep_inventory.task_assignments WHERE staff_member_id=$1 AND store_id=$2', staff_id,store_id):
@@ -6050,6 +6088,8 @@ import analytics
 app.include_router(analytics.create_router(db_pg.pool,check_store_id,_purchase_actor))
 import menu_portions
 app.include_router(menu_portions.create_router(db_pg.pool,check_store_id,_purchase_actor))
+import waste_intake
+app.include_router(waste_intake.create_router(db_pg.pool,check_store_id,_purchase_actor))
 import staff_prep_production
 app.include_router(staff_prep_production.create_router(db_pg.pool,check_store_id,_purchase_actor,_staff_count_actor))
 import prep_containers

@@ -38,6 +38,12 @@ test("shows only what was missed, and sends only what was counted", async () => 
   await press("Done"); expect(onClose).toHaveBeenCalledWith(true);
 });
 
+test("an odd number the manager marks as right is sent with its answer", async () => {
+  api.missedCount.mockResolvedValue({ ...missed, keepsAnswers: true, possible: { cuc: { most: "2", last: "2", last_night: "2026-12-20", added: "0" } } });
+  await render(); await press("Count in quarter pan", "3", "Next", "Yes, that's right", "Can't count", "Couldn't find it", "Save to last night's count");
+  expect(api.saveMissedCount.mock.calls[0][2].missed.answers).toEqual([{ product_version_id: "v-cuc", asked: "possible", answer: "right", compared_with: "2" }]);
+});
+
 test("says when the Bulk count already went out without the item", async () => {
   api.missedCount.mockResolvedValue({ ...missed, track: "bulk", tracks: { cuc: "bulk", slaw: "bulk" } });
   api.previewMissedCount.mockResolvedValue({ reviewHash: "a".repeat(64), review: {}, bulkRequest: "requested" });

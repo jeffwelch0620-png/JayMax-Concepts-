@@ -48,12 +48,14 @@ PERMISSIONS = {
     'bulk_fulfill': {'OWN', 'OPS', 'BPM'},               # sign off what the Bulk kitchen made and holds
     'bulk_request': {'OWN', 'OPS', 'GM', 'KM'},          # send and accept a store's Bulk requests
     'issue_pins': {'OWN', 'OPS'},                        # an employee's first PIN and any reset (Jeff 2026-10-31)
+    'edit_staff_list': {'OWN', 'OPS'},                   # add, change or remove someone on a store's staff list; the Staff page already worked this way
     'unlock_pins': {'OWN', 'OPS', 'GM', 'KM', 'FOHM', 'BPM'},  # unlock after 5 wrong PINs
     'create_orders': {'OWN', 'OPS', 'GM', 'KM', 'FOHM'},  # create, edit, submit and send supplier orders (Jeff 2026-11-01)
     'approve_orders': {'OWN', 'OPS', 'GM'},              # approve or reject someone else's order (P4, Jeff 2026-11-01)
     'edit_order_schedule': {'OWN', 'OPS'},               # order days, deadlines, suppliers; skip or move a cycle (Jeff 2026-11-01)
     'see_analytics': {'OWN', 'OPS', 'GM', 'AUD'},        # M6 analytics: prep, waste, acceptance, transfers, on-time (Jeff 2026-11-06); Auditor reads it (2026-11-19)
     'set_portions': {'OWN', 'OPS'},                      # menu portions: prep used per Toast item sold (proposed 2026-11-13, P8 for Jay and Rudd)
+    'review_waste': {'OWN', 'OPS', 'GM', 'KM', 'BPM'},   # waste sent by the Companion: match it to an item and amount, or close it (proposed 2026-12-21)
 }
 
 # Before positions: owners could do everything; managers could request and sign off Bulk and
@@ -62,7 +64,7 @@ PERMISSIONS = {
 # others' orders, so a manager without a position keeps that.
 LEGACY = {
     'owner': set(PERMISSIONS),
-    'manager': {'bulk_fulfill', 'bulk_request', 'accept_staff_work', 'edit_staff_work', 'unlock_pins', 'create_orders', 'approve_orders'},
+    'manager': {'bulk_fulfill', 'bulk_request', 'accept_staff_work', 'edit_staff_work', 'unlock_pins', 'create_orders', 'approve_orders', 'review_waste'},
 }
 
 DENIED = {
@@ -75,12 +77,14 @@ DENIED = {
     'bulk_fulfill': 'Only the Prep Manager, the Operations & Integration Lead or an owner signs off Bulk prep made',
     'bulk_request': "Only the store's Kitchen Manager or General Manager, the Operations & Integration Lead or an owner sends or accepts Bulk requests",
     'issue_pins': 'Only an owner or the Operations & Integration Lead issues staff PINs',
+    'edit_staff_list': 'Only an owner or the Operations & Integration Lead changes the staff list',
     'unlock_pins': 'Unlocking staff sign-in needs a manager or above',
     'create_orders': 'Creating or submitting supplier orders needs a Kitchen Manager, FOH Manager, General Manager or above',
     'approve_orders': "Approving an order needs the General Manager, the Operations & Integration Lead or an owner",
     'edit_order_schedule': 'Only an owner or the Operations & Integration Lead changes the order schedule',
     'see_analytics': 'Analytics is visible to the General Manager and above',
     'set_portions': 'Only an owner or the Operations & Integration Lead sets menu portions',
+    'review_waste': 'Reviewing waste reports needs a Kitchen Manager, Prep Manager, General Manager or above',
 }
 
 
