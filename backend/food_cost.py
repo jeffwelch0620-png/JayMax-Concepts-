@@ -75,19 +75,21 @@ def fees(header, totals):
 
 
 def shortfall(header, totals):
-    """How far the supplier's own figures for the goods are from the lines, at the worst; None when it states none.
-    document_totals leaves this open when a fee or tax cell is blank, or a discount is on the whole invoice."""
-    if totals['lineTotal'] is None: return None
-    stated = [header.get(k) for k in ('subtotal_source', 'net_after_adjustment_source')]
-    if header.get('total_source') is not None: stated.append(header['total_source'] - fees(header, totals))
-    return max((s - totals['lineTotal'] for s in stated if s is not None), key=abs, default=None)
+    """How far the supplier's own figures for the goods are from the lines; None when it states none to go by.
+    document_totals leaves this open when a fee, tax or discount cell is blank. The subtotal then still shows a missing line."""
+    lines = totals['lineTotal']
+    if lines is None: return None
+    gaps = [g for g in (totals['difference'], None if header.get('subtotal_source') is None else header['subtotal_source'] - lines) if g is not None]
+    if not gaps and header.get('total_source') is not None:
+        gaps = [header['total_source'] - fees(header, totals) + (header.get('discount_source') or 0) - lines]
+    return max(gaps, key=abs, default=None)
 
 
 def build_week(monday, invoices, sales, moves, today):
     sunday = monday + timedelta(days=6)
     running = sunday >= today
     dollars = dict.fromkeys((*KINDS, 'fees'), Decimal(0))
-    unread, short, twice, held, elsewhere = [], [], [], [], {}
+    unread, short, twice, held, discounts, elsewhere = [], [], [], [], [], {}
     for doc in invoices:
         name = {'name': doc['vendor_name'], 'number': doc['number']}
         if doc['twice']: twice.append({**name, 'posted': doc['posted']})
@@ -102,7 +104,8 @@ def build_week(monday, invoices, sales, moves, today):
         if totals['status'] == 'held' and not doc['posted'] and name not in unread:
             # A few dollars off changes no percent. Far off can be a line that never came in, so the week waits.
             gap = shortfall(doc['header'], totals)
-            (short if gap is not None and abs(gap) > STORE_COST_LIMIT else held).append({**name, 'difference': gap})
+            if gap != 0: (short if gap is not None and abs(gap) > STORE_COST_LIMIT else held).append({**name, 'difference': gap})
+        if doc['header'].get('discount_source'): discounts.append({**name, 'amount': doc['header']['discount_source']})
     for m in moves: dollars[m['kind']] += m['cost']
     moved = sum((m['cost'] for m in moves), Decimal(0))
     food = dollars['food']
@@ -122,7 +125,7 @@ def build_week(monday, invoices, sales, moves, today):
             'sales': sold, 'food': food, 'drinks': dollars['drinks'], 'supplies': dollars['supplies'], 'fees': dollars['fees'], 'moved': moved, 'bought': bought,
             'food_percent': percent(food, sold) if whole else None, 'bought_percent': percent(bought, sold) if whole else None,
             'invoices': len(invoices), 'missing': missing,
-            'notes': {'held': held, 'review_days': [d['business_date'] for d in sales if d['status'] != 'complete'],
+            'notes': {'held': held, 'discounts': discounts, 'review_days': [d['business_date'] for d in sales if d['status'] != 'complete'],
                       'elsewhere': [{'name': k, 'food': v} for k, v in sorted(elsewhere.items())]}}
 
 

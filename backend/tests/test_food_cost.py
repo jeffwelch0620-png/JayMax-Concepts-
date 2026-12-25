@@ -135,9 +135,14 @@ class WeekTests(unittest.TestCase):
         pfg = dict(vendor='pfg', net_after_adjustment_source=None, net_before_adjustment_source=None, delivery_adjustment_source=None, fees_source=D('12'))
         for header, gap in ((dict(total_source=D('1012'), subtotal_source=D('1000'), tax_source=None, discount_source=D(0)), D('600')),
                             (dict(total_source=D('1012'), subtotal_source=None, tax_source=None, discount_source=None), D('600')),
-                            (dict(total_source=D('312'), subtotal_source=D('400'), tax_source=D(0), discount_source=D('100')), D('-100'))):
+                            (dict(total_source=D('912'), subtotal_source=D('1000'), tax_source=D(0), discount_source=D('100')), D('600'))):
             w = self.weeks([*full(MON), invoice(MON, '400', number='S-5', **pfg, **header)], sold(MON))[0]
             self.assertEqual((w['state'], [x['difference'] for x in w['missing']['short']]), ('incomplete', [gap]), header)
+        # Its lines are all there when they match the subtotal: a blank tax cell or a discount alone holds nothing back.
+        for header, discounts in ((dict(total_source=D('478'), subtotal_source=D('400'), tax_source=None, discount_source=D(0)), []),
+                                  (dict(total_source=D('352'), subtotal_source=D('400'), tax_source=D(0), discount_source=D('60')), [{'name': 'PFG', 'number': 'S-7', 'amount': D('60')}])):
+            w = self.weeks([*full(MON), invoice(MON, '400', number='S-7', **pfg, **header)], sold(MON))[0]
+            self.assertEqual((w['state'], w['notes']['held'], w['notes']['discounts']), ('complete', [], discounts), header)
         w = self.weeks([*full(MON), invoice(MON, '400', number='S-6', **pfg, total_source=None, subtotal_source=None, tax_source=None, discount_source=None)], sold(MON))[0]
         self.assertEqual((w['state'], w['notes']['held']), ('complete', [{'name': 'PFG', 'number': 'S-6', 'difference': None}]), 'it states no total, so there is nothing to hold it against')
 

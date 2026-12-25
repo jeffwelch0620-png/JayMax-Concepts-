@@ -28,6 +28,7 @@ export function gaps(w) {
 function notes(w) {
   const k = w.notes;
   return [...k.held.map(d => `${d.name} invoice ${d.number} ${Number(d.difference) ? `is off by ${dollars(Math.abs(Number(d.difference)))}` : "couldn't be checked against its total"}. It counts as its lines read.`),
+    ...k.discounts.map(d => `${d.name} invoice ${d.number} has ${dollars(d.amount)} off the whole invoice, which isn't taken off here.`),
     k.review_days.length && `Toast marked ${n(k.review_days.length, "day")} for a check. ${k.review_days.length === 1 ? "Its" : "Their"} sales still count.`,
     some(w.moved) && (Number(w.moved) < 0 ? `${size(w.moved)} of stock went to another store, so it's taken off.` : `${size(w.moved)} of stock came from another store, so it's added.`)].filter(Boolean);
 }
