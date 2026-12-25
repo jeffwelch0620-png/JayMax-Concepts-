@@ -117,11 +117,27 @@ test("a chop need of 50 asks for 50 pieces, not the 2 batches they are cut from"
   expect(has("Made 2 each of 50. Ran out of time")).toBe(true);
 });
 
+test("a chop line this tablet kept as done at the old number opens again, with the reason to pick", async () => {
+  const chops = { ...ribeye, product_id: "chop-b", name: "Pork chops", batch_base_yield: "45", need_quantity: "50", need_base_quantity: "50", batches: "2" };
+  window.localStorage.setItem("jm.bulkShare.v1|rudds|2026-12-22|req-1", JSON.stringify({ values: { "berts:2": "2" }, ready: { "berts:2": true } }));
+  await open([], [chops]);
+  expect(line("berts:2").textContent).toContain("48 short. Why?");
+  await press("Ran out of time"); await press("Save 2");
+  expect(has("Made 2 each of 50. Ran out of time")).toBe(true);
+});
+
+test("the paper backup asks for the same pieces", async () => {
+  await open([], [{ ...ribeye, name: "Pork chops", batch_base_yield: "45", need_quantity: "50", need_base_quantity: "50", batches: "2" }]);
+  const row = [...container.querySelectorAll(".cps-table tbody tr")].find(r => r.textContent.includes("Pork chops"));
+  expect(row.querySelector(".cps-center").textContent).toBe("50");
+});
+
 test("part of a piece is made as a whole one, and nothing needed stays nothing", () => {
   expect(planOf({ ...ribeye, need_quantity: null, need_base_quantity: "37.5", batches: "5" })).toBe(38);
   expect(mathText({ ...ribeye, need_quantity: "37.5", need_base_quantity: "37.5", batches: "5" })).toContain("= need 37.5 each, rounded up to 38 pieces.");
   expect(planOf({ ...ribeye, need_base_quantity: "0", batches: "0" })).toBe(0);
   expect(planOf({ ...ribeye, need_base_quantity: null, batches: null })).toBeNull();
+  expect(planOf({ ...ribeye, batches: null })).toBeNull();
   expect(planOf(sauce)).toBe(2);
 });
 

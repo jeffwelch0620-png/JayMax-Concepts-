@@ -74,7 +74,9 @@ class SheetModelTests(unittest.TestCase):
         self.assertEqual(entries.check_line(run(chops), entry(made='50'), [])[2], D(50))
         self.assertEqual(entries.check_line(run(chops), entry(made_in='batches', batch_base_yield='45', made='2'), [])[2], D(2))
         self.assertEqual(entries.to_make(chops | {'need_base_quantity': '37.5'}, 'par_unit'), D(38))
+        self.assertEqual(entries.to_make(chops | {'need_base_quantity': '18.00000000001', 'factor': '0.666666666667'}, 'par_unit'), D(27))
         self.assertIsNone(entries.to_make(chops | {'need_base_quantity': None, 'batches': None}, 'par_unit'))
+        self.assertIsNone(entries.to_make(chops | {'batches': None}, 'par_unit'))     # its recipe here needs review first
 
 
 import test_bulk_supply as supply

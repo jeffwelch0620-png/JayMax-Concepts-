@@ -6,13 +6,14 @@ import { storeMark } from "../theme/storeMark";
 import { SalesForecast } from "./BulkForecast";
 import { CountMissed } from "./CountMissed";
 import { ManifestButton, hasManifest, nextRunDate, storeName } from "./BulkSupply";
-import { PrintablePrepSheet, batchesText, clean, decimal, detail, dropSave, inBatches, madeText, onHandText, pendingSave, pieces, plain, prepareOwnMade, refused, shown, signOffBody } from "./BulkPrepSheet";
+import { PrintablePrepSheet, batchesText, clean, decimal, detail, dropSave, inBatches, madeText, onHandText, pendingSave, pieces, plain, planOf, prepareOwnMade, refused, shown, signOffBody } from "./BulkPrepSheet";
 
 // The new Bulk prep sheet (Jeff 2026-12-21, his prep sheet mockup): one large number to make per line, one
 // tap when it went to plan, a reason when it came up short, and the other store's share sent once at the
 // end. It reads and saves exactly what the old sheet does (BulkPrepSheet.js): this kitchen's own items as
 // production, line by line; another store's as the one sign-off of its Bulk request.
 
+export { planOf };
 export const SHORT_REASONS = ["Ran out of product", "Ran out of time", "Batch came out bad"];
 export const MISSING = { not_found: "couldn't find it", not_reached: "couldn't get to it", not_carried: "marked it as not carried there", no_container: "couldn't count it because its container isn't set up in the app" };
 
@@ -22,10 +23,6 @@ export const alt = "min-h-[52px] rounded-xl px-4 text-base font-semibold bg-jm-s
 export const box = "rounded-xl border border-jm-line-strong bg-jm-field text-jm-ink-strong text-base p-3";
 const step = l => pieces(l) ? 1 : 0.5;
 export const lineId = l => `${l.store_id}:${l.ordinal ?? l.product_id}`;
-// The number to make, in what the line is entered in: whole batches, or for steaks and chops the pieces needed. The
-// server's batches for a steak are the cases to cut (a need of 50 chops at 45 a batch is 2), never how many to make.
-export const planOf = l => !pieces(l) ? (l.batches == null ? null : Number(l.batches))
-  : l.need_base_quantity == null || !(Number(l.factor) > 0) ? null : Math.ceil(Number((Number(l.need_base_quantity) / Number(l.factor)).toFixed(6)));
 const unitWord = (l, n) => pieces(l) ? l.source_unit === "each" ? "pieces" : l.source_unit : Number(n) === 1 ? "batch" : "batches";
 export const canMake = l => pieces(l) ? !!l.source_unit : l.batch_base_yield != null;
 
@@ -149,7 +146,8 @@ function Sheet({ rid, day, data, progress, onSent, onMoved, onSaved, onBusy, onC
   const text = map => Object.fromEntries(Object.entries(map && typeof map === "object" ? map : {}).filter(([, v]) => typeof v === "string"));
   const [recorded, setRecorded] = useState(() => recordedMade(progress, ownLines)), [pending, setPending] = useState(() => Object.fromEntries(ownLines.map(l => [l.product_id, pendingSave(rid, day, l.product_id)]).filter(([, v]) => v)));
   const [values, setValues] = useState(() => text(kept.values)), [reasons, setReasons] = useState(() => text(kept.reasons)), [stay, setStay] = useState(() => text(kept.stay)), [pack, setPack] = useState(() => text(kept.pack));
-  const [ready, setReady] = useState(() => kept.ready && typeof kept.ready === "object" ? kept.ready : {}), [again, setAgain] = useState({});
+  // A line this tablet kept as done opens again when it is now short with no reason, so it can't be sent that way.
+  const [ready, setReady] = useState(() => { const was = kept.ready && typeof kept.ready === "object" ? kept.ready : {}; return { ...was, ...Object.fromEntries(theirs.filter(l => was[lineId(l)] && !explained(l, { made: text(kept.values)[lineId(l)], reason: text(kept.reasons)[lineId(l)] })).map(l => [lineId(l), false])) }; }), [again, setAgain] = useState({});
   const [handoff, setHandoff] = useState(kept.handoff === "pickup" ? "pickup" : "delivery"), [note, setNote] = useState(typeof kept.note === "string" ? kept.note : "");
   const [tab, setTab] = useState("all"), [page, setPage] = useState("list"), [allMath, setAllMath] = useState(false), [busy, setBusy] = useState(""), [errors, setErrors] = useState({}), [error, setError] = useState("");
   const setup = useRef(null), signOff = useRef(null), mounted = useRef(true);

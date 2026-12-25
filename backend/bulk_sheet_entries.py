@@ -8,7 +8,7 @@ migrations/20261224_bulk_sheet_entries.sql holds the table; until it is applied 
 entries.
 """
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 from typing import Literal
 from uuid import UUID
 
@@ -76,10 +76,12 @@ async def saved_products(conn, store, day):
 def to_make(line, made_in):
     """How many the sheet asks for, in what the entry is in: whole batches, or the pieces needed (steaks and chops),
     never the batches those pieces are cut from."""
-    if made_in == 'batches': return Decimal(str(line['batches'])) if line['batches'] is not None else None
+    if line['batches'] is None: return None
+    if made_in == 'batches': return Decimal(str(line['batches']))
     if line['need_base_quantity'] is None or not line['factor']: return None
-    whole, part = divmod(Decimal(str(line['need_base_quantity'])), Decimal(str(line['factor'])))
-    return whole + (1 if part else 0)
+    # To six places first, as the screen does (planOf in BulkPrepSheet.js), so both ask for the same number.
+    pieces = (Decimal(str(line['need_base_quantity'])) / Decimal(str(line['factor']))).quantize(Decimal('0.000001'), rounding=ROUND_HALF_UP)
+    return pieces.to_integral_value(rounding=ROUND_CEILING)
 
 
 def check_line(sheet, body, saved):
