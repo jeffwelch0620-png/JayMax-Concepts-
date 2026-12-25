@@ -33,7 +33,8 @@ export const SHEET = [
     { name: "Green pepper, sliced", products: { BRT: "Julienne peppers", RUD: "Julienne peppers (Rudd's)" }, bulk: "5-gal bucket / bin = 17.5 lb", pan: "1/3 pan", panNote: "~2.5 lb", ...veg },
     { name: "White onion, chopped", products: { BRT: "Chopped white onion" }, bulk: "5-gal bucket = 20 lb", pan: "1/3 pan", panNote: "~2.5 lb", ...veg },
     { name: "Red onion, sliced", products: { BRT: "Julienne red onion", RUD: "Julienne red onion (Rudd's)" }, bulk: "5-gal bucket / bin = 15 lb", pan: "1/3 pan", ...veg },
-    { name: "Red onion, rounds", products: { BRT: "Sliced red onion", RUD: "Sliced red onion (Rudd's)" }, bulk: "8-qt Cambro", pan: "1/3 pan", ...veg, bulkUnits: ["8-qt cambro", "cambro"] },
+    // Rounds sit in deep 1/6 pans on the line (Jeff 2026-12-23), so the line starts on that pan, not the 8 lb third pan.
+    { name: "Red onion, rounds", products: { BRT: "Sliced red onion", RUD: "Sliced red onion (Rudd's)" }, bulk: "8-qt Cambro", pan: "1/6 pan deep", ...veg, bulkUnits: ["8-qt cambro", "cambro"], panUnits: ["sixth pan deep", "sixth pan"] },
     { name: "Onion, frizzled", products: { RUD: "Frizzled Onions" }, bulk: "bin", pan: "pans on line", ...veg, bulkUnits: ["bin"], panUnits: ["pan"] }] },
   { title: "PASTA (cooked)", items: [
     { name: "Spaghetti, cooked", products: { BRT: "Cooked spaghetti" }, bulk: "5-gal bucket = 1 batch", pan: "small bucket", panNote: "2 = 1 batch", partial: true, bulkUnits: ["bucket"], panUnits: ["small bucket"] },
