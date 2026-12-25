@@ -89,6 +89,7 @@ DATABASE_CASES = (
  ('bulk_supply','BulkFlowCountTests','test_a_corrected_container_size_is_used_for_both_nights'),
  ('bulk_supply','BulkFlowCountTests','test_correcting_a_number_takes_its_mark_off_and_a_later_batch_does_not'),
  ('bulk_supply','BulkFlowCountTests','test_a_cooks_report_since_the_last_count_silences_the_check_but_not_a_correction'),
+ ('bulk_supply','BulkFlowCountTests','test_a_flagged_number_goes_from_the_count_to_the_morning_and_a_correction_takes_it_off'),
  ('bulk_supply','BulkFlowCountTests','test_a_check_that_fails_never_holds_up_the_count'),
  ('bulk_supply','BulkFlowCountTests','test_an_answer_about_a_missed_item_joins_the_count'),
  ('bulk_supply','BulkFlowCountTests','test_one_item_that_could_not_be_counted_does_not_hold_the_request'),

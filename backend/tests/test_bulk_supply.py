@@ -706,6 +706,25 @@ class BulkFlowCountTests(BulkSupplyDatabaseTests):
         await self.pool.execute("UPDATE prep_inventory.staff_production_submissions SET recorded_at='2026-10-08T10:00:00-04:00'")
         self.assertEqual([c['asked'] for c in await self.checks('500', stamp='2026-10-09T22:00:00-04:00')], ['possible'])
 
+    async def test_a_flagged_number_goes_from_the_count_to_the_morning_and_a_correction_takes_it_off(self):
+        one = lambda q, stamp: self.flow_body(stamp=stamp) | {'lines': [self.flow_body()['lines'][0] | {'quantity': q}]}
+        await self.save_count(one('2', '2026-10-07T22:00:00-04:00'))
+        limit = (await self.catalog.get('/api/pg/purchases/berts/prep-observations/setup')).json()['possible'][self.p['product_id']]['most']
+        _, saved = await self.save_count(one('40', '2026-10-08T22:00:00-04:00') | {'answers': [self.answer(asked='possible', compared_with=limit)]})
+        async def morning():
+            night = await self.catalog.get('/api/pg/purchases/berts/night-count-status/2026-10-08'); away = await self.catalog.get('/api/pg/purchases/rudds/night-count-status/2026-10-08')
+            sheet = await self.catalog.get(f'/api/pg/purchases/berts/bulk-prep-sheet/{RUN}')
+            self.assertEqual([r.status_code for r in (night, away, sheet)], [200] * 3); self.assertFalse([c for f in away.json()['flows'] for c in (f['count'] or {}).get('checks') or []])
+            own = sheet.json()['sections'][0]
+            return [[(c['name'], c['asked'], D(c['counted']), c['answer']) for c in x] for x in (next(f for f in night.json()['flows'] if f['track'] == 'bulk')['count']['checks'], own['checks'])], D(own['lines'][0]['need_base_quantity'])
+        flagged = [(self.p['name'], 'possible', D(40), 'right')]
+        self.assertEqual(await morning(), ([flagged, flagged], D(0)))     # it says there is enough, which is why someone looks first
+        change = {'kind': 'replacement', 'reason': 'Invented recount', 'replacement': one('1', '2026-10-08T22:00:00-04:00')}; url = f"/api/pg/purchases/berts/prep-observations/count/{saved['id']}"
+        plan = await self.catalog.post(url + '/change-preview', json=change); self.assertEqual(plan.status_code, 200, plan.text)
+        done = await self.catalog.post(url + '/changes', json={'change': change, 'expected_review_hash': plan.json()['reviewHash'], 'reviewed': True}, headers={'Idempotency-Key': str(uuid4())})
+        self.assertEqual(done.status_code, 200, done.text)
+        self.assertEqual(await morning(), ([[], []], D(4)))
+
     async def test_a_check_that_fails_never_holds_up_the_count(self):
         await self.save_count(self.flow_body(stamp='2026-10-07T22:00:00-04:00'))
         async def broken(conn, *a): await conn.fetch('SELECT * FROM prep_inventory.no_such_table')
