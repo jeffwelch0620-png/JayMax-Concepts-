@@ -43,11 +43,23 @@ class ZoneModelTests(unittest.TestCase):
         for bad in (dict(asked='last'), dict(asked='unit', compared_with='2'), dict(asked='unit', zone_code='line'), dict(asked='par', compared_with='-1'),
                     dict(asked='par', compared_with='2', source_unit='bucket'), dict(asked='last', compared_with='2', answer='no'), dict(asked='other', compared_with='2')):
             with self.assertRaises(ValueError): checks.Answer(**(about | bad))
+            # On a count it is left out, and the count still goes through.
+            both = observations.CountIn(**STAMP, lines=[self.line(quantity='2')], answers=[about | bad, about | dict(asked='last', compared_with='14.5')])
+            self.assertEqual([a.asked for a in both.answers], ['last'])
+        self.assertEqual(observations.CountIn(**STAMP, lines=[self.line(quantity='2')], answers='no').answers, [])
         line = self.line(quantity='2')
         self.assertNotIn('answers', observations.body_dump(observations.CountIn(**STAMP, lines=[line])))
         body = observations.CountIn(**STAMP, lines=[line], answers=[about | dict(asked='last', compared_with='14.5')])
         self.assertEqual(observations.body_dump(body)['answers'], [about | dict(asked='last', compared_with='14.5')])
         self.assertEqual([checks.plain(Decimal(x)) for x in ('0', '100', '1.500', '0.25')], ['0', '100', '1.5', '0.25'])
+
+    def test_a_container_question_goes_when_the_place_is_counted_in_another_one(self):
+        asked = dict(product_id='p', name='Invented sauce', asked='unit', counted='35', base_unit='lb', zone_code='line', source_unit='bucket', answer='right')
+        line = dict(product_id='p', product_version_id='v', base_quantity=Decimal(35), base_unit='lb')
+        keep = lambda zones: checks.kept([], [line], {'p': 'Invented sauce'}, {'checks': [asked]}, zones)
+        self.assertEqual((keep(None), keep({'p': None}), keep({'p': [dict(zone_code='line', source_unit='bucket')]})), ([asked],) * 3)
+        self.assertEqual(keep({'p': [dict(zone_code='line', source_unit='quarter pan')]}), [])
+        self.assertEqual([c.get('later') for c in checks.shown([asked], [{'product_id': 'p'}]) + checks.shown([asked], None)], [True, None])
 
     def test_an_item_is_counted_or_marked_not_counted_once(self):
         line, other = self.line(quantity='2'), str(uuid4())

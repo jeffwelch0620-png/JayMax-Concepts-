@@ -103,10 +103,12 @@ class NightCountStatusDatabaseTests(day.PrepDayTaskTests):
         member = await self.member('Invented Night Lead')
         first = await self.count('daily', by=f'member:{member}', lines=1, not_counted=[{'product_id': 'x', 'product_version_id': 'y', 'name': 'Invented sauce', 'reason': 'not_found'}])
         await self.count('daily', kind='replacement', predecessor=first, lines=1, by='tester',
-                         later=[{'product_id': 'x', 'name': 'Invented sauce', 'counted_at': '2026-10-08T06:10:00-04:00', 'was': 'not_found'}])
+                         later=[{'product_id': 'x', 'name': 'Invented sauce', 'counted_at': '2026-10-08T06:10:00-04:00', 'was': 'not_found'}],
+                         checks=[{'product_id': k, 'name': 'Invented', 'asked': 'par', 'counted': '9', 'compared_with': '4', 'base_unit': 'qt', 'answer': 'right'} for k in ('x', 'z')])
         count = (await self.read())['daily']['count']
         self.assertEqual((count['counted_by'], count['not_counted'], count['counted_later']),
                          ('Invented Night Lead', [], [{'name': 'Invented sauce', 'counted_at': '2026-10-08T06:10:00-04:00'}]))
+        self.assertEqual([c.get('later') for c in count['checks']], [True, None])     # that answer is the morning's, not the closer's
 
     async def test_superseded_and_void_counts_are_ignored(self):
         first = await self.count(track='daily', at='21:00', lines=1)

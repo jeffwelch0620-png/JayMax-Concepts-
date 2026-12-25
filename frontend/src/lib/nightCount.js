@@ -120,18 +120,22 @@ export function questions(line, entries, setup, box = null) {
     asked.push({ id: `${b.key}|unit|${unit.id}`, kind: "unit", box: b, unit: unit.source_unit });
   }
   if (lineState(line, entries) !== "counted") return asked;
-  const total = baseTotal(line, entries), last = Number(setup.lastCounts?.[line.id]?.base_quantity), par = Number(setup.pars?.[line.id]), id = `${line.id}|amount|${total}`;
+  const total = baseTotal(line, entries), last = Number(setup.lastCounts?.[line.id]?.base_quantity), par = Number(setup.pars?.[line.id]), id = kind => `${line.id}|${kind}|${total}`;
   if (!Number.isFinite(total)) return asked;
-  if (needsCheck(total, last)) asked.push({ id, kind: "last", total, compare: last });
-  else if (overPar(total, par)) asked.push({ id, kind: "par", total, compare: par });
+  if (needsCheck(total, last)) asked.push({ id: id("last"), kind: "last", total, compare: last });
+  else if (overPar(total, par)) asked.push({ id: id("par"), kind: "par", total, compare: par });
   return asked;
 }
 // The next one to ask, or null.
 export const question = (line, entries, setup, ok = {}, box = null) => questions(line, entries, setup, box).find(q => !ok[q.id]) || null;
 
-// What the closer was asked about the numbers being sent, and the answer, for the server to keep on the count.
-const answersFor = (line, entries, setup, ok) => questions(line, entries, setup).filter(q => ok[q.id]).map(q => ({ product_version_id: line.versionId, asked: q.kind, answer: "right",
-  ...(q.kind === "unit" ? { zone_code: q.box.zone, source_unit: q.unit } : { compared_with: String(Math.round(q.compare * 1e4) / 1e4) }) }));
+// An answer, kept with what was asked: the last count and par can change before the save, and the closer didn't see those.
+export const answerTo = (q, answer = "right") => ({ asked: q.kind, answer, ...(q.kind === "unit" ? { zone_code: q.box.zone, source_unit: q.unit } : { compared_with: String(Math.round(q.compare * 1e4) / 1e4) }) });
+export const keptAnswers = map => Object.fromEntries(Object.entries(map || {}).filter(([k, v]) => v && typeof v === "object" && KINDS.includes(v.asked) && k.split("|").includes(v.asked)));
+const KINDS = ["unit", "last", "par"];
+// The answers about the numbers being sent, for the server to keep on the count. One about an earlier number stays behind.
+const answersFor = (line, entries, ok) => [...line.boxes.filter(b => Number(amount(entries, b.key)) !== 0).map(b => `${b.key}|unit|${unitOf(line, entries, b)?.id}`),
+  ...["last", "par"].map(kind => `${line.id}|${kind}|${baseTotal(line, entries)}`)].filter(id => ok[id]?.asked).map(id => ({ product_version_id: line.versionId, ...ok[id] }));
 
 // Whether a part was already saved tonight, from when the server's last count of it was taken. A count from
 // earlier in the day (before 3 PM), or the late save of the night before, is not tonight's; when the server
@@ -160,7 +164,7 @@ export function toBody({ count, flow = null, entries, timezone, now, by, extras 
   const states = count.lines.filter(l => l.flow === flow).map(l => [l, lineState(l, entries)]);
   const not_counted = states.filter(([, s]) => s === "cant").map(([l]) => ({ product_version_id: l.versionId, reason: entries.cant[l.id] }));
   // An older server refuses a count with anything it doesn't know, so answers go only to one that keeps them.
-  const answers = setup.keepsAnswers ? states.filter(([, s]) => s === "counted").flatMap(([l]) => answersFor(l, entries, setup, ok)) : [];
+  const answers = setup.keepsAnswers ? states.filter(([, s]) => s === "counted").flatMap(([l]) => answersFor(l, entries, ok)) : [];
   const note = [`${what} by ${by}`, thrown.trim() && `Thrown out: ${thrown.trim()}`, notes.trim() && `Notes: ${notes.trim()}`].filter(Boolean).join(" · ");
   return { ...countStamp(timezone, now), calendar_date_confirmed: true, note, complete_scope_confirmed: true, zone_layout_id: count.layoutId, ...(flow ? { track: flow } : {}),
     lines: states.filter(([, s]) => s === "counted").map(([l]) => {

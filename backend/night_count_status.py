@@ -86,7 +86,7 @@ async def read(conn, store, night):
                          # Items the closer marked "can't count", with the reason (prep_observations.NotCounted); none on older counts.
                          'not_counted': [{'product_id': n['product_id'], 'name': n['name'], 'reason': n['reason']} for n in row['not_counted'] or []],
                          # Odd numbers the closer was asked about, and the answer; none on older counts.
-                         'checks': prep_count_checks.shown(row['checks']),
+                         'checks': prep_count_checks.shown(row['checks'], row['counted_later']),
                          'counted_later': [{'name': n['name'], 'counted_at': n['counted_at']} for n in row['counted_later'] or []]}
         entry = {'track': flow, 'status': 'submitted' if row else 'missing', 'count': count}
         if planned is not None: entry['items_in_scope'] = planned.get(flow, 0)

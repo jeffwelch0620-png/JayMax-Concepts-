@@ -96,7 +96,7 @@ class CountIn(Stamp):
     # nothing downstream sees a number for them: a missing count is never zero.
     not_counted: list[NotCounted] = Field(default_factory=list, max_length=500)
     # What the screen asked the closer about an odd number, and the answer (prep_count_checks).
-    answers: list[count_checks.Answer] = Field(default_factory=list, max_length=1000)
+    answers: count_checks.Answers = Field(default_factory=list)
 
     @model_validator(mode='after')
     def unique(self):
@@ -323,7 +323,8 @@ async def preview(conn, store, purpose, body=None, old_id=None, change=None, con
                 raise HTTPException(422, 'Full prep count requires every item in its declared scope once, with an explicit quantity including zero, or a reason it could not be counted')
             for n, x in enumerate(sorted(resolved, key=lambda x: str(x['product']['product_id'])), 1):
                 p['lines'].append(saved_line(n, x))
-            checks = count_checks.kept(body.answers, p['lines'], {str(x['product']['product_id']): x['product']['name'] for x in resolved}, old and old['review_snapshot'])
+            checks = count_checks.kept(body.answers, p['lines'], {str(x['product']['product_id']): x['product']['name'] for x in resolved}, old and old['review_snapshot'],
+                                       {str(x['product']['product_id']): x['zones'] for x in resolved})
             if checks: p['checks'] = checks
             p['definitions'] = [{k: v for k, v in x.items() if k != 'zones'} for x in resolved]
             # Kept beside the lines: a database trigger compares the lines to the saved count exactly.

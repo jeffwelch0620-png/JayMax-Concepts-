@@ -1,4 +1,4 @@
-import { amount, amountText, answered, baseTotal, buildCount, lineState, needsCheck, overPar, question, questions, saveTimes, savedTonight, startContainer, toBody, totalText, unitKeys } from "./nightCount";
+import { amount, amountText, answerTo, answered, baseTotal, buildCount, keptAnswers, lineState, needsCheck, overPar, question, questions, saveTimes, savedTonight, startContainer, toBody, totalText, unitKeys } from "./nightCount";
 
 // Invented counts on staging item names and containers.
 const product = (id, name, base_unit = "lb") => ({ id: `v-${id}`, product_id: id, name, base_unit });
@@ -101,10 +101,15 @@ test("a second look adds the boxes up in one unit, asks once, and asks again whe
 test("what a closer was asked and answered is sent once it is answered, to a server that keeps it", () => {
   const known = { ...setup, keepsAnswers: true, lastCounts: { gp: { base_quantity: "20" } }, pars: {} };
   const e = { ...none, values: { "gp|backup": "3", "gp|line": "1" }, units: { "gp|line": "u-gp-bucket" }, cant: { rib: "not_found", soup: "not_found" } };
-  const [bucket, amountAsked] = questions(pepper, e, known), ok = { [bucket.id]: true, [amountAsked.id]: true };
+  const [bucket, amountAsked] = questions(pepper, e, known), ok = { [bucket.id]: answerTo(bucket), [amountAsked.id]: answerTo(amountAsked) };
   const send = extras => toBody({ count: bulk, flow: "bulk", entries: e, timezone: "America/New_York", now: new Date(), by: "x", extras }).answers;
   expect(send({ setup: known, ok })).toEqual([{ product_version_id: "v-gp", asked: "unit", answer: "right", zone_code: "line", source_unit: "bucket" }, { product_version_id: "v-gp", asked: "last", answer: "right", compared_with: "20" }]);
-  expect(send({ setup: known, ok: { [bucket.id]: true } })).toHaveLength(1);
+  expect(send({ setup: known, ok: { [bucket.id]: answerTo(bucket) } })).toHaveLength(1);
+  // The last count or par can change before the save (a reload, a manager). What goes is what the closer saw, never a question they didn't.
+  expect(send({ setup: { ...known, lastCounts: { gp: { base_quantity: "52.5" } }, pars: { gp: "10" } }, ok })[1]).toMatchObject({ asked: "last", compared_with: "20" });
+  expect(question(pepper, e, { ...known, lastCounts: {}, pars: { gp: "10" } }, ok)).toMatchObject({ kind: "par" });
+  // Only answers with what was asked come back from the tablet's draft.
+  expect(keptAnswers({ ...ok, "gp|amount|72.5": true, "gp|last|9": "right", "gp|last|8": { asked: "other" } })).toEqual(ok); expect(keptAnswers(undefined)).toEqual({});
   expect([send({ setup: known }), send({ setup: { ...known, keepsAnswers: undefined }, ok }), send({})]).toEqual([undefined, undefined, undefined]);
   // Changing the number leaves the old answer behind.
   expect(toBody({ count: bulk, flow: "bulk", entries: { ...e, values: { "gp|backup": "1", "gp|line": "0" } }, timezone: "America/New_York", now: new Date(), by: "x", extras: { setup: known, ok } }).answers).toBeUndefined();
