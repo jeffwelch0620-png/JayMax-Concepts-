@@ -251,6 +251,10 @@ DATABASE_CASES += tuple(('usf_store_cost', 'UsfStoreCostTests', name) for name i
     'test_database_refuses_a_gap_without_the_store_cost_policy',
     'test_large_gaps_totals_below_lines_and_credits_stay_held',
     'test_correction_of_a_store_cost_invoice_keeps_the_store_cost'))
+DATABASE_CASES += tuple(('usf_pickup_invoice', 'UsfPickupInvoiceTests', name) for name in (
+    'test_pickup_invoice_is_refused_before_and_posts_after',
+    'test_pickup_invoice_keeps_the_store_cost_and_can_be_corrected',
+    'test_every_other_type_reads_as_before'))
 DATABASE_CASES += tuple(('apply_additive_migration', 'AdditiveDatabaseTests', name) for name in (
  'test_readonly_nested_failure_rolls_back_savepoint_and_keeps_outer_transaction',
  'test_dry_run_is_readonly_and_success_is_durable_without_business_changes',
