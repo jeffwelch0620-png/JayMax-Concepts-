@@ -20,6 +20,7 @@ import { OrderTab } from "./components/OrderTab";
 import { PurchaseOrdersTab } from "./components/PurchaseOrdersTab";
 import { MenuTab } from "./components/MenuTab";
 import { CostingTab } from "./components/CostingTab";
+import { ItemCosts } from "./components/ItemCosts";
 import { RecipeCardsTab } from "./components/RecipeCardsTab";
 import { SalesTrackingTab } from "./components/SalesTrackingTab";
 import { AdjustmentsTab } from "./components/AdjustmentsTab";
@@ -301,6 +302,7 @@ export default function App() {
             {!newOrders && tab === "order" && <OrderTab key={loc} items={S.items} showToast={showToast} restaurantName={current.name} rid={loc} onCreatedPO={() => setActiveTab("purchaseOrders")} />}
             {tab === "purchaseOrders" && <PurchaseOrdersTab key={loc} rid={loc} showToast={showToast} focusOrder={focusOrder} onInventoryChange={store.refresh} />}
             {tab === "menu" && <MenuTab dishes={S.dishes} onAddNew={() => openCosting(null)} onOpenDish={(id) => openCosting(id)} />}
+            {tab === "costing" && api.nativePurchasesEnabled && canSeeAnalytics(session?.user) && <ItemCosts key={`costs:${loc}`} rid={loc} />}
             {tab === "costing" && <CostingTab revision={S.revision} loadLatest={store.refresh} rid={loc} showError={showError} drafts={drafts.current} key={loc} items={S.items} dishes={S.dishes} persist={persistDishes} showToast={showToast} focusDish={costingFocus} />}
             {tab === "recipeCards" && <RecipeCardsTab items={S.items} dishes={S.dishes} />}
             {tab === "sales" && <SalesTrackingTab revision={S.revision} rid={loc} showError={showError} drafts={drafts.current} key={loc} actualMode={nativeSharedState} items={S.items} dishes={S.dishes} purchases={S.purchases} adjustments={S.adjustments} salesPeriod={S.salesPeriod} persist={persistSalesPeriod} loadLatestSales={loadLatestSales} reportingPeriods={S.reportingPeriods} persistReportingPeriods={persistReportingPeriods} showToast={showToast} />}

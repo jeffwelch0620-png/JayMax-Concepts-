@@ -6090,6 +6090,8 @@ import food_cost
 app.include_router(food_cost.create_router(db_pg.pool,check_store_id,_purchase_actor))
 import menu_portions
 app.include_router(menu_portions.create_router(db_pg.pool,check_store_id,_purchase_actor))
+import item_costs
+app.include_router(item_costs.create_router(db_pg.pool,check_store_id,_purchase_actor))
 import waste_intake
 app.include_router(waste_intake.create_router(db_pg.pool,check_store_id,_purchase_actor))
 import staff_prep_production

@@ -387,6 +387,16 @@ DATABASE_CASES += tuple(('prep_handoff','PrepHandoffTests',name) for name in (
 
 
 OFFLINE_CLASSES += ['bulk_forecast::ForecastModelTests']
+# Item cost as a weighted average of what was paid (2026-12-25).
+OFFLINE_CLASSES += ['item_costs::CostModelTests']
+DATABASE_CASES += tuple(('item_costs','CostDatabaseTests',name) for name in (
+ 'test_the_average_is_weighted_by_units_across_products_and_pack_sizes',
+ 'test_only_what_arrived_in_the_dates_counts',
+ 'test_a_credit_and_a_return_belong_to_the_goods_they_are_for',
+ 'test_supplies_fees_and_invoices_not_on_the_record_are_left_out',
+ 'test_a_case_that_never_came_and_an_item_of_another_kind_are_said_right',
+ 'test_reading_writes_nothing',
+ 'test_before_corrections_are_set_up_it_says_so'))
 OFFLINE_CLASSES += ['menu_portions::PortionModelTests']
 DATABASE_CASES += tuple(('menu_portions','PortionDatabaseTests',name) for name in (
  'test_made_wasted_and_counted_against_what_sales_imply',
