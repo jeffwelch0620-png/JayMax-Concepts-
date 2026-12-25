@@ -29,10 +29,11 @@ function notes(w) {
   const k = w.notes;
   return [...k.held.map(d => `${d.name} invoice ${d.number} ${Number(d.difference) ? `is off by ${dollars(Math.abs(Number(d.difference)))}` : "couldn't be checked against its total"}. It counts as its lines read.`),
     k.review_days.length && `Toast marked ${n(k.review_days.length, "day")} for a check. ${k.review_days.length === 1 ? "Its" : "Their"} sales still count.`,
-    ...k.elsewhere.filter(d => some(d.food)).map(d => `${size(d.food)} of this food was delivered to ${d.name}. It counts here because this store bought it.`),
-    some(w.moved) && (Number(w.moved) < 0 ? `${size(w.moved)} of stock went to another store, so it's taken off.` : `${size(w.moved)} of stock came from another store, so it's added.`),
-    some(w.fees) && `${size(w.fees)} of supplier fees and tax isn't in these numbers.`].filter(Boolean);
+    some(w.moved) && (Number(w.moved) < 0 ? `${size(w.moved)} of stock went to another store, so it's taken off.` : `${size(w.moved)} of stock came from another store, so it's added.`)].filter(Boolean);
 }
+// True of nearly every week, so they wait until one is opened.
+const aside = w => [...w.notes.elsewhere.filter(d => some(d.food)).map(d => `${size(d.food)} of this food was delivered to ${d.name}. It counts here because this store bought it.`),
+  some(w.fees) && `${size(w.fees)} of supplier fees and tax isn't in these numbers.`].filter(Boolean);
 export function compared(a) {
   if (!a.before) return "";
   const by = Math.round((Number(a.food_percent) - Number(a.before.food_percent)) * 10) / 10;
@@ -55,7 +56,7 @@ function Bought({ rid, start }) {
   if (error) return <p role="alert" className={`${bad} mt-3`}>Couldn't read this week: {error}</p>;
   if (!data) return <p role="status" className="text-base mt-3">Loading…</p>;
   if (!data.invoices.length) return <p className="text-base mt-3">No invoices are in for this week.</p>;
-  const rows = "flex justify-between gap-3 text-base border-t border-jm-line-soft py-1.5";
+  const rows = "flex justify-between gap-3 text-base border-t border-jm-line py-1.5";
   return <div className="mt-3 space-y-4">{KINDS.map(([kind, title]) => { const mine = data.lines.filter(l => l.kind === kind), shown = all[kind] ? mine : mine.slice(0, SHOWN);
       return !mine.length ? null : <div key={kind}><p className="flex justify-between gap-3 text-lg font-bold text-jm-ink-strong"><span>{title}</span><span>{money(mine.reduce((t, l) => t + Number(l.amount), 0))}</span></p>
         {shown.map(l => <p key={`${l.vendor}|${l.name}`} className={rows}><span className="min-w-0 text-jm-ink">{l.name} <span className="text-jm-ink-2">{l.vendor}</span></span><span className="text-jm-ink-strong">{money(l.amount)}</span></p>)}
@@ -72,6 +73,7 @@ function Week({ rid, w, average, top, onInvoices }) {
     {!running && !!out.length && <div className={`${warn} mt-2`}>{out.map(t => <p key={t}>{t}</p>)}{onInvoices && !!w.missing.deliveries.length && <button type="button" className={`${alt} mt-2`} onClick={onInvoices}>Bring in an invoice</button>}</div>}
     {said.map(t => <p key={t} className={`${soft} mt-1`}>{t}</p>)}
     {w.invoices > 0 && <button type="button" className="min-h-[44px] text-base font-semibold text-jm-info underline" aria-expanded={open} aria-label={`What was bought the week of ${short(w.week_start)}`} onClick={() => setOpen(!open)}>{open ? "Hide what was bought" : "What was bought"}</button>}
+    {open && aside(w).map(t => <p key={t} className={`${soft} mt-1`}>{t}</p>)}
     {open && <Bought rid={rid} start={w.week_start} />}
   </div>;
 }
