@@ -469,7 +469,7 @@ DATABASE_CASES += tuple(('bulk_not_received','NotReceivedDatabaseTests',name) fo
  'test_practice_sign_offs_from_before_the_start_are_left_out',
  'test_before_the_migration_and_after_its_undo_everything_is_as_it_was'))
 # Weekly food cost: food bought against sales, for the General Manager and above (2026-12-25).
-OFFLINE_CLASSES += ['food_cost::KindTests','food_cost::WeekTests','food_cost::AverageTests','food_cost::RouteTests']
+OFFLINE_CLASSES += ['food_cost::KindTests','food_cost::WeekTests','food_cost::AverageTests','food_cost::DayTests','food_cost::RouteTests']
 DATABASE_CASES += tuple(('food_cost','FoodCostDatabaseTests',name) for name in (
  'test_invoices_count_as_soon_as_they_are_in_and_each_store_reads_its_own',
  'test_a_reissued_invoice_counts_once_at_its_newest_until_one_is_posted',

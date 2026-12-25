@@ -17,7 +17,7 @@ beforeEach(() => {
   api.ownerOrders.mockResolvedValue([]);
   api.ownerSummary.mockResolvedValue({ inventoryBasis: "native_received_purchases_and_explicit_counts", stores: ["berts", "rudds", "papa_leonis"].map(id => ({ id, spend30: 100 })), totals: {} });
   api.analyticsSummary.mockResolvedValue({ start: "2026-12-15", end: "2026-12-21", stores: ["berts", "rudds", "papa"].map(id => sales(id)) });
-  api.foodCostSummary.mockResolvedValue({ stores: ["berts", "rudds"].map(store_id => ({ store_id, available: true, average: { weeks: 4, food_percent: "30.6" } })) });
+  api.foodCostSummary.mockResolvedValue({ stores: ["berts", "rudds"].map(store_id => ({ store_id, available: true, average: { weeks: 4, end: "2026-12-20", skipped: 0, food_percent: "30.6" } })) });
   api.nightCountStatus.mockImplementation(rid => Promise.resolve({ store_id: pg(rid), flows: [flow("bulk"), flow("daily")] }));
   api.bulkSupply.mockResolvedValue({ store_id: "berts", requests: [] });
   api.prepProgress.mockImplementation((rid, asked, track) => Promise.resolve({ store_id: pg(rid), prep_date: asked, track, dated: { items: [] }, bulk_run: null }));
@@ -87,8 +87,8 @@ test("an odd number on a count shows on that store's card only", async () => {
 
 test("food cost shows for the stores that have it, and a failed or thin one says so", async () => {
   await render(); const line = id => find(`store-card-${id}`).textContent;
-  expect(line("berts")).toContain("Food cost, last 4 whole weeks30.6%"); expect(line("papa_leonis")).not.toContain("Food cost");
-  api.foodCostSummary.mockResolvedValue({ stores: [{ store_id: "berts", available: true, average: null }, { store_id: "rudds", available: true, average: { weeks: 2, food_percent: "28.0" } }] }); await act(async () => find("owner-refresh").click());
-  expect(line("berts")).toContain("No whole week in yet"); expect(line("rudds")).toContain("28.0%, only 2 in");
+  expect(line("berts")).toContain("Food cost, last 4 whole weeks30.6%, to Dec 20"); expect(line("papa_leonis")).not.toContain("Food cost");
+  api.foodCostSummary.mockResolvedValue({ stores: [{ store_id: "berts", available: true, average: null }, { store_id: "rudds", available: true, average: { weeks: 2, end: "2026-11-01", skipped: 7, food_percent: "28.0" } }] }); await act(async () => find("owner-refresh").click());
+  expect(line("berts")).toContain("No whole week in yet"); expect(line("rudds")).toContain("28.0%, only 2 weeks in, to Nov 1, 7 weeks left out");
   api.foodCostSummary.mockRejectedValue(new Error("down")); await act(async () => find("owner-refresh").click()); expect(line("berts")).toContain("Food cost, last 4 whole weeksCouldn't read");
 });

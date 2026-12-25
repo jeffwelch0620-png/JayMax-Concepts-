@@ -1,5 +1,6 @@
 """Weekly food cost (Jeff 2026-12-25): what counts as food, which weeks get a percent, and who may see it.
 Every invoice, price and sale here is invented."""
+import asyncio
 import os
 import unittest
 from datetime import date, datetime, timedelta, timezone
@@ -16,6 +17,7 @@ import positions
 import toast_sales
 
 MON = date(2026, 11, 2)          # a Monday
+EMPTY = {'sales_days': [], 'no_sales': False, 'deliveries': [], 'unread': [], 'short': [], 'twice': []}
 TODAY = date(2026, 11, 25)       # a Wednesday, three full weeks later
 WEEK = timedelta(days=7)
 ON = {'ANALYTICS_ENABLED': 'true', 'PURCHASE_IMPORT_ENABLED': 'true', 'USE_PG': 'true'}
@@ -25,13 +27,13 @@ def line(amount, name='CHEESE, SAMPLE', category=None, decided=None):
     return {'description': name, 'category': category, 'amount': None if amount is None else D(amount), 'decided': decided}
 
 
-def invoice(day, *lines, vendor='us_foods', kind='invoice', number=None, posted=False, twice=False, ship_to='SAMPLE GRILL', gap='0', **header):
+def invoice(day, *lines, vendor='us_foods', kind='invoice', number=None, posted=False, twice=False, pickup=False, ship_to='SAMPLE GRILL', gap='0', **header):
     lines = [x if isinstance(x, dict) else line(x) for x in lines]
     total = sum((x['amount'] or D(0) for x in lines), D(0)) + D(gap)
     usf = {'net_after_adjustment_source': total, 'net_before_adjustment_source': total, 'delivery_adjustment_source': D(0), 'total_source': None,
            'subtotal_source': None, 'fees_source': None, 'tax_source': None, 'discount_source': None}
     return {'vendor_id': vendor, 'vendor_name': {'us_foods': 'US Foods', 'pfg': 'PFG'}.get(vendor, vendor), 'document_type': kind, 'number': number or str(uuid4()),
-            'invoice_date': day, 'posted': posted, 'twice': twice, 'customer_name': 'SAMPLE GRILL', 'ship_to': ship_to, 'header': {**usf, **header}, 'lines': lines}
+            'invoice_date': day, 'posted': posted, 'twice': twice, 'pickup': pickup, 'customer_name': 'SAMPLE GRILL', 'ship_to': ship_to, 'header': {**usf, **header}, 'lines': lines}
 
 
 def full(monday, food='100'):
@@ -65,6 +67,8 @@ class KindTests(unittest.TestCase):
         self.assertEqual(food_cost.sort_line('us_foods', None, 'BAG, SPINACH', 'food'), 'food')
         for decided in ('fee', 'tax'): self.assertEqual(food_cost.sort_line('pfg', 'DISPOSABLES', 'FUEL', decided), 'fees')
         # The Invoices page only knows food and not food. Fountain syrup is a drink cost either way (Jeff 2026-12-17).
+        # Another supplier's names, typed in by hand, don't follow US Foods' pattern: food until a person says otherwise.
+        for name in ('Bag of onions', 'Box tomatoes', 'Tray of eggs'): self.assertEqual(food_cost.sort_line('sample_farm', None, name, None), 'food')
         for decided in ('food', 'nonfood'): self.assertEqual(food_cost.sort_line('us_foods', None, 'SYRUP, FONTN COLA', decided), 'drinks')
 
 
@@ -94,12 +98,16 @@ class WeekTests(unittest.TestCase):
         self.assertEqual((w['state'], w['food_percent'], w['bought_percent']), ('incomplete', None, None))
         self.assertEqual(w['missing']['deliveries'], [{'vendor_id': 'us_foods', 'name': 'US Foods', 'days': 1, 'usual': 2}])
         self.assertEqual(w['food'], D('150'), 'what is in still shows in dollars')
+        picked_up = self.weeks([*one, invoice(date(2026, 11, 5), '5', pickup=True)], sold(MON))[0]
+        self.assertEqual((picked_up['missing']['deliveries'][0]['days'], picked_up['food']), (1, D('155')), 'a pickup is bought, but it is not the truck')
         nothing = self.weeks([], sold(MON))[0]
         self.assertEqual(([d['days'] for d in nothing['missing']['deliveries']], nothing['food_percent']), ([0, 0], None))
 
     def test_missing_sales_days_or_no_sales_at_all_leave_no_percent(self):
         w = self.weeks(full(MON), sold(MON, days=6))[0]
         self.assertEqual((w['state'], w['missing']['sales_days'], w['food_percent']), ('incomplete', [date(2026, 11, 8)], None))
+        blank = sold(MON); blank[2]['net_sales'] = None
+        self.assertEqual(self.weeks(full(MON), blank)[0]['missing']['sales_days'], [date(2026, 11, 4)], 'a day with no figure is not a $0 day')
         closed = self.weeks(full(MON), sold(MON, each='0'))[0]
         self.assertEqual((closed['state'], closed['missing']['no_sales'], closed['food_percent']), ('incomplete', True, None))
         review = self.weeks(full(MON), sold(MON, status='needs review'))[0]
@@ -118,6 +126,12 @@ class WeekTests(unittest.TestCase):
         self.assertEqual(w['notes']['held'], [{'name': 'US Foods', 'number': 'S-3', 'difference': D('-3')}])
         self.assertEqual(self.weeks([*full(MON), {**off, 'posted': True}], sold(MON))[0]['notes']['held'], [])
 
+    def test_an_invoice_far_above_its_lines_may_be_missing_some_so_the_week_gets_no_percent(self):
+        far = invoice(MON, '40', number='S-4', gap='600')
+        w = self.weeks([*full(MON), far], sold(MON))[0]
+        self.assertEqual((w['state'], w['food_percent'], w['missing']['short'], w['notes']['held']), ('incomplete', None, [{'name': 'US Foods', 'number': 'S-4', 'difference': D('600')}], []))
+        self.assertEqual(self.weeks([*full(MON), {**far, 'posted': True}], sold(MON))[0]['state'], 'complete')
+
     def test_stock_delivered_to_another_kitchen_stays_with_the_store_that_bought_it(self):
         bulk = invoice(MON, '80', line('20', 'BAG, SAMPLE'), ship_to='SAMPLE KITCHEN')
         w = self.weeks([*full(MON), bulk], sold(MON))[0]
@@ -133,7 +147,7 @@ class WeekTests(unittest.TestCase):
         weeks = self.weeks(full(now), sold(now, days=2))
         self.assertEqual([w['state'] for w in weeks], ['incomplete'] * 3 + ['running'])
         self.assertEqual((weeks[-1]['sales'], weeks[-1]['food'], weeks[-1]['food_percent']), (D('200'), D('100'), None))
-        self.assertEqual(weeks[-1]['missing'], {'sales_days': [], 'no_sales': False, 'deliveries': [], 'unread': [], 'twice': []}, 'a week that is still running is not missing anything yet')
+        self.assertEqual(weeks[-1]['missing'], EMPTY, 'a week that is still running is not missing anything yet')
         # Its Sunday is still part of it.
         self.assertEqual(self.weeks([], [], today=date(2026, 11, 8))[-1]['state'], 'running')
 
@@ -165,15 +179,26 @@ class AverageTests(unittest.TestCase):
         self.assertEqual((a['food_percent'], a['before']), (D('30.0'), {'food_percent': D('20.0'), 'bought_percent': D('20.0'), 'start': MON, 'end': MON + 4 * WEEK - timedelta(days=1)}))
 
 
+class DayTests(unittest.TestCase):
+    def test_the_week_ends_when_sundays_sales_are_due_not_at_midnight(self):
+        # Toast saves Sunday early on Monday morning. Until 8 AM Eastern nothing is late yet.
+        for hour, day in ((5, date(2026, 11, 22)), (12, date(2026, 11, 22)), (13, date(2026, 11, 23)), (23, date(2026, 11, 23))):
+            self.assertEqual(food_cost.today_of(datetime(2026, 11, 23, hour, 30, tzinfo=timezone.utc)), day, hour)
+
+
 class RouteTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.asked = []
 
+        test = self; self.open = self.most = 0
+
         class Pool:
-            def acquire(self): return self
+            def acquire(self): return Conn()
+
+        class Conn:
             def transaction(self, **kw): return self
-            async def __aenter__(self): return self
-            async def __aexit__(self, *a): return False
+            async def __aenter__(self): test.open += 1; test.most = max(test.most, test.open); return self
+            async def __aexit__(self, *a): test.open -= 1; return False
 
         def authorize(request, store, write, require=None):
             self.asked.append((store, write, require))
@@ -183,7 +208,9 @@ class RouteTests(unittest.IsolatedAsyncioTestCase):
 
         async def none(*a): return None
 
-        async def report(conn, store, now, source): return {'store_id': store, 'available': True, 'average': {'food_percent': D('30.1')}, 'weeks': []}
+        async def report(conn, store, now, source):
+            await asyncio.sleep(0)
+            return {'store_id': store, 'available': True, 'average': {'food_percent': D('30.1')}, 'weeks': []}
         app = FastAPI()
         app.include_router(food_cost.create_router(lambda: Pool(), lambda s: None, authorize, clock=lambda: datetime(2026, 11, 25, 14, tzinfo=timezone.utc)))
         for target, name, fake in ((food_cost, 'report', report), (toast_sales, 'for_days', none)):
@@ -209,6 +236,7 @@ class RouteTests(unittest.IsolatedAsyncioTestCase):
     async def test_an_owner_reads_both_stores(self):
         stores = (await self.get('/api/pg/food-cost-summary', 'OWN', 'berts,rudds')).json()['stores']
         self.assertEqual([(s['store_id'], s['average']['food_percent'], 'weeks' in s) for s in stores], [('berts', '30.1', False), ('rudds', '30.1', False)])
+        self.assertEqual(self.most, 2, 'one connection and its transaction: the dashboard never takes a second one from the counts')
 
     async def test_it_is_off_unless_both_analytics_and_invoices_are_on(self):
         for off in ('ANALYTICS_ENABLED', 'PURCHASE_IMPORT_ENABLED'):
@@ -292,9 +320,18 @@ class FoodCostDatabaseTests(moved.StoreTransferDatabaseTests):
         for store in ('berts', 'rudds'):
             w = await self.week(store=store)
             self.assertEqual((w['state'], [x['number'] for x in w['missing']['twice']]), ('incomplete', ['S-TWICE']), store)
+        # Put on the record at one store, it is that store's, and the other's week is whole again.
+        both = await self.bring_in('US Foods', FIRST, '10', number='S-TWICE')
+        body = self.body(both); body['received_date'] = str(FIRST)
+        r = await self.post(both, body); self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual([(w['state'], w['food']) for w in (await self.week(), await self.week(store='rudds'))], [('complete', D('110')), ('complete', D('100'))])
+        # The same number under another account at this store is most likely the same invoice.
+        await self.bring_in('US Foods', FIRST, '7', number='S-AGAIN'); await self.bring_in('US Foods', FIRST, '7', number='S-AGAIN', customer_number='00456')
+        self.assertEqual({x['number'] for x in (await self.week())['missing']['twice']}, {'S-AGAIN'})
+        async with self.pool.acquire() as c: self.assertEqual(await c.fetchval("SELECT count(*) FROM purchasing.document_identities WHERE document_number='S-AGAIN'"), 2)
         await self.bring_in('PFG', None, '10', number='S-UNDATED')
         await self.bring_in('PFG', FIRST, '999', number='TEST-ONLY-LEFTOVER')
-        self.assertEqual(((await self.read())['undated'], (await self.week())['food']), (1, D('110')))
+        self.assertEqual(((await self.read())['undated'], (await self.week())['food']), (1, D('124')))
 
     async def test_a_received_transfer_moves_cost_and_the_sales_can_be_missing(self):
         await self.whole_week(FIRST)

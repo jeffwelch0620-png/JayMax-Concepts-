@@ -26,7 +26,7 @@ import analytics
 import order_calendar
 import purchase_api
 import toast_sales
-from purchase_parser import document_totals
+from purchase_parser import STORE_COST_LIMIT, document_totals
 
 STORES = ('berts', 'rudds')      # Papa's invoices don't come in here yet
 WEEKS = 12                       # finished weeks shown, with the running one: 90 days, within the Toast door's 100
@@ -34,6 +34,7 @@ AVERAGE_WEEKS = 4
 WEEK = timedelta(days=7)
 # Each supplier delivers at least twice a week at both stores (checked on the 2026 invoices). Fewer invoice days than
 # this means an invoice is still to come in, or the week had one truck; either way its percent would mislead.
+# A will-call pickup is bought food but no truck, so it never stands in for one.
 DELIVERIES = {'pfg': ('PFG', 2), 'us_foods': ('US Foods', 2)}
 KINDS = ('food', 'drinks', 'supplies')
 
@@ -57,6 +58,7 @@ def sort_line(vendor_id, category, description, decided):
     name = (description or '').strip().upper()
     category = (category or '').strip().upper()
     if vendor_id == 'pfg' and category: kind = PFG_KINDS.get(category, 'food')
+    elif vendor_id not in DELIVERIES: kind = 'food'      # typed in by hand from a supplier whose names follow no pattern
     else: kind = 'drinks' if DRINK.match(name) else 'supplies' if SUPPLY.match(name) else 'food'
     if decided is None or kind == 'drinks': return kind
     return 'food' if decided == 'food' else 'supplies'
@@ -76,7 +78,7 @@ def build_week(monday, invoices, sales, moves, today):
     sunday = monday + timedelta(days=6)
     running = sunday >= today
     dollars = dict.fromkeys((*KINDS, 'fees'), Decimal(0))
-    unread, twice, held, elsewhere = [], [], [], {}
+    unread, short, twice, held, elsewhere = [], [], [], [], {}
     for doc in invoices:
         name = {'name': doc['vendor_name'], 'number': doc['number']}
         if doc['twice']: twice.append(name)
@@ -88,20 +90,23 @@ def build_week(monday, invoices, sales, moves, today):
             if away and kind == 'food': elsewhere[doc['ship_to'].strip()] = elsewhere.get(doc['ship_to'].strip(), 0) + amount
         totals = document_totals(doc['header'], [{'extended_amount_source': x['amount']} for x in doc['lines']])
         dollars['fees'] += fees(doc['header'], totals)
-        if totals['status'] == 'held' and not doc['posted'] and name not in unread: held.append({**name, 'difference': totals['difference']})
+        if totals['status'] == 'held' and not doc['posted'] and name not in unread:
+            # A few dollars off changes no percent. Far off can be a line that never came in, so the week waits.
+            gap = totals['difference']
+            (short if gap is not None and abs(gap) > STORE_COST_LIMIT else held).append({**name, 'difference': gap})
     moved = sum((m['cost'] for m in moves), Decimal(0))
     food = dollars['food'] + moved
     bought = food + dollars['drinks'] + dollars['supplies']
     sold = sum((d['net_sales'] or 0 for d in sales), Decimal(0))
-    missing = {'sales_days': [], 'no_sales': False, 'deliveries': [], 'unread': [], 'twice': []}
+    missing = {'sales_days': [], 'no_sales': False, 'deliveries': [], 'unread': [], 'short': [], 'twice': []}
     if not running:
-        have = {d['business_date'] for d in sales}
+        have = {d['business_date'] for d in sales if d['net_sales'] is not None}
         missing['sales_days'] = [d for d in (monday + timedelta(days=i) for i in range(7)) if d not in have]
         missing['no_sales'] = sold <= 0
         for vendor_id, (label, usual) in DELIVERIES.items():
-            days = len({d['invoice_date'] for d in invoices if d['vendor_id'] == vendor_id and d['document_type'] == 'invoice'})
+            days = len({d['invoice_date'] for d in invoices if d['vendor_id'] == vendor_id and d['document_type'] == 'invoice' and not d['pickup']})
             if days < usual: missing['deliveries'].append({'vendor_id': vendor_id, 'name': label, 'days': days, 'usual': usual})
-        missing['unread'], missing['twice'] = unread, twice
+        missing['unread'], missing['short'], missing['twice'] = unread, short, twice
     whole = not running and not any(missing.values())
     return {'week_start': monday, 'week_end': sunday, 'state': 'running' if running else 'complete' if whole else 'incomplete',
             'sales': sold, 'food': food, 'drinks': dollars['drinks'], 'supplies': dollars['supplies'], 'fees': dollars['fees'], 'moved': moved, 'bought': bought,
@@ -139,20 +144,23 @@ def average(weeks):
 
 # The version of each invoice that counts: the one on the record (its latest correction), else the newest brought in.
 # Documents numbered TEST-ONLY are leftovers of acceptance tests, not purchases.
+# One invoice number brought in twice (at the other store, or here under another account) counts where it was put on
+# the record. Until it is, both show it as twice.
 INVOICES = '''SELECT d.id AS version_id, i.vendor_id, coalesce(n.name,i.vendor_id) AS vendor_name, i.document_type, i.document_number AS number, d.invoice_date,
         p.document_version_id IS NOT NULL AS posted, d.customer_name_snapshot AS customer_name, s.name_snapshot AS ship_to,
         d.total_source, d.subtotal_source, d.fees_source, d.tax_source, d.discount_source, d.net_after_adjustment_source, d.net_before_adjustment_source,
         d.delivery_adjustment_source,
-        i.vendor_id=ANY($4) AND EXISTS (SELECT 1 FROM purchasing.document_identities o WHERE o.store_id<>i.store_id AND o.vendor_id=i.vendor_id
-            AND o.vendor_branch_key=i.vendor_branch_key AND o.customer_account_key=i.customer_account_key AND o.document_type=i.document_type
-            AND o.document_number=i.document_number) AS twice
+        coalesce(lower(btrim(d.document_type_raw))='fwc_inv',false) AS pickup, coalesce(o.again,false) AND (p.document_version_id IS NULL OR o.posted) AS twice
     FROM purchasing.document_identities i
     LEFT JOIN LATERAL (SELECT c.document_version_id FROM purchasing.current_posting_lines c WHERE c.document_id=i.id LIMIT 1) p ON true
     JOIN LATERAL (SELECT v.* FROM purchasing.document_versions v WHERE v.document_id=i.id AND (p.document_version_id IS NULL OR v.id=p.document_version_id)
         ORDER BY v.revision DESC LIMIT 1) d ON true
+    LEFT JOIN LATERAL (SELECT true AS again, bool_or(EXISTS (SELECT 1 FROM purchasing.current_posting_lines c WHERE c.document_id=x.id)) AS posted
+        FROM purchasing.document_identities x WHERE i.vendor_id=ANY($4) AND x.id<>i.id AND x.vendor_id=i.vendor_id AND x.document_type=i.document_type
+        AND x.document_number=i.document_number HAVING count(*)>0) o ON true
     LEFT JOIN public.vendors n ON n.id=i.vendor_id
     LEFT JOIN purchasing.document_parties s ON s.document_version_id=d.id AND s.party_role='ship_to'
-    WHERE i.store_id=$1 AND i.document_number NOT LIKE 'TEST-ONLY%' AND (d.invoice_date BETWEEN $2 AND $3 OR d.invoice_date IS NULL)
+    WHERE i.store_id=$1 AND (p.document_version_id IS NOT NULL OR o.posted IS NOT TRUE) AND i.document_number NOT LIKE 'TEST-ONLY%' AND (d.invoice_date BETWEEN $2 AND $3 OR d.invoice_date IS NULL)
     ORDER BY d.invoice_date, i.vendor_id, i.document_number'''
 LINES = '''SELECT l.document_version_id AS version_id, l.description_snapshot AS description, l.vendor_category_raw AS category, l.extended_amount_source AS amount,
         m.classification AS decided
@@ -178,7 +186,10 @@ async def read_moves(conn, store, start, end):
         WHERE store_id=$1 AND record_date BETWEEN $2 AND $3''', store, start, end)]
 
 
-def today_of(now): return now.astimezone(ZoneInfo(order_calendar.DEFAULT_ZONE)).date()
+def today_of(now):
+    """The day the page is on. It turns when yesterday's sales are due from Toast, so a Monday never opens on a week
+    that only waits for the morning's sync."""
+    return (now.astimezone(ZoneInfo(order_calendar.DEFAULT_ZONE)) - timedelta(hours=analytics.SALES_DUE_HOUR)).date()
 
 
 def span(today):
@@ -219,16 +230,16 @@ def create_router(pool_factory, store_check, manager_authorize, clock=lambda: da
     def on():
         if not enabled(): raise HTTPException(503, 'Weekly food cost is not switched on')
 
-    async def read(store, now):
-        # The door is asked before a database connection is held, as in analytics.py.
-        source = await toast_sales.for_days(analytics.TOAST_STORE.get(store), *span(today_of(now))) if store in STORES else None
+    async def read(stores, now):
+        # The door is asked before a database connection is held, and the stores share one, as in analytics.py.
+        sources = await asyncio.gather(*(toast_sales.for_days(analytics.TOAST_STORE[store] if store in STORES else None, *span(today_of(now))) for store in stores))
         async with pool_factory().acquire() as conn, conn.transaction(isolation='repeatable_read', readonly=True):
-            return await report(conn, store, now, source)
+            return [await report(conn, store, now, source) for store, source in zip(stores, sources)]
 
     @router.get('/api/pg/food-cost/{store}')
     async def one(store: str, request: Request):
         on(); store_check(store); manager_authorize(request, store, False, require='see_analytics')
-        return purchase_api.serial(await read(store, clock()))
+        return purchase_api.serial((await read([store], clock()))[0])
 
     @router.get('/api/pg/food-cost/{store}/weeks/{monday}')
     async def week(store: str, monday: date, request: Request):
@@ -251,8 +262,7 @@ def create_router(pool_factory, store_check, manager_authorize, clock=lambda: da
                 if e.status_code != 403: raise
                 refused = e
         if not stores: raise refused
-        now = clock()
-        reports = await asyncio.gather(*(read(store, now) for store in stores))
-        return purchase_api.serial({'stores': [{k: r.get(k) for k in ('store_id', 'available', 'reason', 'average')} for r in reports]})
+        reports = await read(stores, clock())
+        return purchase_api.serial({'stores': [{k: r.get(k) for k in ('store_id', 'available', 'reason', 'today', 'average')} for r in reports]})
 
     return router

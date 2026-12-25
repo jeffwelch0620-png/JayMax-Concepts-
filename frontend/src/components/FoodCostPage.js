@@ -21,7 +21,9 @@ export function gaps(w) {
   const m = w.missing;
   return [...m.deliveries.map(d => `${d.name} usually delivers on ${d.usual} days or more. ${d.days ? `Invoices for ${d.days} are in.` : "No invoices are in."}`),
     ...(m.sales_days.length === 7 ? ["No Toast sales are in for this week."] : m.sales_days.length ? [`No Toast sales for ${and(m.sales_days.map(dayText))}.`] : m.no_sales ? ["Toast shows no sales for this week."] : []),
-    ...m.unread.map(d => `${d.name} invoice ${d.number} has a line with no amount.`), ...m.twice.map(d => `${d.name} invoice ${d.number} is in both stores. Only one of them bought it.`)];
+    ...m.unread.map(d => `${d.name} invoice ${d.number} has a line with no amount.`), 
+    ...m.short.map(d => `${d.name} invoice ${d.number} says ${dollars(Math.abs(Number(d.difference)))} ${Number(d.difference) > 0 ? "more" : "less"} than its lines add up to. ${Number(d.difference) > 0 ? "A line may be missing." : "Check its lines."}`),
+    ...m.twice.map(d => `${d.name} invoice ${d.number} was brought in twice. Put it on the record at the store that bought it, and the other one stops counting.`)];
 }
 function notes(w) {
   const k = w.notes;

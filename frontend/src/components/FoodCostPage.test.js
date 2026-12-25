@@ -5,7 +5,7 @@ import { FoodCostPage } from "./FoodCostPage";
 jest.mock("../lib/api", () => jest.createMockFromModule("../lib/api"));
 
 // Every invoice, price and sale here is invented.
-const none = { sales_days: [], no_sales: false, deliveries: [], unread: [], twice: [] }, quiet = { held: [], review_days: [], elsewhere: [] };
+const none = { sales_days: [], no_sales: false, deliveries: [], unread: [], short: [], twice: [] }, quiet = { held: [], review_days: [], elsewhere: [] };
 const week = (week_start, week_end, more = {}) => ({ week_start, week_end, state: "complete", sales: "10000", food: "3000", drinks: "200", supplies: "300", fees: "0", moved: "0", bought: "3500", food_percent: "30.0", bought_percent: "35.0", invoices: 4, ...more, missing: { ...none, ...more.missing }, notes: { ...quiet, ...more.notes } });
 const late = { state: "incomplete", food: "900", bought: "900", food_percent: null, bought_percent: null };
 const report = more => ({ store_id: "berts", available: true, today: "2026-11-25", undated: 0,
@@ -33,8 +33,8 @@ test("a week with a delivery missing has no percent, says what is missing and le
 });
 test("this week is still going, so it has dollars and no percent", async () => { await show(); const now = row("2026-11-23"); expect(now).toContain("Still going"); expect(now).toContain("$900 of food so far"); expect(now).not.toMatch(/\d%/); expect(now).not.toContain("missing"); });
 test("every other reason for no percent is said in words", async () => {
-  api.foodCost.mockResolvedValue(report({ undated: 1, weeks: [week("2026-11-02", "2026-11-08", { ...late, missing: { sales_days: ["2026-11-07", "2026-11-08"], no_sales: true, unread: [{ name: "PFG", number: "S-1" }], twice: [{ name: "US Foods", number: "S-2" }] } })] })); await show(); const t = p.text();
-  expect(t).toContain("No Toast sales for Saturday, Nov 7 and Sunday, Nov 8."); expect(t).toContain("PFG invoice S-1 has a line with no amount."); expect(t).toContain("US Foods invoice S-2 is in both stores. Only one of them bought it."); expect(t).toContain("1 invoice has no date, so it isn't in any week.");
+  api.foodCost.mockResolvedValue(report({ undated: 1, weeks: [week("2026-11-02", "2026-11-08", { ...late, missing: { sales_days: ["2026-11-07", "2026-11-08"], no_sales: true, unread: [{ name: "PFG", number: "S-1" }], short: [{ name: "PFG", number: "S-4", difference: "600.00" }], twice: [{ name: "US Foods", number: "S-2" }] } })] })); await show(); const t = p.text();
+  expect(t).toContain("No Toast sales for Saturday, Nov 7 and Sunday, Nov 8."); expect(t).toContain("PFG invoice S-1 has a line with no amount."); expect(t).toContain("PFG invoice S-4 says $600.00 more than its lines add up to. A line may be missing."); expect(t).toContain("US Foods invoice S-2 was brought in twice. Put it on the record at the store that bought it"); expect(t).toContain("1 invoice has no date, so it isn't in any week.");
 });
 test("what a manager should know about a week that still counts is under it", async () => {
   api.foodCost.mockResolvedValue(report({ weeks: [week("2026-11-02", "2026-11-08", { fees: "41.5", moved: "-25", notes: { held: [{ name: "PFG", number: "S-3", difference: "-3.00" }], review_days: ["2026-11-03"], elsewhere: [{ name: "SAMPLE KITCHEN", food: "80" }] } })] })); await show(); const t = p.text();

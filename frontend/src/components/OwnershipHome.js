@@ -31,11 +31,14 @@ function nightText(flows) {
   return [["Counted", ...say].join(", "), !!say.length];
 }
 
-// Four whole weeks of food bought against sales. A store the food cost page doesn't cover has no line.
+// Four whole weeks of food bought against sales, and which week they end on: weeks left out for a missing invoice would
+// otherwise pass for current. A store the food cost page doesn't cover has no line.
+const weeks = n => `${n} ${n === 1 ? "week" : "weeks"}`;
 function FoodCostLine({ food, store }) {
-  const mine = food.data?.stores?.find(x => x.store_id === canonicalStoreId(store.id)), a = mine?.average;
+  const mine = food.data?.stores?.find(x => x.store_id === canonicalStoreId(store.id)), a = mine?.average, down = !!food.error || mine?.reason === "link";
   if (food.data && !mine) return null;
-  return <Line label="Food cost, last 4 whole weeks" warn={!!food.error || mine?.reason === "link"}>{food.error || mine?.reason === "link" ? "Couldn't read" : !food.data ? "Loading…" : !mine.available ? "Not available" : !a ? "No whole week in yet" : a.weeks < 4 ? `${a.food_percent}%, only ${a.weeks} in` : `${a.food_percent}%`}</Line>;
+  const said = a && [`${a.food_percent}%`, a.weeks < 4 && `only ${weeks(a.weeks)} in`, `to ${new Date(`${a.end}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" })}`, a.skipped > 0 && `${weeks(a.skipped)} left out`].filter(Boolean).join(", ");
+  return <Line label="Food cost, last 4 whole weeks" warn={down || a?.weeks < 4 || a?.skipped > 0}>{down ? "Couldn't read" : !food.data ? "Loading…" : !mine.available ? "Not available" : said || "No whole week in yet"}</Line>;
 }
 
 function StoreCard({ store, day, round, analytics, summary, food, onOpen }) {
