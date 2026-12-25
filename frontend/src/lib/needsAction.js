@@ -4,7 +4,7 @@ import { prepTrackLabel } from "./prepTracks";
 import { decimalText, overviewDecimal } from "./overviewDecimal";
 
 // What a manager has to deal with today, from the reads the Managers page already makes: Bulk to check in,
-// items the closer couldn't count, numbers that look wrong, a Bulk request older than its count, a part of the count nobody saved, Bulk nobody sent for, prep with no list
+// items the closer couldn't count, numbers that look wrong, a part of the count nobody saved, Bulk nobody sent for, prep with no list
 // or with a problem, cook reports to accept, and prep that came up short.
 export const REASON_TEXT = { not_found: "couldn't be found", not_reached: "couldn't be reached", not_carried: "marked as not carried here", no_container: "couldn't be counted because its container isn't set up in the app" };
 export const partName = track => prepTrackLabel(track).replace(/ Prep$/, "");
@@ -49,10 +49,6 @@ export function needsAction({ night, supply, progress = {} }) {
     if (n) items.push({ id: `odd_number:${f.track}`, kind: "odd_number", title: n === 1 ? `Check last night's number for ${odd[0].name}` : `Check last night's numbers for ${n} ${whole ? "" : `${partName(f.track)} `}items`,
       detail: `${odd.map(checkText).join(" ")} Have someone look before prep. An owner can correct the count in More setup.${asked ? ` Your Bulk request already went to ${storeName(live.maker_store_id)} with ${n === 1 ? "this number" : asked === n ? "these numbers" : `${asked} of these numbers`}. If ${asked === 1 && n === 1 ? "it's" : "one is"} wrong, cancel that request and send it again after the count is corrected.` : ""}`, action: { type: "prep", track: f.track, sub: "count" } });
   }
-  // The count was corrected or added to after its request went out.
-  const newest = (night?.flows || []).find(f => f.track === "bulk")?.count?.event_id;
-  if (live && newest && live.count_event_id && live.count_event_id !== newest) items.push({ id: "request_old", kind: "request_old", title: "The Bulk count changed after your request was sent",
-    detail: `${storeName(live.maker_store_id)} still has the amounts from before. To send the new ones, cancel the request and send it again.`, action: { type: "prep", track: "bulk" } });
   for (const f of night?.flows || []) if (f.status === "missing" && f.items_in_scope !== 0)
     items.push({ id: `flow_missing:${f.track}`, kind: "flow_missing", title: `${partName(f.track)} wasn't counted last night`, detail: "Today's prep for it can't be worked out from last night.", action: { type: "prep", track: f.track, sub: "count" } });
   const known = new Set((night?.flows || []).flatMap(f => (f.count?.not_counted || []).map(m => m.name))), uncounted = t => (night?.flows || []).some(f => f.track === t && f.status === "missing" && f.items_in_scope !== 0);
