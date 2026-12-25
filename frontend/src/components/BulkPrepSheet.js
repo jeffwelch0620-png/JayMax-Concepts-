@@ -38,6 +38,10 @@ const tooLong = "These comments are too long to save with one record (2,000 char
 export const batchesText = v => `${v} batch${Number(v) === 1 ? "" : "es"}`;
 // Steaks and chops are the exception: counted, cut and entered as pieces.
 export const pieces = l => isPieceItem(STORE_CODES[l.store_id], l.name);
+// The number to make, in what the line is entered in: whole batches, or for steaks and chops the pieces needed. The
+// server's batches for a steak are what it is cut from (a need of 50 chops at 45 a batch is 2), never how many to make.
+export const planOf = l => l.batches == null ? null : !pieces(l) ? Number(l.batches)
+  : l.need_base_quantity == null || !(Number(l.factor) > 0) ? null : Math.ceil(Number((Number(l.need_base_quantity) / Number(l.factor)).toFixed(6)));
 export const madeText = (l, v) => pieces(l) ? `${v} ${l.source_unit}` : batchesText(v);
 const STATUS = { requested: "Request received: sign off what you made", sent: "Signed off; waiting for them to accept", accepted: "Accepted" };
 
@@ -116,7 +120,7 @@ function Line({ l, made, onMade, comment, onComment, extra, disabled, done }) {
         <Amount label="Made, not received" name={l.name} text={inBatches(l.incoming_batches)} volume={shown(null, l.incoming_base_quantity, l)} />
         <Amount label="Need" name={l.name} text={inBatches(l.need_batches)} volume={shown(l.need_quantity, l.need_base_quantity, l)} strong />
       </>}
-      <Field label="Batches to make"><p className="text-2xl font-bold" aria-label={`Batches ${l.name}`}>{l.batches != null ? plain(l.batches) : "—"}</p>
+      <Field label={pieces(l) ? `To make (${l.source_unit})` : "Batches to make"}><p className="text-2xl font-bold" aria-label={`Batches ${l.name}`}>{planOf(l) ?? "—"}</p>
         {l.batches != null && <p className="text-xs text-slate-400">1 batch = {shown(l.batch_yield, l.batch_base_yield, l)}</p>}</Field>
       <Field label={pieces(l) ? `Made (${l.source_unit})` : "Batches made"}><input aria-label={`Made ${l.name} for ${storeName(l.store_id)}`} inputMode="decimal" className={`${tabletInput} w-28 text-2xl`}
         value={made} disabled={disabled || (pieces(l) ? !l.source_unit : l.batch_base_yield == null)} onChange={e => /^\d*\.?\d*$/.test(e.target.value) && onMade(e.target.value)} /></Field>
@@ -265,14 +269,14 @@ export function PrintablePrepSheet({ data }) {
   return <div className="count-print-sheet hidden print:block" aria-hidden="true">
     <div className="cps-title">{storeName(data.store_id).toUpperCase()} | BULK PREP SHEET</div>
     <div className="cps-info"><span><b>Run</b> {data.run_date} ({bulkDayGroupLabel(data.run_date)})</span><span><b>Made by</b> ____________________</span></div>
-    <p className="cps-how">Amounts are in batches of the recipe; steaks and chops in pieces. Need = par − on hand (last night's Bulk count) − made, not received, rounded up to whole batches to make. Write how many batches were actually made, then enter them in the app.</p>
-    <table className="cps-table"><thead><tr><th>Item</th><th>Store</th><th>Par</th><th>On hand</th><th>Need</th><th>Batches</th><th>Made</th><th>Comment</th></tr></thead>
+    <p className="cps-how">Amounts are in batches of the recipe; steaks and chops in pieces. Need = par − on hand (last night's Bulk count) − made, not received, rounded up to whole batches to make (whole pieces for steaks and chops). Write how many were actually made, then enter them in the app.</p>
+    <table className="cps-table"><thead><tr><th>Item</th><th>Store</th><th>Par</th><th>On hand</th><th>Need</th><th>To make</th><th>Made</th><th>Comment</th></tr></thead>
       <tbody>{data.sections.flatMap(s => [<tr key={`h:${s.store_id}`} className="cps-section"><td colSpan={8}>{storeName(s.store_id).toUpperCase()} BULK</td></tr>,
         ...(s.not_counted || []).map(x => <tr key={`check:${s.store_id}:${x.product_id}`}><td colSpan={8}><b>{checkFirst(x)}</b></td></tr>),
         ...s.lines.map(l => <tr key={`${s.store_id}:${l.product_id}`}><td><b>{l.name}</b>{l.not_counted_reason ? <><br /><small>{l.issue}</small></> : null}</td><td>{storeName(l.store_id)}</td>
           {pieces(l) ? <><td>{l.par != null ? `${plain(l.par)} ${l.source_unit}` : "—"}</td><td>{shown(l.on_hand_quantity, l.on_hand_base_quantity, l)}</td>
           <td>{shown(l.need_quantity, l.need_base_quantity, l)}</td></> : <><td>{inBatches(l.par_batches) ?? "—"}</td><td>{onHandText(l) ?? "—"}</td>
-          <td>{inBatches(l.need_batches) ?? "—"}</td></>}<td className="cps-center">{l.batches != null ? plain(l.batches) : "—"}</td><td>_______ <small>{pieces(l) ? l.source_unit : "batches"}</small></td><td className="cps-comment"></td></tr>)])}</tbody></table>
+          <td>{inBatches(l.need_batches) ?? "—"}</td></>}<td className="cps-center">{planOf(l) ?? "—"}</td><td>_______ <small>{pieces(l) ? l.source_unit : "batches"}</small></td><td className="cps-comment"></td></tr>)])}</tbody></table>
     <p className="cps-how"><b>Run note</b> (staffing, equipment, deliveries)</p>
     <div className="cps-lines"><div /><div /></div>
     <p className="cps-foot">Paper backup for the app's Bulk prep sheet.</p>
