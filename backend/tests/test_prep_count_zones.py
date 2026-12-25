@@ -59,6 +59,9 @@ class ZoneModelTests(unittest.TestCase):
         keep = lambda zones: checks.kept([], [line], {'p': 'Invented sauce'}, {'checks': [asked]}, zones)
         self.assertEqual((keep(None), keep({'p': None}), keep({'p': [dict(zone_code='line', source_unit='bucket')]})), ([asked],) * 3)
         self.assertEqual(keep({'p': [dict(zone_code='line', source_unit='quarter pan')]}), [])
+        # Every place in the line's own container: the places don't say it.
+        same = lambda unit: checks.places([{'product': {'product_id': 'p'}, 'profile': {'source_unit': unit}, 'zones': [{'zone_code': 'line', 'quantity': Decimal(1)}]}])
+        self.assertEqual((keep(same('bucket')), keep(same('pan')), checks.places([{'product': {'product_id': 'p'}, 'profile': {'source_unit': 'pan'}, 'zones': None}])), ([asked], [], {'p': []}))
         self.assertEqual([c.get('later') for c in checks.shown([asked], [{'product_id': 'p'}]) + checks.shown([asked], None)], [True, None])
 
     def test_an_item_is_counted_or_marked_not_counted_once(self):

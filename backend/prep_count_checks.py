@@ -73,6 +73,11 @@ def kept(answers, lines, names, before=None, zones=None):
     return [out[k] for k in sorted(out)]
 
 
+def places(resolved):
+    """Each item's places with the container each was counted in: the line's own when every place has the same one."""
+    return {str(x['product']['product_id']): [{'zone_code': z['zone_code'], 'source_unit': z.get('source_unit') or x['profile']['source_unit']} for z in x['zones'] or []] for x in resolved}
+
+
 def plain(value):
     """An exact amount as text, without trailing zeros."""
     text = format(Decimal(value), 'f')

@@ -324,7 +324,7 @@ async def preview(conn, store, purpose, body=None, old_id=None, change=None, con
             for n, x in enumerate(sorted(resolved, key=lambda x: str(x['product']['product_id'])), 1):
                 p['lines'].append(saved_line(n, x))
             checks = count_checks.kept(body.answers, p['lines'], {str(x['product']['product_id']): x['product']['name'] for x in resolved}, old and old['review_snapshot'],
-                                       {str(x['product']['product_id']): x['zones'] for x in resolved})
+                                       count_checks.places(resolved))
             if checks: p['checks'] = checks
             p['definitions'] = [{k: v for k, v in x.items() if k != 'zones'} for x in resolved]
             # Kept beside the lines: a database trigger compares the lines to the saved count exactly.
