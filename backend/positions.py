@@ -48,6 +48,7 @@ PERMISSIONS = {
     'bulk_fulfill': {'OWN', 'OPS', 'BPM'},               # sign off what the Bulk kitchen made and holds
     'bulk_request': {'OWN', 'OPS', 'GM', 'KM'},          # send and accept a store's Bulk requests
     'issue_pins': {'OWN', 'OPS'},                        # an employee's first PIN and any reset (Jeff 2026-10-31)
+    'edit_staff_list': {'OWN', 'OPS'},                   # add, change or remove someone on a store's staff list; the Staff page already worked this way
     'unlock_pins': {'OWN', 'OPS', 'GM', 'KM', 'FOHM', 'BPM'},  # unlock after 5 wrong PINs
     'create_orders': {'OWN', 'OPS', 'GM', 'KM', 'FOHM'},  # create, edit, submit and send supplier orders (Jeff 2026-11-01)
     'approve_orders': {'OWN', 'OPS', 'GM'},              # approve or reject someone else's order (P4, Jeff 2026-11-01)
@@ -76,6 +77,7 @@ DENIED = {
     'bulk_fulfill': 'Only the Prep Manager, the Operations & Integration Lead or an owner signs off Bulk prep made',
     'bulk_request': "Only the store's Kitchen Manager or General Manager, the Operations & Integration Lead or an owner sends or accepts Bulk requests",
     'issue_pins': 'Only an owner or the Operations & Integration Lead issues staff PINs',
+    'edit_staff_list': 'Only an owner or the Operations & Integration Lead changes the staff list',
     'unlock_pins': 'Unlocking staff sign-in needs a manager or above',
     'create_orders': 'Creating or submitting supplier orders needs a Kitchen Manager, FOH Manager, General Manager or above',
     'approve_orders': "Approving an order needs the General Manager, the Operations & Integration Lead or an owner",
