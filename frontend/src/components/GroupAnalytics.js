@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import * as api from "../lib/api";
 import { RESTAURANTS } from "../lib/calc";
 import { cardCls, SectionLabel } from "./common";
+import { noSalesReason, salesLinkDown } from "../lib/noSales";
 
 // M6 dashboard tiles (Jeff 2026-11-13): the owner's Group Overview shows each store's last 7 full days
 // from the same figures as its Analytics tab. Read-only; nothing here changes food or stock records.
@@ -37,7 +38,8 @@ function Row({ label, children, warn, testId }) {
 function StoreTile({ s, onOpen }) {
   const store = RESTAURANTS.find(r => r.id === RID[s.store_id]);
   const sales = s.sales, prep = s.prep_vs_sales, gap = prep.largest_gap;
-  const [fresh, late] = sales.available ? toast(sales) : ["Not set up", false];
+  const noPrep = salesLinkDown(prep) ? "Couldn't read" : noSalesReason(prep) ? "Not linked" : "Not set up";
+  const [fresh, late] = sales.available ? toast(sales) : [salesLinkDown(sales) ? "Couldn't read" : noSalesReason(sales) ? "Not linked" : "Not set up", salesLinkDown(sales)];
   return (
     <div className={`${cardCls} p-4`} data-testid={`group-store-${s.store_id}`}>
       <div className="flex justify-between items-baseline mb-2">
@@ -48,14 +50,14 @@ function StoreTile({ s, onOpen }) {
         <div className="text-2xl font-bold text-slate-100" data-testid={`group-sales-${s.store_id}`}>{money(sales.net_sales)}</div>
         <div className="text-xs text-slate-500 mb-2">{change(sales)}</div>
         <Row label="Orders · average check">{num(sales.orders)} · {sales.average_check === null ? "–" : `$${Number(sales.average_check).toFixed(2)}`}</Row>
-      </> : <div className="text-sm text-slate-500 mb-2">Sales are not set up for this store yet.</div>}
+      </> : <div className="text-sm text-slate-500 mb-2">{noSalesReason(sales) || "Sales are not set up for this store yet."}</div>}
       <Row label="Toast" warn={late} testId={`group-toast-${s.store_id}`}>{fresh}</Row>
       <Row label="Waste">{s.waste.available ? `${plural(s.waste.entries, "record")} on ${plural(s.waste.items, "item")}` : "Not set up"}</Row>
       <Row label="Sales with portions" warn={prep.available && prep.missing_count > 0}>
-        {prep.available ? `${prep.covered_percent === null ? "–" : `${prep.covered_percent}%`} · ${plural(prep.missing_count, "menu item")} missing` : "Not set up"}
+        {prep.available ? `${prep.covered_percent === null ? "–" : `${prep.covered_percent}%`} · ${plural(prep.missing_count, "menu item")} missing` : noPrep}
       </Row>
       <Row label="Largest prep gap" testId={`group-gap-${s.store_id}`}>
-        {!prep.available ? "Not set up" : gap
+        {!prep.available ? noPrep : gap
           ? `${gap.name} ${Number(gap.gap) > 0 ? "+" : ""}${num(gap.gap)} ${gap.unit}${gap.gap_percent === null ? "" : ` (${gap.gap_percent > 0 ? "+" : ""}${gap.gap_percent}%)`}`
           : "None to show"}
       </Row>

@@ -3,6 +3,7 @@ import * as api from "../lib/api";
 import { bulkDayGroupLabel } from "../lib/prepTracks";
 import { todayISO } from "../lib/calc";
 import { storeMark } from "../theme/storeMark";
+import { SalesForecast } from "./BulkForecast";
 import { CountMissed } from "./CountMissed";
 import { ManifestButton, hasManifest, nextRunDate, storeName } from "./BulkSupply";
 import { PrintablePrepSheet, batchesText, clean, decimal, detail, dropSave, inBatches, madeText, onHandText, pendingSave, pieces, plain, prepareOwnMade, refused, shown, signOffBody } from "./BulkPrepSheet";
@@ -66,7 +67,7 @@ export function mathText(l) {
   if (l.need_base_quantity == null) return null;
   const p = pieces(l), par = p ? `${plain(l.par)} ${l.source_unit}` : inBatches(l.par_batches), hand = p ? shown(l.on_hand_quantity, l.on_hand_base_quantity, l) : onHandText(l);
   const way = p ? shown(null, l.incoming_base_quantity, l) : inBatches(l.incoming_batches), need = p ? shown(l.need_quantity, l.need_base_quantity, l) : inBatches(l.need_batches);
-  return `Par ${par ?? "not set"} − on hand ${hand ?? "not counted"} − on the way ${way ?? "0"} = need ${need ?? "unknown"}${!p && planOf(l) !== Number(l.need_batches) ? `, rounded up to ${batchesText(plain(l.batches))}` : ""}.`;
+  return `Par ${par ?? "not set"} − on hand ${hand ?? "not counted"}${Number(l.incoming_base_quantity) > 0 ? ` − made, not received ${way}` : ""} = need ${need ?? "unknown"}${!p && planOf(l) !== Number(l.need_batches) ? `, rounded up to ${batchesText(plain(l.batches))}` : ""}.`;
 }
 
 // saved: what is already recorded for this line, so only the rest is left to make. zero: 0 can be saved for this
@@ -279,6 +280,7 @@ function Sheet({ rid, day, data, progress, onSent, onMoved, onSaved, onBusy, onC
     {share?.issue && <p role="alert" className="rounded-xl bg-jm-warn-soft text-jm-warn font-semibold p-3">{owner}: {share.issue}</p>}
     {share && !request && !share.issue && <p role="alert" className="rounded-xl bg-jm-warn-soft text-jm-warn font-semibold p-3">{owner} hasn't sent its Bulk request for this run yet, so {owner} numbers come from last night's count. {owner} has to send it (Bulk page, Send the count) before these lines can be saved.</p>}
     {(share?.not_counted || []).map(x => <p key={x.product_id} role="status" className="rounded-xl bg-jm-warn-soft text-jm-warn font-semibold p-3">Check before prep: {x.name} for {owner}. Last night's closer {MISSING[x.reason] || "couldn't count it"}, so no amount was asked for.</p>)}
+    {data.sections.map(s => <SalesForecast key={s.store_id} section={s} />)}
     <nav className="grid gap-2 grid-cols-3" aria-label="Whose Bulk">{tabs.map(([k, t, all]) => <button type="button" key={k} aria-current={tab === k} onClick={() => setTab(k)} className={`min-h-[60px] rounded-xl px-3 py-2 text-left border-2 ${tab === k ? "border-jm-accent bg-jm-accent-soft" : "border-jm-line bg-jm-surface"}`}>
       <b className="block text-base text-jm-ink-strong">{t}</b><small className="text-sm text-jm-ink-2">{all.filter(done).length} of {all.length} done</small></button>)}</nav>
     <div className="flex flex-wrap justify-between items-center gap-3"><h4 className="font-display text-2xl font-bold text-jm-ink-strong">{todo.length ? `${todo.length} left to make` : lines.length ? "All done" : "Nothing on this run"}</h4>

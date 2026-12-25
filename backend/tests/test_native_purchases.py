@@ -24,7 +24,7 @@ from fastapi import FastAPI, HTTPException
 
 import db_pg
 import purchase_api as purchases
-from purchase_parser import FIELD_MAP, parse_csv, typed, document_totals
+from purchase_parser import FIELD_MAP, parse_csv, typed, document_totals, store_cost_explanation
 
 def sample(vendor='PFG', number='TEST-001', amounts=('40.00',), overrides=None, extra=False):
     specs = [s for s in FIELD_MAP if s['vendor'] == vendor]
@@ -62,6 +62,35 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(result['status'],'balanced');self.assertEqual(result['lineTotal'],header['total_source'])
         header['total_source']=amount
         self.assertEqual(document_totals(header,[{'extended_amount_source':amount},{'extended_amount_source':Decimal('.01')}])['difference'],Decimal('-.01'))
+    def test_us_foods_charge_not_on_lines_is_a_separate_store_cost(self):
+        def usf(stated, *amounts):
+            header={'net_after_adjustment_source':Decimal(stated),'net_before_adjustment_source':Decimal(stated),
+                    'delivery_adjustment_source':Decimal(0)}
+            return document_totals(header,[{'extended_amount_source':Decimal(a)} for a in amounts])
+        result=usf('412.00','300.00','100.00')
+        self.assertEqual((result['status'],result['storeCost'],result['expectedTotal'],result['difference']),
+                         ('balanced',Decimal('12.00'),Decimal('412.00'),Decimal('0.00')))
+        self.assertEqual(result['lineTotal'],Decimal('400.00'))
+        self.assertEqual(store_cost_explanation(result),{'unlistedStoreCost':'12.00','storeCostPolicy':'unlisted-charges-separate-store-cost-v1'})
+        self.assertEqual(usf('550.00','500.00')['storeCost'],Decimal('50.00'))
+        self.assertEqual(usf('44.00','40.00')['storeCost'],Decimal('4.00'))
+        # Over $50, over 10% of the lines, below the lines, or a credit: held, nothing booked.
+        for stated,amount in (('650.01','600.00'),('44.01','40.00'),('38.00','40.00'),('-3.00','-5.00')):
+            held=usf(stated,amount)
+            self.assertEqual(held['status'],'held',stated);self.assertNotIn('storeCost',held)
+            self.assertEqual(store_cost_explanation(held),{})
+        self.assertIn('Charges not on the lines are over the separate store cost limit',usf('650.01','600.00')['errors'])
+        # A balanced invoice books no store cost, and an adjustment still holds.
+        self.assertNotIn('storeCost',usf('40.00','40.00'))
+        adjusted=document_totals({'net_after_adjustment_source':Decimal('42'),'net_before_adjustment_source':Decimal('40'),
+                                  'delivery_adjustment_source':Decimal('2')},[{'extended_amount_source':Decimal('40')}])
+        self.assertEqual(adjusted['status'],'held');self.assertNotIn('storeCost',adjusted)
+
+    def test_supplier_total_fields_never_book_a_store_cost(self):
+        header={'total_source':Decimal('45'),'fees_source':Decimal('1'),'tax_source':Decimal('2'),'discount_source':Decimal(0)}
+        result=document_totals(header,[{'extended_amount_source':Decimal('40')}])
+        self.assertEqual(result['status'],'held');self.assertNotIn('storeCost',result)
+
     def test_complete_field_contract_and_duplicate_streets(self):
         self.assertEqual(len(FIELD_MAP), 97)
         for vendor in ('PFG', 'US Foods'):
@@ -90,6 +119,35 @@ class ParserTests(unittest.TestCase):
         self.assertIsNone(typed('', 'numeric'))
         for value in ('NaN', 'Infinity', '1e5', '1,2', '12abc'):
             with self.assertRaises(ValueError): typed(value, 'numeric')
+
+    def test_catch_weight_pounds_keep_their_number(self):
+        self.assertEqual(typed('12.34/lb', 'weight'), Decimal('12.34'))
+        self.assertEqual(typed('5 / LBS', 'weight'), Decimal('5'))
+        self.assertEqual(typed('7.50', 'weight'), Decimal('7.50'))
+        self.assertIsNone(typed('', 'weight'))
+        for value in ('/lb', '12/kg', 'lb', '1e5/lb'):
+            with self.assertRaises(ValueError): typed(value, 'weight')
+        source, _, rows = sample('PFG', overrides={'weight_source': '12.34/lb'})
+        doc = parse_csv(source)['documents'][0]
+        self.assertFalse(doc['errors'])
+        self.assertEqual(doc['lines'][0]['fields']['weight_source'], Decimal('12.34'))
+        self.assertIn('12.34/lb', rows[0])
+
+    def test_slash_year_first_dates(self):
+        self.assertEqual(str(typed('2026/10/02', 'date')), '2026-10-02')
+        with self.assertRaises(ValueError): typed('2026/13/02', 'date')
+        source, _, _ = sample('US Foods', overrides={'credit_memo_date': '2026/10/02'})
+        doc = parse_csv(source)['documents'][0]
+        self.assertFalse(doc['errors'])
+        self.assertEqual(str(doc['header']['credit_memo_date']), '2026-10-02')
+
+    def test_will_call_invoice_is_an_invoice(self):
+        source, _, _ = sample('US Foods', overrides={'document_type_raw': 'FWC_INV'})
+        parsed = parse_csv(source)
+        self.assertFalse(parsed['errors'])
+        self.assertEqual(parsed['documents'][0]['identity'][3], 'invoice')
+        unknown, _, _ = sample('US Foods', overrides={'document_type_raw': 'FWC_OTHER'})
+        self.assertFalse(parse_csv(unknown)['documents'])
 
 
 @unittest.skipUnless(os.getenv('NATIVE_PURCHASE_TEST_DSN'), 'Disposable PG DSN required')

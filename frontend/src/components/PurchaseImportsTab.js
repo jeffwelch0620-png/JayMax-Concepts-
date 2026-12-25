@@ -124,7 +124,7 @@ export function PurchaseDocumentReview({ document, items, history, onPost, onChe
   return <section className={`${cardCls} p-4 space-y-4`} aria-label={`Invoice ${header.document_number}`}>
     <h3 className="text-lg font-semibold">{header.vendor_id} · {header.document_number} · {corrected ? "original purchase saved; since corrected" : document.status.replaceAll("_", " ")}</h3>
     <p className="text-sm text-slate-400">Supplier date: {header.invoice_date || "Missing"} · Line total: {document.totals.lineTotal ?? "Missing"} · Supplier total: {document.totals.statedTotal ?? "Missing"} {header.confirmed_currency}</p>
-    <p className="text-sm">Fees: {header.fees_source ?? "Not separately stated"} · Tax: {header.tax_source ?? "Not separately stated"} · Unexplained difference: {document.totals.difference ?? "Unknown"}</p>
+    <p className="text-sm">Fees: {header.fees_source ?? "Not separately stated"} · Tax: {header.tax_source ?? "Not separately stated"}{document.totals.storeCost != null && ` · Separate store cost: ${document.totals.storeCost}`} · Unexplained difference: {document.totals.difference ?? "Unknown"}</p>
     {!corrected && !!document.errors.length && <div role="alert" className="text-amber-300">Held for review: {document.errors.join("; ")}</div>}
     {corrected && <p role="status">Your original purchase was saved and has since been corrected. Review the current saved purchase and correction history.</p>}
     {recovery?.kind === "other_request" && <p role="alert">This invoice was posted by a different request or version. Your frozen review is retained. Compare it with the saved purchase and correction history before making changes.</p>}

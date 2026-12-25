@@ -54,7 +54,7 @@ test("one page lists both stores' Bulk for the run with par, on hand, need and b
   expect(mine.textContent).toContain("2 bucket"); expect(mine.textContent).toContain("0.5 batches · 0.5 bucket");
   expect(theirs.querySelector('[aria-label="Need Mac sauce"]').textContent).toBe("2 batches");
   expect(theirs.querySelector('[aria-label="On hand Mac sauce"]').textContent).toBe("1 batch");
-  expect(theirs.querySelector('[aria-label="On the way Mac sauce"]').textContent).toBe("0 batches");
+  expect(theirs.querySelector('[aria-label="Made, not received Mac sauce"]').textContent).toBe("0 batches");
   expect(container.querySelector(".count-print-sheet").textContent).toContain("Made");
 });
 

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as api from "../lib/api";
 import { prepTrackLabel } from "../lib/prepTracks";
 import { cardCls, inpCls, btnAcc, btnGhost, EmptyState, Field, Pill } from "./common";
+import { noSalesReason } from "../lib/noSales";
 
 // M6 menu portions (Jeff 2026-11-13): which prep items one sold Toast item or modifier uses, and how much,
 // in the prep item's own unit. Owners and the Ops Lead set them; the General Manager sees them.
@@ -111,7 +112,7 @@ export function MenuPortions({ rid, onChanged }) {
     && (!search.trim() || s.name.toLowerCase().includes(search.trim().toLowerCase()))), [data, filter, kind, search]);
   if (error) return <p role="alert" className="text-sm text-jm-bad">{error}</p>;
   if (!data) return <EmptyState text="Loading menu portions…" />;
-  if (!data.available) return <p className="text-sm text-slate-500">{data.reason === "toast" ? "Toast sales are not available to this server yet." : "Menu portions are not set up at this store yet."}</p>;
+  if (!data.available) return <p className="text-sm text-slate-500">{noSalesReason(data) ? noSalesReason(data) : data.reason === "toast" ? "Toast sales are not available to this server yet." : "Menu portions are not set up at this store yet."}</p>;
   const names = Object.fromEntries(data.products.map(p => [p.product_id, p]));
   const items = data.sold.filter(s => s.kind === "item");
   const counts = k => items.filter(s => s.status === k).length;

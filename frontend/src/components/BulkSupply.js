@@ -5,6 +5,8 @@ import { RESTAURANTS, todayISO } from "../lib/calc";
 import { bulkDayGroup, bulkDayGroupLabel } from "../lib/prepTracks";
 import { checkFirst } from "../lib/notCounted";
 import { BulkQuickCount } from "./BulkQuickCount";
+import { CountNotes } from "./MadeNotReceived";
+import { Receive } from "./ManagerToday";
 
 // M3 Bulk supply (Jeff 2026-10-29): Bert's Bulk is made at Rudd's from Bert's own goods.
 // Bert's sends its Bulk count as a request (par minus on hand); Rudd's makes it in the Tuesday
@@ -41,7 +43,7 @@ function useSubmit(onDone) {
   return { submit, busy, error, setError, label, pending: () => !!attempt.current, reset: () => { attempt.current = null; } };
 }
 
-export function RequestForm({ rid, maker, onSent }) {
+export function RequestForm({ rid, maker, onSent, placed = false }) {
   const [runDate, setRunDate] = useState(() => nextRunDate()), [note, setNote] = useState("");
   const group = bulkDayGroup(runDate); // the par group follows the run day, as the server sets it
   const [counts, setCounts] = useState(null), [review, setReview] = useState(null), [checked, setChecked] = useState(false);
@@ -63,7 +65,7 @@ export function RequestForm({ rid, maker, onSent }) {
   const lines = review?.result?.review?.lines || [], missed = review?.result?.review?.not_counted || [];
   return <section className={`${cardCls} p-4 space-y-3`} aria-label="Send Bulk request">
     <h3 className="font-semibold">Send Bulk count to {storeName(maker)}</h3>
-    <p className="text-sm text-slate-400">Uses last night's prep count. Each item's request is its Bulk par minus what you counted. One par covers your Bulk wherever it is kept, so your count includes your Bulk held at {storeName(maker)} (the "Held at {storeName(maker)}" zone). Monday night count is for Tuesday's run; Thursday night count is for Friday's.</p>
+    <p className="text-sm text-slate-400">Uses last night's prep count. {placed ? `Each item's request is its Bulk par minus what you counted here and minus what is made, not received. One par covers your Bulk wherever it is; what is still at ${storeName(maker)} is taken off for you, so don't count it.` : `Each item's request is its Bulk par minus what you counted. One par covers your Bulk wherever it is kept, so your count includes your Bulk held at ${storeName(maker)} (the "Held at ${storeName(maker)}" zone).`} Monday night count is for Tuesday's run; Thursday night count is for Friday's.</p>
     <div className="grid md:grid-cols-3 gap-3">
       <Field label="Bulk run date"><input aria-label="Bulk run date" type="date" className={inpCls} value={runDate} onChange={e => setRunDate(e.target.value)} /></Field>
       <Field label="Par group"><p aria-label="Bulk par group">{bulkDayGroupLabel(runDate)}</p></Field>
@@ -72,9 +74,9 @@ export function RequestForm({ rid, maker, onSent }) {
     {counts && !latest && <p role="alert">No prep count from the night before {runDate}. Count Bulk items first.</p>}
     {s.error && <p role="alert">{s.error}</p>}
     {review ? <>
-      {missed.map(x => <p key={x.product_id} role="alert">{checkFirst(x)}</p>)}
-      <div className="overflow-auto"><table className="ops-table"><thead><tr><th>Item</th><th>Par</th><th>Counted</th><th>Request</th></tr></thead>
-        <tbody>{lines.map(l => <tr key={l.ordinal}><td>{l.name}</td><td>{l.target_par} {l.source_unit}</td><td>{amount(l.counted_base_quantity, l.base_unit)}</td><td><strong>{amount(l.requested_base_quantity, l.base_unit)}</strong></td></tr>)}</tbody></table></div>
+      <CountNotes found={review.result.review} className="" />{missed.map(x => <p key={x.product_id} role="alert">{checkFirst(x)}</p>)}
+      <div className="overflow-auto"><table className="ops-table"><thead><tr><th>Item</th><th>Par</th><th>Counted</th>{placed && <th>Made, not received</th>}<th>Request</th></tr></thead>
+        <tbody>{lines.map(l => <tr key={l.ordinal}><td>{l.name}</td><td>{l.target_par} {l.source_unit}</td><td>{amount(l.counted_base_quantity, l.base_unit)}</td>{placed && <td>{amount(l.not_received_base_quantity, l.base_unit)}</td>}<td><strong>{amount(l.requested_base_quantity, l.base_unit)}</strong></td></tr>)}</tbody></table></div>
       <label><input type="checkbox" aria-label="Review Bulk request" checked={checked} onChange={e => setChecked(e.target.checked)} /> I checked the items and amounts.</label>
       <button className={btnAcc} disabled={s.busy || !checked} onClick={() => s.submit(() => ({ request: review.body, expected_review_hash: review.result.reviewHash, reviewed: true }), (b, k) => api.sendBulkRequest(rid, b, k))}>{s.label("Retry the same request", "Send request")}</button>
     </> : <button className={btnAcc} disabled={!latest} onClick={preview}>Preview request</button>}
@@ -132,7 +134,7 @@ export function StepForm({ rid, request, action, onDone }) {
   const maker = storeName(request.maker_store_id), owner = storeName(request.store_id);
   return <div className="space-y-2" aria-label={sent ? "Accept Bulk delivery" : "Sign off Bulk made"}>
     <p className="text-sm">{sent ? "Enter what actually arrived. What is held at the Bulk kitchen still counts toward your par; anything less than requested stays open as a shortfall."
-      : `Enter what you made for ${owner}: what you are sending, what stays here held for ${owner} (still ${owner} stock, counted in ${owner} count), and the packaging (e.g. 3 × 4 qt deli). Enter 0 for anything not made.`}</p>
+      : `Enter what you made for ${owner}: what you are sending, what stays here for ${owner} (it is ${owner} stock, made and not received, and never part of your count), and the packaging (e.g. 3 × 4 qt deli). Enter 0 for anything not made.`}</p>
     {request.lines.map((l, i) => <div key={l.ordinal} className="grid md:grid-cols-4 gap-3 items-end">
       <Field label={`${l.name} (${l.base_unit})`}><input aria-label={`${sent ? "Accepted" : "Sent"} ${l.name}`} inputMode="decimal" className={inpCls} value={rows[i].base_quantity} onChange={e => edit(i, { base_quantity: e.target.value })} /></Field>
       {sent ? <p className="text-sm">Sent {amount(l.sent_base_quantity, l.base_unit)} · held at {maker} {amount(l.held_base_quantity, l.base_unit)} · {l.packaging || "no packaging"}</p>
@@ -177,7 +179,7 @@ export function ManifestButton({ rid, request }) {
   </span>;
 }
 
-export function RequestCard({ rid, store, request, onChange }) {
+export function RequestCard({ rid, store, request, held = null, onChange }) {
   const [open, setOpen] = useState(false);
   const making = request.maker_store_id === store, asking = request.store_id === store;
   const can = making && request.status === "requested" ? "fulfill" : asking && request.status === "sent" ? "accept" : null;
@@ -185,7 +187,7 @@ export function RequestCard({ rid, store, request, onChange }) {
     <p><strong>{request.kind === "spot" ? "Spot" : "Bulk run"} {request.run_date}</strong> · {making ? `for ${storeName(request.store_id)}` : `from ${storeName(request.maker_store_id)}`} · {STATUS[request.status]}{request.events.find(e => e.action === "fulfill") ? ` · ${request.events.find(e => e.action === "fulfill").handoff === "pickup" ? "pickup" : "delivery"}` : ""}</p>
     <div className="overflow-auto"><table className="ops-table"><thead><tr><th>Item</th><th>Requested</th><th>Sent</th><th>Held at {storeName(request.maker_store_id)}</th><th>Packaging</th><th>Accepted</th><th>Short</th></tr></thead>
       <tbody>{request.lines.map(l => <tr key={l.ordinal}><td>{l.name}</td><td>{amount(l.requested_base_quantity, l.base_unit)}</td><td>{amount(l.sent_base_quantity, l.base_unit)}</td><td>{amount(l.held_base_quantity, l.base_unit)}</td><td>{l.packaging || "—"}</td><td>{amount(l.accepted_base_quantity, l.base_unit)}</td><td>{l.shortfall_base_quantity != null && Number(l.shortfall_base_quantity) > 0 ? <strong>{amount(l.shortfall_base_quantity, l.base_unit)}</strong> : "—"}</td></tr>)}</tbody></table></div>
-    {can && (open ? <StepForm rid={rid} request={request} action={can} onDone={() => { setOpen(false); onChange(); }} /> : <button className={btnAcc} onClick={() => setOpen(true)}>{can === "fulfill" ? "Sign off what was made" : "Accept delivery"}</button>)}
+    {can && (open ? can === "accept" && held ? <Receive rid={rid} request={request} by="the signed-in manager" held={held} onDone={() => { setOpen(false); onChange(); }} /> : <StepForm rid={rid} request={request} action={can} onDone={() => { setOpen(false); onChange(); }} /> : <button className={btnAcc} onClick={() => setOpen(true)}>{can === "fulfill" ? "Sign off what was made" : "Accept delivery"}</button>)}
     {asking && request.status === "requested" && <CancelButton rid={rid} request={request} onDone={onChange} />}
     {hasManifest(request) && <ManifestButton rid={rid} request={request} />}
   </div>;
@@ -225,7 +227,7 @@ export function BulkSupply({ rid }) {
       <button className={form === "quick" ? btnAcc : btnGhost} disabled={pending} onClick={() => toggle("quick")}>Quick Bulk count</button>
     </div>
     {data.makes_for.length > 0 && <p className="text-sm text-slate-400">Bulk held here for {data.makes_for.map(storeName).join(", ")} is their stock and counts toward their par: count only your own Bulk in your count.</p>}
-    {form === "request" && <RequestForm rid={rid} maker={data.maker_store_id} onSent={reload} />}
+    {form === "request" && <RequestForm rid={rid} maker={data.maker_store_id} placed={!!data.made_not_received} onSent={reload} />}
     {form === "quick" && <BulkQuickCount rid={rid} onPending={setPending} onSpot={(rows, runDate) => { setPrefill({ rows, runDate }); setForm("spot"); }} />}
     {form === "spot" && <SpotForm rid={rid} items={items} onSent={reload} onPending={setPending} initial={prefill} />}
     {!!data.open_shortfalls.length && <section className={`${cardCls} p-4`} aria-label="Open Bulk shortfalls">
@@ -235,7 +237,7 @@ export function BulkSupply({ rid }) {
     <section className={`${cardCls} p-4 space-y-3`} aria-label="Bulk requests">
       <h3 className="font-semibold">{data.makes_for.length ? `Bulk requests from ${data.makes_for.map(storeName).join(", ")}` : "Your Bulk requests"}</h3>
       {!data.requests.length && <p className="text-sm">No requests in the last four weeks.</p>}
-      {data.requests.map(r => <RequestCard key={r.id} rid={rid} store={store} request={r} onChange={refresh} />)}
+      {data.requests.map(r => <RequestCard key={r.id} rid={rid} store={store} request={r} held={data.made_not_received} onChange={refresh} />)}
     </section>
   </div>;
 }
