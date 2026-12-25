@@ -671,6 +671,27 @@ class BulkFlowCountTests(BulkSupplyDatabaseTests):
             self.assertEqual(r.status_code, 200, r.text); return [c['answer'] for c in r.json()['review'].get('checks') or []]
         self.assertEqual((await corrected('4'), await corrected('40'), await corrected('30')), ([], ['right'], [None]))
 
+    async def test_a_cooks_report_since_the_last_count_silences_the_check_but_not_a_correction(self):
+        one = lambda q, stamp: self.flow_body(stamp=stamp) | {'lines': [self.flow_body()['lines'][0] | {'quantity': q}]}
+        await self.save_count(one('10', '2026-10-07T22:00:00-04:00'))
+        said = {'answers': [self.answer(asked='possible', compared_with='10') | {'answer': 'delivery_missing'}]}
+        _, saved = await self.save_count(one('40', '2026-10-08T22:00:00-04:00') | said)
+        task, report = uuid4(), uuid4()
+        async with self.pool.acquire() as c, c.transaction():
+            # The columns of 20261007_staff_prep_production.sql that this reads; the rest of that setup isn't in this fixture.
+            await c.execute('''CREATE TABLE prep_inventory.staff_production_submissions(id uuid, store_id text, predecessor_id uuid, task_id uuid, kind text, recorded_at timestamptz);
+                CREATE TABLE prep_inventory.staff_production_decisions(submission_id uuid); SET LOCAL session_replication_role = replica''')
+            await c.execute('''INSERT INTO prep_inventory.day_tasks(id,version_id,store_id,ordinal,product_id,planning_version_id,recipe_version_id,unit_profile_id,included,planned_quantity,factor,planned_base_quantity,task_snapshot)
+                VALUES($1,$1,'berts',1,$2,$1,$1,$1,true,1,1,1,'{}')''', task, UUID(self.p['product_id']))
+            await c.execute("INSERT INTO prep_inventory.staff_production_submissions VALUES($1,'berts',NULL,$2,'submit','2026-10-09T10:00:00-04:00')", report, task)
+        self.assertEqual(await self.checks('500', stamp='2026-10-09T22:00:00-04:00'), [])     # some was made, and no manager has saved how much
+        change = {'kind': 'replacement', 'reason': 'Invented recount', 'replacement': one('40', '2026-10-08T22:00:00-04:00')}
+        r = await self.catalog.post(f"/api/pg/purchases/berts/prep-observations/count/{saved['id']}/change-preview", json=change)
+        self.assertEqual([(c['asked'], c['answer']) for c in r.json()['review']['checks']], [('possible', 'delivery_missing')])
+        # A report nobody ever looked at from before the last count was on the shelf then.
+        await self.pool.execute("UPDATE prep_inventory.staff_production_submissions SET recorded_at='2026-10-08T10:00:00-04:00'")
+        self.assertEqual([c['asked'] for c in await self.checks('500', stamp='2026-10-09T22:00:00-04:00')], ['possible'])
+
     async def test_a_check_that_fails_never_holds_up_the_count(self):
         await self.save_count(self.flow_body(stamp='2026-10-07T22:00:00-04:00'))
         async def broken(conn, *a): await conn.fetch('SELECT * FROM prep_inventory.no_such_table')

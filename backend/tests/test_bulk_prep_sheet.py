@@ -178,6 +178,7 @@ class BulkPrepSheetDatabaseTests(supply.BulkSupplyDatabaseTests):
         count = await self.rudds_count('12', snapshot={'body': {'track': 'bulk'}, 'checks': [odd(rudds), gone]})
         own, other = (await self.sheet()).json()['sections']
         self.assertEqual([[(c['product_id'], c['compared_with'], c['answer']) for c in s['checks']] for s in (own, other)], [[(self.p['product_id'], '6', 'right')], [(rudds, '6', 'right')]])
+        self.assertFalse({'last', 'last_night', 'added'} & {k for s in (own, other) for c in s['checks'] for k in c})     # the maker doesn't get the store's earlier count
         self.assertEqual([(s['lines'][0]['issue'], D(s['lines'][0]['need_base_quantity'])) for s in (own, other)], [(None, D(3)), (None, D(18))])     # the amounts still show
         # Whoever sends the count sees it first, and it is no part of the request.
         preview = await self.catalog.post('/api/pg/purchases/rudds/bulk-requests/preview',
@@ -261,6 +262,16 @@ class BulkSheetEntryDatabaseTests(supply.BulkSupplyDatabaseTests):
         self.assertEqual(await most(), {mine['product_id']})
         first = await self.enter(auth, key, **mine); self.assertEqual(first.status_code, 200, first.text)
         self.assertEqual(await most(), set())     # some was made and no manager has saved how much, so there's no telling
+        async def batch(at):
+            async with self.pool.acquire() as c, c.transaction():
+                await c.execute('SET LOCAL session_replication_role = replica')
+                await c.execute("""INSERT INTO prep_inventory.batch_events(id,store_id,root_id,revision,kind,product_id,product_version_id,recipe_version_id,base_unit,
+                    performed_at,business_date,timezone_name,reason,review_snapshot,review_hash,recorded_by,request_key,request_fingerprint)
+                    SELECT i,'berts',i,1,'initial',$1,$2,$3,$4,$5,$6,'America/New_York','Invented batch',$7,$8,'tester',gen_random_uuid(),$8 FROM gen_random_uuid() i""",
+                    supply.UUID(self.p['product_id']), supply.UUID(self.p['id']), supply.UUID(self.r['id']), self.p['base_unit'], datetime.fromisoformat(at), date.fromisoformat(at[:10]), {'usableBaseOutput': '48'}, b'\x01' * 32)
+        await batch('2026-10-02T10:00:00-04:00'); self.assertEqual(await most(), set())     # an older batch saved late isn't the one the tablet told about
+        await batch('2026-10-09T10:00:00-04:00'); self.assertEqual(await most(), {mine['product_id']})     # that one is
+        async with self.pool.acquire() as c: start = await counts(c)
         self.assertEqual((await self.enter(auth, key, **mine)).json(), {'id': first.json()['id'], 'replayed': True})
         self.assertEqual((await self.enter(auth, key, **(mine | {'made': '2'}))).status_code, 409)
         self.assertEqual((await self.enter(auth, **(other | {'reason': None}))).status_code, 422)     # short: say why

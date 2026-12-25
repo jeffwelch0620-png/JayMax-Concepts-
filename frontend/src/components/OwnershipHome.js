@@ -27,7 +27,7 @@ function nightText(flows) {
   if (!due.length) return ["Nothing to count", false];
   if (!done.length) return ["Not counted", true];
   if (done.length < due.length) return [`${done.length} of ${due.length} parts counted`, true];
-  const odd = done.reduce((n, f) => n + new Set((f.count?.checks || []).map(c => c.product_id || c.name)).size, 0), say = [missed && `${missed} ${missed === 1 ? "item" : "items"} missed`, odd && `${odd} ${odd === 1 ? "number" : "numbers"} to check`].filter(Boolean);
+  const odd = new Set(done.flatMap(f => (f.count?.checks || []).map(c => c.product_id || c.name))).size, say = [missed && `${missed} ${missed === 1 ? "item" : "items"} missed`, odd && `${odd} ${odd === 1 ? "number" : "numbers"} to check`].filter(Boolean);
   return [["Counted", ...say].join(", "), !!say.length];
 }
 

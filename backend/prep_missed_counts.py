@@ -28,7 +28,7 @@ class MissedIn(mapping.Strict):
     counted_at: AwareDatetime
     lines: list[observations.CountLine] = Field(min_length=1, max_length=500)
     note: str = Field(min_length=1, max_length=1500)
-    answers: list[count_checks.Answer] = Field(default_factory=list, max_length=1000)
+    answers: count_checks.Answers = Field(default_factory=list)
 
 
 class MissedRecordIn(mapping.Strict):

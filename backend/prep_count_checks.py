@@ -12,11 +12,11 @@ closer types; the server works it out again when the count is saved, so a count 
 import logging
 from datetime import datetime, timedelta
 from decimal import Decimal
+from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
-from typing import Literal
 from uuid import UUID
 
-from pydantic import Field, model_validator
+from pydantic import BeforeValidator, Field, ValidationError, model_validator
 import prep_mapping as mapping
 
 log = logging.getLogger(__name__)
@@ -42,8 +42,20 @@ class Answer(mapping.Strict):
         about_unit = self.zone_code is not None and self.source_unit is not None and self.compared_with is None
         about_amount = self.compared_with is not None and self.zone_code is None and self.source_unit is None
         if not (about_unit if self.asked == 'unit' else about_amount): raise ValueError('Say what the count was compared with')
-        if self.answer == 'delivery_missing' and self.asked != 'possible': raise ValueError('A missing delivery only answers what is possible')
+        if self.asked != 'possible': self.answer = 'right'     # a missing delivery only answers what is possible
         return self
+
+
+def readable(answers):
+    """Only the answers that can be read: one that can't is left out, because a count is never refused over its answers."""
+    out = []
+    for a in answers if isinstance(answers, list) else []:
+        try: out.append(Answer.model_validate(a))
+        except ValidationError: pass
+    return out[:1000]
+
+
+Answers = Annotated[list[Answer], BeforeValidator(readable)]
 
 
 def dump(payload):
@@ -55,10 +67,11 @@ def dump(payload):
     return payload
 
 
-def kept(answers, lines, names, before=None):
+def kept(answers, lines, names, before=None, zones=None):
     """What goes on the count, in item order. lines: its lines (saved_line). names: each product's name.
     An answer about an item with no number on this count is left out rather than refused: it can't hold up a save.
-    before: the count being corrected. An item whose number didn't change keeps what was asked about it."""
+    before: the count being corrected. An item whose number didn't change keeps what was asked about it. zones: this
+    count's places by product id; a question about a container goes when that place is now counted in another one."""
     mine = {str(l['product_version_id']): l for l in lines}
     out = {}
     for a in answers:
@@ -71,6 +84,8 @@ def kept(answers, lines, names, before=None):
     for c in (before or {}).get('checks') or []:
         line = next((l for l in lines if str(l['product_id']) == c['product_id']), None)
         if line and c['product_id'] not in answered and Decimal(line['base_quantity']) == Decimal(c['counted']):
+            if c['asked'] == 'unit' and (zones or {}).get(c['product_id']) and not any(z['zone_code'] == c['zone_code'] and z.get('source_unit') == c['source_unit']
+                                                                                       for z in zones[c['product_id']]): continue
             out[c['product_id'], c['asked'], c.get('zone_code') or ''] = c
     return [out[k] for k in sorted(out)]
 
@@ -92,12 +107,14 @@ async def most_possible(conn, store, night, until=None):
     if not await conn.fetchval("SELECT to_regclass('prep_inventory.planning_versions') IS NOT NULL"): return {}
     delivered = store in bulk.MAKERS
     if delivered and not await not_received.installed(conn): return {}
-    parts = await conn.fetch('''WITH last AS (SELECT DISTINCT ON (c.product_id) c.product_id, c.profile_id, c.base_unit, c.quantity, c.factor, o.performed_at,
-                ((o.performed_at AT TIME ZONE o.timezone_name) - interval '6 hours')::date AS night, o.review_snapshot->'zones'->(c.product_id::text) AS zones
+    parts = await conn.fetch('''WITH pick AS (SELECT DISTINCT ON (c.product_id) c.event_id, c.product_id, c.profile_id, c.base_unit, c.quantity, c.factor, o.performed_at,
+                ((o.performed_at AT TIME ZONE o.timezone_name) - interval '6 hours')::date AS night
             FROM prep_inventory.count_observations c JOIN prep_inventory.observations o ON o.id=c.event_id
             WHERE o.store_id=$1 AND o.purpose='count' AND o.kind<>'void' AND ((o.performed_at AT TIME ZONE o.timezone_name) - interval '6 hours')::date<$2
               AND NOT EXISTS(SELECT 1 FROM prep_inventory.observations x WHERE x.predecessor_id=o.id)
-            ORDER BY c.product_id, o.performed_at DESC, o.id)
+            ORDER BY c.product_id, o.performed_at DESC, o.id),
+        -- Only the counts picked are opened: there is one more every night.
+        last AS (SELECT k.*, o.review_snapshot->'zones'->(k.product_id::text) AS zones FROM pick k JOIN prep_inventory.observations o ON o.id=k.event_id)
         SELECT l.product_id, l.performed_at, l.night, l.base_unit=v.base_unit AS same_unit, coalesce(z.quantity, l.quantity) AS quantity,
             coalesce((SELECT n.base_units_per_source_unit FROM prep_inventory.unit_profiles n WHERE n.product_version_id=v.id AND n.source_unit=coalesce(z.source_unit, u.source_unit)
                 ORDER BY n.revision DESC LIMIT 1), z.factor, l.factor) AS factor
@@ -122,16 +139,19 @@ async def most_possible(conn, store, night, until=None):
             JOIN unnest($3::uuid[], $2::timestamptz[]) AS s(product_id, counted_at) ON s.product_id=r.product_id AND s.counted_at=d.counted_at
             WHERE r.store_id=$1 AND ($4::timestamptz IS NULL OR r.signed_at<=$4) GROUP BY s.product_id''', store, since[1], since[0], until)
     for r in rows: last[r['product_id']]['added'] += r['amount'] or 0
-    # Reported by a cook or a prep tablet since the count and not saved by a manager yet: nobody can say how much there could be.
+    # Reported by a cook or a prep tablet since that count and not saved by a manager yet: nobody can say how much there could be.
     if await conn.fetchval("SELECT to_regclass('prep_inventory.staff_production_submissions') IS NOT NULL"):
-        skip |= {r['product_id'] for r in await conn.fetch('''SELECT t.product_id FROM prep_inventory.staff_production_submissions s JOIN prep_inventory.day_tasks t ON t.id=s.task_id
-            WHERE s.store_id=$1 AND s.kind='submit' AND NOT EXISTS(SELECT 1 FROM prep_inventory.staff_production_submissions n WHERE n.predecessor_id=s.id)
-              AND NOT EXISTS(SELECT 1 FROM prep_inventory.staff_production_decisions d WHERE d.submission_id=s.id)''', store)}
+        skip |= {r['product_id'] for r in await conn.fetch('''SELECT t.product_id FROM unnest($2::uuid[], $3::timestamptz[]) AS c(product_id, counted_at)
+            JOIN prep_inventory.day_tasks t ON t.product_id=c.product_id AND t.store_id=$1 JOIN prep_inventory.staff_production_submissions s ON s.task_id=t.id AND s.store_id=$1
+            WHERE s.kind='submit' AND s.recorded_at>c.counted_at AND ($4::timestamptz IS NULL OR s.recorded_at<=$4) AND NOT EXISTS(SELECT 1 FROM prep_inventory.staff_production_submissions n WHERE n.predecessor_id=s.id)
+              AND NOT EXISTS(SELECT 1 FROM prep_inventory.staff_production_decisions d WHERE d.submission_id=s.id)''', store, *since, until)}
     if await conn.fetchval("SELECT to_regclass('prep_inventory.bulk_sheet_entries') IS NOT NULL"):
-        skip |= {r['product_id'] for r in await conn.fetch('''SELECT e.product_id FROM unnest($2::uuid[], $3::timestamptz[]) AS s(product_id, counted_at)
-            JOIN prep_inventory.bulk_sheet_entries e ON e.product_id=s.product_id AND e.line_store_id=$1 AND e.recorded_at>s.counted_at AND e.made>0
-            WHERE NOT EXISTS(SELECT 1 FROM prep_inventory.batch_events b WHERE b.product_id=e.product_id AND b.kind<>'void' AND b.recorded_at>=e.recorded_at)
-              AND NOT EXISTS(SELECT 1 FROM prep_inventory.bulk_events f WHERE f.request_id=e.request_id AND f.action='fulfill')''', store, *since)}
+        skip |= {r['product_id'] for r in await conn.fetch('''SELECT e.product_id FROM (SELECT DISTINCT ON (e.run_date, e.product_id) e.*, s.counted_at
+                FROM unnest($2::uuid[], $3::timestamptz[]) AS s(product_id, counted_at) JOIN prep_inventory.bulk_sheet_entries e ON e.product_id=s.product_id AND e.line_store_id=$1
+                WHERE e.recorded_at>s.counted_at AND ($4::timestamptz IS NULL OR e.recorded_at<=$4) ORDER BY e.run_date, e.product_id, e.recorded_at DESC, e.id) e
+            WHERE e.made>0 AND NOT EXISTS(SELECT 1 FROM prep_inventory.batch_events b WHERE b.product_id=e.product_id AND b.kind<>'void' AND b.recorded_at>=e.recorded_at
+                AND b.performed_at>e.counted_at AND NOT EXISTS(SELECT 1 FROM prep_inventory.batch_events n WHERE n.predecessor_id=b.id))
+              AND NOT EXISTS(SELECT 1 FROM prep_inventory.bulk_events f WHERE f.request_id=e.request_id AND f.action='fulfill')''', store, *since, until)}
     return {str(k): {'most': plain(v['last'] + v['added']), 'last': plain(v['last']), 'last_night': v['last_night'].isoformat(), 'added': plain(v['added'])}
             for k, v in last.items() if k not in skip}
 
@@ -147,9 +167,10 @@ async def most_or_none(conn, store, night, until=None):
 
 def with_possible(checks, lines, names, most):
     """checks with every line that is more than possible, worked out here, and the closer's answer when they were asked.
-    One the screen asked about that is possible after all (a delivery came in meanwhile) comes off."""
+    One the screen asked about that is possible after all (a delivery came in meanwhile) comes off. On a correction, one
+    from the count being corrected stays when it can't be worked out now: its number didn't change (kept)."""
     if most is None: return checks
-    mine = {str(l['product_id']) for l in lines}
+    mine = {str(l['product_id']) for l in lines} - {c['product_id'] for c in checks if c['asked'] == 'possible' and 'last_night' in c and c['product_id'] not in most}
     answers = {c['product_id']: c.get('answer') for c in checks if c['asked'] == 'possible'}
     out = [c for c in checks if c['asked'] != 'possible' or c['product_id'] not in mine]
     for l in lines:
@@ -166,12 +187,16 @@ def plain(value):
     return text.rstrip('0').rstrip('.') if '.' in text else text
 
 
-def shown(snapshot):
-    """What the pages that list a night's counts read: no ids beyond the item's."""
-    return [{k: c[k] for k in ('product_id', 'name', 'asked', 'counted', 'compared_with', 'last', 'last_night', 'added', 'base_unit', 'source_unit', 'answer') if k in c} for c in snapshot or []]
+def shown(snapshot, later=()):
+    """What the pages that list a night's counts read: no ids beyond the item's. later: the items counted the next
+    morning, whose answer isn't the closer's."""
+    after = {i['product_id'] for i in later or []}
+    return [{k: c[k] for k in ('product_id', 'name', 'asked', 'counted', 'compared_with', 'last', 'last_night', 'added', 'base_unit', 'source_unit', 'answer') if k in c}
+            | ({'later': True} if c['product_id'] in after else {}) for c in snapshot or []]
 
 
 def before_prep(event, products):
-    """A count's odd numbers for the items a page shows, so whoever preps or orders from the count looks first."""
-    wanted = {str(p) for p in products}
-    return [c for c in shown(((event or {}).get('review_snapshot') or {}).get('checks')) if c['product_id'] in wanted]
+    """A count's odd numbers for the items a page shows, so whoever preps or orders from the count looks first. Without
+    the store's earlier count: the kitchen that makes another store's Bulk reads this too, and only needs tonight's."""
+    snapshot, wanted = (event or {}).get('review_snapshot') or {}, {str(p) for p in products}
+    return [{k: v for k, v in c.items() if k not in ('last', 'last_night', 'added')} for c in shown(snapshot.get('checks'), snapshot.get('counted_later')) if c['product_id'] in wanted]
