@@ -169,3 +169,9 @@ def plain(value):
 def shown(snapshot):
     """What the pages that list a night's counts read: no ids beyond the item's."""
     return [{k: c[k] for k in ('product_id', 'name', 'asked', 'counted', 'compared_with', 'last', 'last_night', 'added', 'base_unit', 'source_unit', 'answer') if k in c} for c in snapshot or []]
+
+
+def before_prep(event, products):
+    """A count's odd numbers for the items a page shows, so whoever preps or orders from the count looks first."""
+    wanted = {str(p) for p in products}
+    return [c for c in shown(((event or {}).get('review_snapshot') or {}).get('checks')) if c['product_id'] in wanted]

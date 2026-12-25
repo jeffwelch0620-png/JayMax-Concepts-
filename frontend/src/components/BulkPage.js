@@ -3,6 +3,7 @@ import * as api from "../lib/api";
 import { todayISO } from "../lib/calc";
 import { canonicalStoreId } from "../lib/purchaseContract";
 import { BULK_MADE_AT, bulkDayGroup, bulkDayGroupLabel } from "../lib/prepTracks";
+import { lookFirst } from "../lib/countChecks";
 import { checkFirst } from "../lib/notCounted";
 import { short } from "../lib/prepList";
 import { errorText, useSave } from "../lib/useSave";
@@ -89,6 +90,7 @@ function SendCount({ rid, maker, initialDay, requests, round, onDone, onOpen }) 
         : !plan ? <p role="status">Working out what you need…</p>
           : plan.missing ? <div className={`${note} flex flex-wrap justify-between items-center gap-3`}><span>There's no Bulk count from {dayText(back(day, 1))}. It can be sent once that night is counted.</span>{onOpen && back(day, 1) <= todayISO() && <button type="button" className={alt} onClick={() => onOpen({ track: "bulk", day, sub: "count" })}>Open the count</button>}</div>
             : <><CountNotes found={plan.review} />{(plan.review?.not_counted || []).map(x => <p key={x.product_id} role="alert" className={note}>{checkFirst(x)}</p>)}
+              {(plan.checks || []).map((c, i) => <p key={i} role="alert" className={note}>{lookFirst(c)}</p>)}
               {ask.map(l => <div key={l.ordinal} className="border-t border-jm-line pt-3 flex flex-wrap justify-between items-center gap-3 text-base"><span><b className="block text-lg text-jm-ink-strong">{l.name}</b>Par {short(l.target_par)} {l.source_unit}, have {lineAmount(l.counted_base_quantity, l)}{Number(l.not_received_base_quantity) > 0 ? `, ${lineAmount(l.not_received_base_quantity, l)} made and not received` : ""}</span><b className="text-2xl text-jm-ink-strong">{lineAmount(l.requested_base_quantity, l)}</b></div>)}
               <p className="text-base text-jm-ink-2">{ask.length ? enough ? `${enough} more ${enough === 1 ? "item has" : "items have"} enough.` : "" : "You have enough of every item."}</p>
               <button type="button" className={go} disabled={!!save.busy} onClick={send}>{save.busy ? "Sending…" : save.waiting(day) ? "Send the same again" : `Send to ${storeName(maker)}`}</button></>}

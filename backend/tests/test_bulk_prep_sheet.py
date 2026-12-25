@@ -167,6 +167,26 @@ class BulkPrepSheetDatabaseTests(supply.BulkSupplyDatabaseTests):
         await self.scheduled(other['count']['id'])
         self.assertEqual((await self.sheet()).json()['sections'][1]['not_counted'], named)
 
+    async def test_an_odd_number_is_on_the_sheet_and_in_the_request_check_and_stays_with_the_count_that_was_used(self):
+        rudds = str(self.requester['product'])
+        odd = lambda product: dict(product_id=product, name='Invented item', asked='possible', counted='12', base_unit='lb', compared_with='6', last='6', last_night='2026-10-07', added='0', answer='right')
+        gone = odd(str(uuid4()))     # an item that isn't on the sheet
+        await self.prep_count('2')
+        async with self.pool.acquire() as c, c.transaction():
+            await c.execute('SET LOCAL session_replication_role = replica')
+            await c.execute("UPDATE prep_inventory.observations SET review_snapshot=review_snapshot || $1::jsonb WHERE store_id='berts' AND purpose='count'", {'checks': [odd(self.p['product_id']), gone]})
+        count = await self.rudds_count('12', snapshot={'body': {'track': 'bulk'}, 'checks': [odd(rudds), gone]})
+        own, other = (await self.sheet()).json()['sections']
+        self.assertEqual([[(c['product_id'], c['compared_with'], c['answer']) for c in s['checks']] for s in (own, other)], [[(self.p['product_id'], '6', 'right')], [(rudds, '6', 'right')]])
+        self.assertEqual([(s['lines'][0]['issue'], D(s['lines'][0]['need_base_quantity'])) for s in (own, other)], [(None, D(3)), (None, D(18))])     # the amounts still show
+        # Whoever sends the count sees it first, and it is no part of the request.
+        preview = await self.catalog.post('/api/pg/purchases/rudds/bulk-requests/preview',
+                                          json=dict(run_date=RUN, kind='scheduled', day_group='weekday', count_event_id=str(count), note='Sunday night Bulk count'))
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertEqual([c['product_id'] for c in preview.json()['checks']], [rudds]); self.assertNotIn('checks', preview.json()['review'])
+        await self.scheduled(count)
+        self.assertEqual([c['product_id'] for c in (await self.sheet()).json()['sections'][1]['checks']], [rudds])
+
     async def test_the_kitchens_own_uncounted_item_has_no_need_but_can_still_be_made(self):
         await self.prep_count('2')
         async with self.pool.acquire() as c, c.transaction():

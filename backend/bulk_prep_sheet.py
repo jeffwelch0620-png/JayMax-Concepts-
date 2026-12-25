@@ -20,6 +20,7 @@ import bulk_forecast as forecast
 import bulk_not_received as not_received
 import bulk_sheet_entries as entries
 import bulk_supply as bulk
+import prep_count_checks as count_checks
 import prep_day_tasks as day_tasks
 import prep_mapping as mapping
 import prep_observations as observations
@@ -164,7 +165,7 @@ async def own_section(conn, store, day, setup):
     for line in lines: container_columns(batch_columns(line), setup)
     return {'store_id': store, 'kind': 'own', 'count': {k: count[k] for k in ('id', 'business_date', 'performed_at', 'timezone_name')} if count else None,
             'request': None, 'issue': None if count else 'No Bulk count from the night before this run. Count Bulk items first.',
-            'lines': lines, 'not_on_sheet': sorted(products[p['product_id']]['name'] for p in fixed)}
+            'lines': lines, 'checks': count_checks.before_prep(count, [l['product_id'] for l in lines]), 'not_on_sheet': sorted(products[p['product_id']]['name'] for p in fixed)}
 
 
 async def live_request(conn, requester, maker, day):
@@ -185,12 +186,15 @@ async def made_for_section(conn, requester, maker, day, setup):
     request would ask (its Bulk plans and last night's Bulk count only, as the request itself carries)."""
     yields = maker_yields(setup)
     theirs = await planning.setup(conn, requester)  # their containers: on hand is their count
-    section = {'store_id': requester, 'kind': 'made_for', 'count': None, 'request': None, 'issue': None, 'lines': [], 'not_counted': [], 'not_on_sheet': []}
+    section = {'store_id': requester, 'kind': 'made_for', 'count': None, 'request': None, 'issue': None, 'lines': [], 'not_counted': [], 'checks': [], 'not_on_sheet': []}
     request = await live_request(conn, requester, maker, day)
     if request:
         section['request'] = {k: request[k] for k in ('id', 'status', 'count_event_id', 'note', 'created_at')}
         section['not_counted'] = request['review_snapshot'].get('not_counted') or []
         rows = request['lines']
+        # The count the request was worked out from, even if it was corrected since: the amounts asked for still come from it.
+        used = await conn.fetchval('SELECT review_snapshot FROM prep_inventory.observations WHERE id=$1 AND store_id=$2', request['count_event_id'], requester)
+        section['checks'] = count_checks.before_prep({'review_snapshot': used}, [l['product_id'] for l in rows])
     else:
         available = await day_tasks.counts(conn, requester, day, 'bulk')
         if not available:
@@ -203,7 +207,7 @@ async def made_for_section(conn, requester, maker, day, setup):
             section['issue'] = e.detail
             return section
         section['not_counted'] = preview['review'].get('not_counted') or []
-        rows = preview['review']['lines']
+        section['checks'], rows = preview['checks'], preview['review']['lines']
     for l in rows:
         factor = Decimal(str(l['factor']))
         requested, on_hand, target = Decimal(str(l['requested_base_quantity'])), Decimal(str(l['counted_base_quantity'])), Decimal(str(l['target_par']))

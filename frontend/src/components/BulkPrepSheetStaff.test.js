@@ -100,3 +100,10 @@ test("an entry that no longer counts opens the line again and says why", async (
   expect(line("rudds:mac-r").textContent).toContain("the batch size has changed since. Enter it again.");
   expect(line("berts:1").textContent).toContain("1 short. Why?");     // the need went up after it was entered
 });
+
+test("an odd number is said above the lines, also when it leaves nothing to make", async () => {
+  const enough = { ...sauce, on_hand_batches: "3.00", on_hand_base_quantity: "1920", need_batches: "0.00", need_base_quantity: "0", batches: "0" };
+  const checks = [{ product_id: "sauce-b", name: "Pizza sauce", asked: "possible", counted: "1664", compared_with: "976", base_unit: "fl_oz", answer: "right" }];
+  await open([mac], [enough], { sections: [{ store_id: "rudds", kind: "own", issue: null, request: null, lines: [mac], checks: [] }, { store_id: "berts", kind: "made_for", issue: null, request: { id: "req-1", status: "requested" }, lines: [enough], not_counted: [], checks }] });
+  expect(line("berts:1")).toBeNull(); expect(has("Check before prep: Pizza sauce for Bert's: 52 qt counted, and there could be 30.5 qt at most. Marked as right.")).toBe(true);
+});

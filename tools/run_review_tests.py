@@ -93,6 +93,7 @@ DATABASE_CASES = (
  ('bulk_supply','BulkFlowCountTests','test_one_item_that_could_not_be_counted_does_not_hold_the_request'),
  ('bulk_prep_sheet','BulkPrepSheetDatabaseTests','test_sheet_lists_both_stores_with_par_on_hand_need_and_batches'),
  ('bulk_prep_sheet','BulkPrepSheetDatabaseTests','test_an_uncounted_item_says_check_before_prep_and_keeps_every_other_line'),
+ ('bulk_prep_sheet','BulkPrepSheetDatabaseTests','test_an_odd_number_is_on_the_sheet_and_in_the_request_check_and_stays_with_the_count_that_was_used'),
  ('bulk_prep_sheet','BulkPrepSheetDatabaseTests','test_the_kitchens_own_uncounted_item_has_no_need_but_can_still_be_made'),
  ('bulk_prep_sheet','BulkPrepSheetDatabaseTests','test_made_for_another_store_signs_off_through_bulk_supply'),
  ('bulk_prep_sheet','BulkPrepSheetDatabaseTests','test_kitchens_copy_of_another_stores_item_with_no_par_is_only_on_that_stores_section'),

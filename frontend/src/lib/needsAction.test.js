@@ -73,3 +73,14 @@ test("a set-days Bulk item on the dated list still counts beside the run, once",
   const dated = { items: [{ product_id: "mac", name: "Mac sauce", state: "open" }, { product_id: "mar", name: "Marinara", state: "open" }] };
   expect(prepDone({ dated, bulk_run: run })).toEqual({ done: 1, total: 2, left: ["Marinara"] });
 });
+
+test("odd numbers on last night's count are one line a part, even when the closer said they're right, and go when it is corrected", () => {
+  const odd = (name, more = {}) => ({ product_id: name, name, asked: "possible", counted: "1664", compared_with: "976", base_unit: "fl_oz", answer: "right", ...more });
+  const count = checks => ({ flows: [flow("bulk", { count: { event_id: "c-1", not_counted: [], checks } }), flow("daily")] });
+  const [one] = needsAction({ night: count([odd("Invented sauce"), odd("Invented sauce", { asked: "par", compared_with: "464" })]) });
+  expect([one.kind, one.title, one.action]).toEqual(["odd_number", "Check last night's number for Invented sauce", { type: "prep", track: "bulk", sub: "count" }]);
+  expect(one.detail).toContain("52 qt counted, and there could be 30.5 qt at most. Marked as right."); expect(one.detail).toContain("corrected in More setup");
+  const two = needsAction({ night: count([odd("Invented sauce"), odd("Second sauce", { answer: null })]) });
+  expect(two.map(a => a.title)).toEqual(["Check last night's numbers for 2 Bulk items"]); expect(two[0].detail).toContain("Second sauce: 52 qt counted, and there could be 30.5 qt at most. Nobody was asked.");
+  expect(needsAction({ night: count([]) })).toEqual([]);
+});

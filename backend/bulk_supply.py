@@ -14,6 +14,7 @@ from uuid import UUID
 from fastapi import Header, HTTPException, Request
 from pydantic import AwareDatetime, Field, field_validator, model_validator
 import bulk_not_received as not_received
+import prep_count_checks as count_checks
 import prep_day_tasks as day_tasks
 import prep_mapping as mapping
 import prep_observations as observations
@@ -156,7 +157,7 @@ async def preview(conn, store, body):
     made = await maker_products(conn, maker)
     plans = {p['product_id']: p for p in setup['plans'] if p['active'] and p['track'] == 'bulk'}
     lines, missing_count, not_made, missing_pars, uncounted, unsure = [], [], [], [], [], {}
-    count = None
+    count, checks = None, []
     if body.kind == 'scheduled':
         available = await day_tasks.counts(conn, store, body.run_date, 'bulk')
         if not available or available[0]['id'] != body.count_event_id:
@@ -190,6 +191,7 @@ async def preview(conn, store, body):
                 'planning_version_id': p['id'], 'factor': factor, 'target_par': target, 'counted_base_quantity': on_hand,
                 **({'not_received_base_quantity': there} if placed else {}),
                 'requested_base_quantity': max(mapping.times(target, factor) - on_hand - there, Decimal(0)), 'reason': None})
+        checks = count_checks.before_prep(dict(available[0]), [l['product_id'] for l in lines])
     else:
         for l in body.lines:
             p = plans.get(str(l.product_id))
@@ -211,7 +213,8 @@ async def preview(conn, store, body):
     review = serial({'store_id': store, 'maker_store_id': maker, 'run_date': body.run_date, 'kind': body.kind,
         'inputs': body.model_dump(), **({'par_mode': setup['bulk_par_mode']} if body.kind == 'scheduled' else {}), 'count': count, 'lines': lines,
         **({'not_counted': uncounted} if uncounted else {}), **unsure})
-    return {'review': review, 'reviewHash': fingerprint(review).hex()}
+    # The count's odd numbers are for whoever sends it to look at; they are no part of the request.
+    return {'review': review, 'reviewHash': fingerprint(review).hex(), 'checks': checks}
 
 
 async def lock_both(conn, store):

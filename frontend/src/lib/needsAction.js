@@ -1,9 +1,10 @@
 import { RESTAURANTS } from "./calc";
+import { checkText } from "./countChecks";
 import { prepTrackLabel } from "./prepTracks";
 import { decimalText, overviewDecimal } from "./overviewDecimal";
 
 // What a manager has to deal with today, from the reads the Managers page already makes: Bulk to check in,
-// items the closer couldn't count, a part of the count nobody saved, Bulk nobody sent for, prep with no list
+// items the closer couldn't count, numbers that look wrong, a part of the count nobody saved, Bulk nobody sent for, prep with no list
 // or with a problem, cook reports to accept, and prep that came up short.
 export const REASON_TEXT = { not_found: "couldn't be found", not_reached: "couldn't be reached", not_carried: "marked as not carried here", no_container: "couldn't be counted because its container isn't set up in the app" };
 export const partName = track => prepTrackLabel(track).replace(/ Prep$/, "");
@@ -35,6 +36,12 @@ export function needsAction({ night, supply, progress = {} }) {
     const missed = f.count?.not_counted || [];
     if (missed.length) items.push({ id: `not_counted:${f.track}`, kind: "not_counted", title: missed.length === 1 ? `${missed[0].name} wasn't counted` : `${missed.length} ${partName(f.track)} items weren't counted`,
       detail: `${missed.map(m => `${m.name} ${REASON_TEXT[m.reason] || "wasn't counted"}`).join("; ")}. Check before prep.`, action: f.count.event_id ? { type: "count_missed", event: f.count.event_id, track: f.track, sub: "count" } : { type: "prep", track: f.track, sub: "count" } });
+  }
+  // Odd numbers on the count (backend/prep_count_checks.py), whatever the closer answered. Correcting the count takes one off.
+  for (const f of night?.flows || []) {
+    const odd = f.count?.checks || [], n = new Set(odd.map(c => c.product_id || c.name)).size;
+    if (n) items.push({ id: `odd_number:${f.track}`, kind: "odd_number", title: n === 1 ? `Check last night's number for ${odd[0].name}` : `Check last night's numbers for ${n} ${partName(f.track)} items`,
+      detail: `${odd.map(checkText).join(" ")} Have someone look before prep. A wrong number is corrected in More setup.`, action: { type: "prep", track: f.track, sub: "count" } });
   }
   for (const f of night?.flows || []) if (f.status === "missing" && f.items_in_scope !== 0)
     items.push({ id: `flow_missing:${f.track}`, kind: "flow_missing", title: `${partName(f.track)} wasn't counted last night`, detail: "Today's prep for it can't be worked out from last night.", action: { type: "prep", track: f.track, sub: "count" } });

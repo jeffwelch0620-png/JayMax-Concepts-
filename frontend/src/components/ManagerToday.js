@@ -71,7 +71,7 @@ export function ManagerToday({ rid, user, onOpenPrep, readApi = api }) {
   // Last night's count can be added to this morning; an older one is only looked at.
   const canCount = a => a.type === "count_missed" && day === todayISO();
   const act = a => canCount(a) ? setCounting({ rid, event: a.event }) : a.type === "held" ? onOpenPrep?.({ rid, day, track: "bulk" }) : a.type === "receive" ? incoming.current?.scrollIntoView?.({ block: "start" }) : onOpenPrep?.({ rid, day, track: a.track, ...(a.sub ? { sub: a.sub } : {}) });
-  const label = { receive: "Check it in", past_date: "Open Bulk", not_counted: "Open the count", flow_missing: "Open the count", not_requested: "Send it", waiting_request: "Open the Bulk sheet", blocked: "Open Bulk", no_list: "Open Prep", not_released: "Open Prep", accept: "Open the reports", check: "Take a look", short: "See the prep" };
+  const label = { receive: "Check it in", past_date: "Open Bulk", not_counted: "Open the count", odd_number: "Open the count", flow_missing: "Open the count", not_requested: "Send it", waiting_request: "Open the Bulk sheet", blocked: "Open Bulk", no_list: "Open Prep", not_released: "Open Prep", accept: "Open the reports", check: "Take a look", short: "See the prep" };
   const summary = waiting.length ? "Checking…" : actions.length ? `${actions.length} ${actions.length === 1 ? "thing needs" : "things need"} you` : failed.length ? "Not everything could be checked" : "Nothing needs you";
   if (counting?.rid === rid) return <CountMissed rid={rid} eventId={counting.event} maker={maker ? storeName(maker) : null} onClose={() => { setCounting(null); refresh(); }} />;
   return <div className="space-y-4" data-testid="manager-today">
