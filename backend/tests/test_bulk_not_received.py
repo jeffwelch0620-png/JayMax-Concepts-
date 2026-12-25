@@ -65,6 +65,13 @@ class NotReceivedDatabaseTests(supply.MakerCopyCountTests):
         flag = patch.dict(os.environ, {'PREP_EXECUTION_ENABLED': 'true'}); flag.start(); self.addCleanup(flag.stop)
         for name in ('20261005_prep_opening_sources.sql', '20261007_prep_execution.sql', '20261030_bulk_release_coverage.sql'): await self.run_sql('migrations/' + name)
         await self.run_sql(MIGRATION)
+        # A count is saved on its own night, and its night is the one before a run. Stock moves are stamped by the database's
+        # clock, so these counts are taken now for a night up to four days ahead. Only this throwaway database lets them.
+        async with self.pool.acquire() as c:
+            same_day = [r['conname'] for r in await c.fetch('''SELECT conname FROM pg_constraint WHERE conrelid='prep_inventory.observations'::regclass
+                AND contype='c' AND pg_get_constraintdef(oid) LIKE '%business_date = %performed_at%' ''')]
+            self.assertEqual(len(same_day), 1)
+            await c.execute(f'ALTER TABLE prep_inventory.observations DROP CONSTRAINT "{same_day[0]}"')
         self.today = datetime.now(ZoneInfo(not_received.ZONE)).date()
         self.next_run = next(d for d in (self.today + timedelta(days=n) for n in range(1, 8)) if d.weekday() in (1, 4))
         self.product = str(self.requester['product'])
