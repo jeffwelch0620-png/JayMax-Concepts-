@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 
 import asyncpg
 
+import prep_count_checks as checks
 import prep_count_zones as count_zones
 import prep_observations as observations
 from fastapi import HTTPException
@@ -35,6 +36,18 @@ class ZoneModelTests(unittest.TestCase):
         for bad in ({'lines': [zoned]}, {'zone_layout_id': str(uuid4()), 'lines': [zoned, self.line(quantity='1')]},
                     {'zone_layout_id': str(uuid4()), 'lines': [self.line(quantity='1')]}):
             with self.assertRaises(ValueError): observations.CountIn(**STAMP, **bad)
+
+    def test_an_answer_says_what_the_count_was_compared_with(self):
+        about = dict(product_version_id=str(uuid4()), answer='right')
+        checks.Answer(**about, asked='last', compared_with='14.5'); checks.Answer(**about, asked='unit', zone_code='line', source_unit='bucket')
+        for bad in (dict(asked='last'), dict(asked='unit', compared_with='2'), dict(asked='unit', zone_code='line'), dict(asked='par', compared_with='-1'),
+                    dict(asked='par', compared_with='2', source_unit='bucket'), dict(asked='last', compared_with='2', answer='no'), dict(asked='other', compared_with='2')):
+            with self.assertRaises(ValueError): checks.Answer(**(about | bad))
+        line = self.line(quantity='2')
+        self.assertNotIn('answers', observations.body_dump(observations.CountIn(**STAMP, lines=[line])))
+        body = observations.CountIn(**STAMP, lines=[line], answers=[about | dict(asked='last', compared_with='14.5')])
+        self.assertEqual(observations.body_dump(body)['answers'], [about | dict(asked='last', compared_with='14.5')])
+        self.assertEqual([checks.plain(Decimal(x)) for x in ('0', '100', '1.500', '0.25')], ['0', '100', '1.5', '0.25'])
 
     def test_an_item_is_counted_or_marked_not_counted_once(self):
         line, other = self.line(quantity='2'), str(uuid4())

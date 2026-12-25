@@ -82,6 +82,9 @@ DATABASE_CASES = (
  ('bulk_supply','BulkFlowCountTests','test_a_missed_item_goes_onto_a_count_corrected_to_totals_and_one_placed_later_waits'),
  ('bulk_supply','BulkFlowCountTests','test_the_count_sheet_reads_the_last_count_and_par_for_a_second_look'),
  ('bulk_supply','BulkFlowCountTests','test_only_an_item_on_the_count_can_be_marked_not_counted'),
+ ('bulk_supply','BulkFlowCountTests','test_what_the_closer_was_asked_and_answered_is_kept_on_the_count'),
+ ('bulk_supply','BulkFlowCountTests','test_an_answer_never_holds_up_a_count'),
+ ('bulk_supply','BulkFlowCountTests','test_an_answer_about_a_missed_item_joins_the_count'),
  ('bulk_supply','BulkFlowCountTests','test_one_item_that_could_not_be_counted_does_not_hold_the_request'),
  ('bulk_prep_sheet','BulkPrepSheetDatabaseTests','test_sheet_lists_both_stores_with_par_on_hand_need_and_batches'),
  ('bulk_prep_sheet','BulkPrepSheetDatabaseTests','test_an_uncounted_item_says_check_before_prep_and_keeps_every_other_line'),
@@ -412,6 +415,7 @@ DATABASE_CASES += tuple(('night_count_status','NightCountStatusDatabaseTests',na
  'test_superseded_and_void_counts_are_ignored',
  'test_a_count_through_the_count_sheet_names_no_login_id_or_email',
  'test_items_that_could_not_be_counted_are_named_with_the_reason',
+ 'test_an_odd_number_shows_what_was_asked_and_the_answer',
  'test_a_missed_item_counted_the_next_morning_leaves_the_closers_name',
  'test_night_manager_sessions_cannot_read_it',
  'test_before_the_count_tables_exist_it_says_so'))

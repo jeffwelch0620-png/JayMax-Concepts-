@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 from fastapi import Header, HTTPException, Request
 from pydantic import AwareDatetime, Field
 import prep_batches as batches
+import prep_count_checks as count_checks
 import prep_count_zones as count_zones
 import prep_day_tasks as day_tasks
 import prep_mapping as mapping
@@ -27,6 +28,7 @@ class MissedIn(mapping.Strict):
     counted_at: AwareDatetime
     lines: list[observations.CountLine] = Field(min_length=1, max_length=500)
     note: str = Field(min_length=1, max_length=1500)
+    answers: list[count_checks.Answer] = Field(default_factory=list, max_length=1000)
 
 
 class MissedRecordIn(mapping.Strict):
@@ -131,7 +133,8 @@ async def read(conn, store, event_id):
         'zoneLayout': layout and {**layout, 'zones': [{**z, 'product_ids': [p for p in z['product_ids'] if p in mine]} for z in layout['zones']]},
         # An item moved to another flow since the count is still on this one's.
         'tracks': {p: track for p in mine} if track else None,
-        'lastCounts': {k: v for k, v in full['lastCounts'].items() if k in mine}, 'pars': {k: v for k, v in full['pars'].items() if k in mine}})
+        'lastCounts': {k: v for k, v in full['lastCounts'].items() if k in mine}, 'pars': {k: v for k, v in full['pars'].items() if k in mine},
+        'keepsAnswers': full['keepsAnswers']})
 
 
 async def preview(conn, store, event_id, missed):
@@ -164,6 +167,11 @@ async def preview(conn, store, event_id, missed):
     p['scope'] = sorted([*p['scope'], *added])
     p['definitions'] = sorted([*p.get('definitions', []), *({k: v for k, v in x.items() if k != 'zones'} for _, x in added.values())], key=lambda d: str(d['product']['product_id']))
     p['body']['lines'] = [*p['body']['lines'], *(observations.line_dump(l.model_dump(mode='json')) for l, _ in added.values())]
+    # What was asked about the items added now goes beside what the closer was asked last night.
+    checks = count_checks.kept(missed.answers, new, {k: items[k]['name'] for k in added})
+    if checks:
+        p['checks'] = sorted([*(p.get('checks') or []), *checks], key=lambda c: (c['product_id'], c['asked']))
+        p['body']['answers'] = [*(p['body'].get('answers') or []), *count_checks.dump({'answers': [a.model_dump(mode='json') for a in missed.answers]})['answers']]
     gone = {i['product_version_id'] for k, i in items.items() if k in added}
     for part, keep in ((p, lambda n: n['product_id'] not in added), (p['body'], lambda n: n['product_version_id'] not in gone)):
         left = [n for n in part.get('not_counted') or [] if keep(n)]
@@ -215,7 +223,8 @@ def install_routes(router, context):
     @router.post(path)
     async def save_missed(store_id: str, event_id: UUID, body: MissedRecordIn, request: Request, idempotency_key: UUID = Header(...)):
         actor, pool = await ctx(request, store_id, True)
-        digest = fingerprint({'body': body.model_dump(mode='json'), 'kind': 'missed_count', 'predecessor': str(event_id)})
+        dumped = body.model_dump(mode='json'); count_checks.dump(dumped['missed'])
+        digest = fingerprint({'body': dumped, 'kind': 'missed_count', 'predecessor': str(event_id)})
         async with pool.acquire() as conn, conn.transaction():
             await observations.ready(conn)
             await conn.execute('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', str(idempotency_key))

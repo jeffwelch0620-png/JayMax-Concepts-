@@ -580,6 +580,44 @@ class BulkFlowCountTests(BulkSupplyDatabaseTests):
         self.assertEqual(datetime.fromisoformat(last['performed_at']), datetime.fromisoformat(body['performed_at']))
         self.assertEqual((await self.catalog.get(url.replace('berts', 'rudds'))).json()['lastCounts'], {})
 
+    def answer(self, version=None, **more):
+        return dict(product_version_id=str(version or self.p['id']), answer='right', **(more or dict(asked='last', compared_with='4.5')))
+
+    async def test_what_the_closer_was_asked_and_answered_is_kept_on_the_count(self):
+        second = await self.another('second-sauce', 'Second sauce')
+        lines = [*self.flow_body()['lines'], dict(product_version_id=str(second['version']), profile_id=str(second['profile']), quantity='3', evidence='Measured')]
+        body = self.flow_body() | {'lines': lines, 'answers': [self.answer(), self.answer(asked='unit', zone_code='line', source_unit='bucket'), self.answer(second['version'], asked='par', compared_with='1')]}
+        review, saved = await self.save_count(body)
+        snap = saved['review_snapshot']; mine = next(l for l in snap['lines'] if l['product_id'] == self.p['product_id'])
+        by = {(c['name'], c['asked']): c for c in snap['checks']}
+        self.assertEqual({k: (D(c['counted']), c.get('compared_with'), c.get('zone_code'), c.get('source_unit'), c['answer']) for k, c in by.items()},
+                         {(self.p['name'], 'last'): (D(mine['base_quantity']), '4.5', None, None, 'right'), (self.p['name'], 'unit'): (D(mine['base_quantity']), None, 'line', 'bucket', 'right'),
+                          ('Second sauce', 'par'): (D(3), '1', None, None, 'right')})
+        self.assertEqual(review['checks'], snap['checks'])
+        # A count with nothing asked saves exactly as it did before.
+        plain, _ = await self.save_count(self.flow_body(stamp='2026-10-08T22:30:00-04:00') | {'lines': lines})
+        self.assertNotIn('checks', plain); self.assertNotIn('answers', plain['body'])
+        # Correcting one number keeps what was asked about the other and drops what was asked about the old number.
+        change = {'kind': 'replacement', 'reason': 'Invented recount', 'replacement': self.flow_body() | {'lines': [lines[0] | {'quantity': '1'}, lines[1]]}}
+        fixed = await self.catalog.post(f"/api/pg/purchases/berts/prep-observations/count/{saved['id']}/change-preview", json=change)
+        self.assertEqual(fixed.status_code, 200, fixed.text)
+        self.assertEqual([c['name'] for c in fixed.json()['review']['checks']], ['Second sauce'])
+
+    async def test_an_answer_never_holds_up_a_count(self):
+        # About an item that has no number on this count: left out, and the count saves.
+        second = await self.another('second-sauce', 'Second sauce')
+        _, saved = await self.save_count(self.flow_body() | {'not_counted': [self.skip(second, 'not_found')], 'answers': [self.answer(second['version'])]})
+        self.assertNotIn('checks', saved['review_snapshot'])
+
+    async def test_an_answer_about_a_missed_item_joins_the_count(self):
+        second, third, saved, body = await self.missed_fixture()
+        self.assertTrue((await self.read_missed(saved))['keepsAnswers'])
+        key = str(uuid4()); asked = body | {'answers': [self.answer(second['version'])]}
+        preview, done = await self.save_missed(saved, asked, key)
+        self.assertEqual([(c['name'], c['counted'], c['compared_with']) for c in done['event']['review_snapshot']['checks']], [('Second sauce', '3', '4.5')])
+        _, last = await self.save_missed(done['event'], self.missed_body(third, '0'))
+        self.assertEqual([c['name'] for c in last['event']['review_snapshot']['checks']], ['Second sauce'])
+
     async def test_only_an_item_on_the_count_can_be_marked_not_counted(self):
         second = await self.copy_to_rudds('5', store='rudds', identity='second-sauce', name='Second sauce')
         away = await self.catalog.post('/api/pg/purchases/berts/prep-observations/count/preview',

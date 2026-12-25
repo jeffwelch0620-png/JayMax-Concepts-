@@ -68,12 +68,13 @@ test("last night's number is not on the page before the closer types, and an odd
 });
 
 test("the total is only looked at once every place is counted, and a confirmed odd number is not asked about again", async () => {
-  api.staffNightCountSetup.mockResolvedValue({ ...setup, lastCounts: { gp: { base_quantity: "10" } } }); await render();
+  api.staffNightCountSetup.mockResolvedValue({ ...setup, keepsAnswers: true, lastCounts: { gp: { base_quantity: "10" } } }); await render();
   await press("4", "Next"); expect(part().querySelector('[role="alert"]')).toBeNull();   // the cooler alone isn't the total
   await press("Count in quarter pan", "1", "Next", "1", "Next"); expect(part().querySelector('[role="alert"]').textContent).toContain("comes to 72.5 lb. The last count was 10 lb.");
   expect(part().querySelector('[role="alert"]').textContent).toContain("Walk-in cooler: 4 bucket · On the line: 1 third pan");
   await press("Yes, that's right", "2", "4", "Next"); expect(part().textContent).toContain("Ready to save");
   await click(SAVE); expect(api.staffNightCountSave).toHaveBeenCalledTimes(2);
+  expect(sent().map(x => x.answers)).toEqual([[{ product_version_id: "v-gp", asked: "last", answer: "right", compared_with: "10" }], undefined]);
 });
 
 test("can't count needs a reason, sends no number, and says it takes the other places off too", async () => {

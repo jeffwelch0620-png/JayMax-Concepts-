@@ -158,7 +158,7 @@ export function NightCountWalk({ rid, setup, flows, by, scope, before = [], land
         // exactly the same count and key, so a second tap never makes a second count.
         let a = sent.get(at); if (a && a.mark !== mark) a = null;
         if (!a) {
-          const body = toBody({ count, flow: f, entries, timezone, now: took[i], by, extras: { oldest, low, thrown, notes, ...(later ? { what: "Counted the next morning" } : {}) } });
+          const body = toBody({ count, flow: f, entries, timezone, now: took[i], by, extras: { oldest, low, thrown, notes, setup, ok, ...(later ? { what: "Counted the next morning" } : {}) } });
           if (body.note.length > (later ? 1500 : 2000)) throw new Error(`Shorten the thrown out and notes boxes; together they can hold about ${later ? "1,400" : "1,900"} characters.`);
           const checked = await onPreview(body);
           a = { key: crypto.randomUUID(), body: { body, expected_review_hash: checked.reviewHash, reviewed: true }, mark, flow: f }; hold(a);

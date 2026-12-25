@@ -11,7 +11,7 @@ const card = "bg-jm-surface border border-jm-line rounded-2xl p-5";
 const alt = "min-h-[52px] rounded-xl px-4 text-base font-semibold bg-jm-surface text-jm-ink-strong border-2 border-jm-line-strong";
 const warn = "rounded-xl bg-jm-warn-soft text-jm-warn font-semibold p-3";
 const detail = e => { const d = e?.response?.data?.detail; return typeof d === "string" ? d : Array.isArray(d) ? d.map(x => x.msg).join("; ") : e?.message || "Request failed"; };
-const missedBody = b => ({ counted_at: b.performed_at, lines: b.lines, note: b.note });
+const missedBody = b => ({ counted_at: b.performed_at, lines: b.lines, note: b.note, ...(b.answers ? { answers: b.answers } : {}) });
 
 export function CountMissed({ rid, eventId, maker, onClose, now }) {
   const [data, setData] = useState(null), [error, setError] = useState(""), [saved, setSaved] = useState(false), [bulk, setBulk] = useState(null);

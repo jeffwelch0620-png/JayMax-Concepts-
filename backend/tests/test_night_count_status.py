@@ -37,10 +37,10 @@ class NightCountStatusDatabaseTests(day.PrepDayTaskTests):
         r = await self.status(store, night); self.assertEqual(r.status_code, 200, r.text)
         return {f['track']: f for f in r.json()['flows']}
 
-    async def count(self, track=None, at='22:00', by='tester', kind='initial', predecessor=None, lines=0, store='berts', night=NIGHT, not_counted=None, later=None):
+    async def count(self, track=None, at='22:00', by='tester', kind='initial', predecessor=None, lines=0, store='berts', night=NIGHT, not_counted=None, later=None, checks=None):
         """A nightly count written directly, as a night manager's session or a manager would save it (lines: 0 or 1, the fixture has one item)."""
         event = uuid4()
-        body = {**({'body': {'track': track}} if track else {}), **({'not_counted': not_counted} if not_counted else {}), **({'counted_later': later} if later else {})}
+        body = {**({'body': {'track': track}} if track else {}), **({'not_counted': not_counted} if not_counted else {}), **({'counted_later': later} if later else {}), **({'checks': checks} if checks else {})}
         async with self.pool.acquire() as c, c.transaction():
             await c.execute('SET LOCAL session_replication_role = replica')
             prior = await c.fetchrow('SELECT root_id, revision FROM prep_inventory.observations WHERE id=$1', predecessor) if predecessor else None
@@ -92,7 +92,12 @@ class NightCountStatusDatabaseTests(day.PrepDayTaskTests):
         await self.count('bulk', at='22:10')
         flows = await self.read()
         self.assertEqual(flows['daily']['count']['not_counted'], [{'product_id': 'x', 'name': 'Invented sauce', 'reason': 'not_found'}])
-        self.assertEqual(flows['bulk']['count']['not_counted'], [])
+        self.assertEqual((flows['bulk']['count']['not_counted'], flows['bulk']['count']['checks']), ([], []))
+
+    async def test_an_odd_number_shows_what_was_asked_and_the_answer(self):
+        asked = {'product_id': 'x', 'name': 'Invented sauce', 'asked': 'last', 'counted': '52', 'compared_with': '14.5', 'base_unit': 'qt', 'answer': 'right'}
+        await self.count('daily', lines=1, checks=[asked | {'zone_code': 'line'}])
+        self.assertEqual((await self.read())['daily']['count']['checks'], [asked])
 
     async def test_a_missed_item_counted_the_next_morning_leaves_the_closers_name(self):
         member = await self.member('Invented Night Lead')

@@ -1,6 +1,7 @@
 import { countStamp, lineUnit, remembered } from "./zoneCount";
 import { countNight } from "./countDraft";
 import { COOLER, areaKey, hasUnit, isStorage, matchSheet, sheetColumn } from "./bulkCountSheet";
+import { baseText } from "./countChecks";
 import { locationTotal } from "./overviewDecimal";
 
 // The nightly count (Jeff 2026-12-21), without the screen: which lines and boxes there are, in
@@ -99,32 +100,38 @@ export const overPar = (value, par) => par > 0 && value > par * 2;
 
 // "42 lb": every place added up, for the review. "" when it can't be worked out.
 export function totalText(line, entries) {
-  const n = baseTotal(line, entries), quarts = line.baseUnit === "fl_oz" && n >= 32, at = n => String(Math.round(n * 100) / 100);
-  return !Number.isFinite(n) || !line.baseUnit ? "" : quarts ? `${at(n / 32)} qt` : `${at(n)} ${line.baseUnit === "fl_oz" ? "fl oz" : line.baseUnit}`;
+  const n = baseTotal(line, entries);
+  return !Number.isFinite(n) || !line.baseUnit ? "" : baseText(n, line.baseUnit);
 }
 export function baseTotal(line, entries) {
   return line.boxes.reduce((sum, b) => sum + Number(amount(entries, b.key)) * Number(unitOf(line, entries, b)?.base_units_per_source_unit), 0);
 }
 
-// What to ask about a line, or null. Each question has an id that carries the answer it was asked
-// about, so changing the number or the unit asks again and confirming it does not.
-export function question(line, entries, setup, ok = {}, box = null) {
-  if (entries.cant[line.id]) return null;
+// Every question the numbers on a line raise, answered or not, in the order they are asked. Each has an id that carries
+// the answer it was asked about, so changing the number or the unit asks again and confirming it does not.
+export function questions(line, entries, setup, box = null) {
+  if (entries.cant[line.id]) return [];
+  const asked = [];
   for (const b of line.boxes) {
     if ((box && b !== box) || b.column !== "line" || !filled(entries, b.key)) continue;
     const unit = unitOf(line, entries, b);
     // Full buckets on the line are possible but rare: a pan count typed as buckets is ten times too big.
     if (!unit || Number(amount(entries, b.key)) === 0 || !line.sheet || !hasUnit([unit], line.sheet.bulkUnits) || hasUnit([unit], line.sheet.panUnits)) continue;
-    const id = `${b.key}|unit|${unit.id}`;
-    if (!ok[id]) return { id, kind: "unit", box: b, unit: unit.source_unit };
+    asked.push({ id: `${b.key}|unit|${unit.id}`, kind: "unit", box: b, unit: unit.source_unit });
   }
-  if (lineState(line, entries) !== "counted") return null;
-  const total = baseTotal(line, entries), last = Number(setup.lastCounts?.[line.id]?.base_quantity), par = Number(setup.pars?.[line.id]);
-  const id = `${line.id}|amount|${total}`;
-  if (!Number.isFinite(total) || ok[id]) return null;
-  if (needsCheck(total, last)) return { id, kind: "last", total, compare: last };
-  return overPar(total, par) ? { id, kind: "par", total, compare: par } : null;
+  if (lineState(line, entries) !== "counted") return asked;
+  const total = baseTotal(line, entries), last = Number(setup.lastCounts?.[line.id]?.base_quantity), par = Number(setup.pars?.[line.id]), id = `${line.id}|amount|${total}`;
+  if (!Number.isFinite(total)) return asked;
+  if (needsCheck(total, last)) asked.push({ id, kind: "last", total, compare: last });
+  else if (overPar(total, par)) asked.push({ id, kind: "par", total, compare: par });
+  return asked;
 }
+// The next one to ask, or null.
+export const question = (line, entries, setup, ok = {}, box = null) => questions(line, entries, setup, box).find(q => !ok[q.id]) || null;
+
+// What the closer was asked about the numbers being sent, and the answer, for the server to keep on the count.
+const answersFor = (line, entries, setup, ok) => questions(line, entries, setup).filter(q => ok[q.id]).map(q => ({ product_version_id: line.versionId, asked: q.kind, answer: "right",
+  ...(q.kind === "unit" ? { zone_code: q.box.zone, source_unit: q.unit } : { compared_with: String(Math.round(q.compare * 1e4) / 1e4) }) }));
 
 // Whether a part was already saved tonight, from when the server's last count of it was taken. A count from
 // earlier in the day (before 3 PM), or the late save of the night before, is not tonight's; when the server
@@ -149,9 +156,11 @@ export function saveTimes(n, timezone, tap) {
 
 // One prep list's part of the night. Each is saved as its own count, because each prep sheet reads its own.
 export function toBody({ count, flow = null, entries, timezone, now, by, extras = {} }) {
-  const { oldest = {}, low = {}, thrown = "", notes = "", what = "Nightly count" } = extras;
+  const { oldest = {}, low = {}, thrown = "", notes = "", what = "Nightly count", setup = {}, ok = {} } = extras;
   const states = count.lines.filter(l => l.flow === flow).map(l => [l, lineState(l, entries)]);
   const not_counted = states.filter(([, s]) => s === "cant").map(([l]) => ({ product_version_id: l.versionId, reason: entries.cant[l.id] }));
+  // An older server refuses a count with anything it doesn't know, so answers go only to one that keeps them.
+  const answers = setup.keepsAnswers ? states.filter(([, s]) => s === "counted").flatMap(([l]) => answersFor(l, entries, setup, ok)) : [];
   const note = [`${what} by ${by}`, thrown.trim() && `Thrown out: ${thrown.trim()}`, notes.trim() && `Notes: ${notes.trim()}`].filter(Boolean).join(" · ");
   return { ...countStamp(timezone, now), calendar_date_confirmed: true, note, complete_scope_confirmed: true, zone_layout_id: count.layoutId, ...(flow ? { track: flow } : {}),
     lines: states.filter(([, s]) => s === "counted").map(([l]) => {
@@ -159,5 +168,5 @@ export function toBody({ count, flow = null, entries, timezone, now, by, extras 
       const extra = [oldest[l.id]?.trim() && `oldest made ${oldest[l.id].trim()}`, low[l.id] && "low before the next delivery"].filter(Boolean);
       return { product_version_id: l.versionId, profile_id: unit.profile_id, evidence: `${what}: ${by}${extra.length ? ` (${extra.join("; ")})` : ""}`,
         zones: l.boxes.map(b => ({ zone_code: b.zone, quantity: amount(entries, b.key), ...(unit.perZone ? { profile_id: unitOf(l, entries, b).id } : {}) })) };
-    }), ...(not_counted.length ? { not_counted } : {}) };
+    }), ...(not_counted.length ? { not_counted } : {}), ...(answers.length ? { answers } : {}) };
 }
