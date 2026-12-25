@@ -142,7 +142,9 @@ class NotReceivedDatabaseTests(supply.MakerCopyCountTests):
         self.assertEqual(await self.most(), all_in)                                 # on its way, and one held
         await self.accept(rid, '2'); self.assertEqual(await self.most(), all_in)    # checked in
         await self.moved('received', rid, '0.5'); self.assertEqual(await self.most(), all_in)
+        before = datetime.now(timezone.utc)
         await self.moved('thrown_out', rid, '0.5', reason='spoiled'); self.assertEqual(await self.most(), (D(5), D('2.5'), D('7.5')))
+        self.assertEqual(await self.most(until=before), all_in)                     # it was still there for a count taken before that
         self.assertEqual(await self.most(until=datetime.now(timezone.utc) - timedelta(days=1)), (D(5), D(0), D(5)))     # signed off after the count being corrected
         # A count after all that has it, except what is still at the kitchen, which is none now.
         await self.count('6', datetime.now(timezone.utc) + timedelta(minutes=1), night=self.today)

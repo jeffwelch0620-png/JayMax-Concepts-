@@ -147,7 +147,9 @@ async def most_possible(conn, store, at, timezone_name, until=None):
         WHERE b.store_id=$1 AND b.kind<>'void' AND coalesce(to_jsonb(b)->>'source_kind','production')='production' AND b.performed_at>s.counted_at AND ($4::timestamptz IS NULL OR b.performed_at<=$4)
           AND NOT EXISTS(SELECT 1 FROM prep_inventory.batch_events n WHERE n.predecessor_id=b.id) GROUP BY b.product_id''', store, *since, until))
     if delivered:
-        rows += await conn.fetch('''SELECT s.product_id, sum(r.for_need+r.unsure) AS amount FROM (SELECT DISTINCT counted_at FROM unnest($2::timestamptz[]) AS x(counted_at)) d
+        # What was thrown out at the Bulk kitchen after until was still there then.
+        rows += await conn.fetch('''SELECT s.product_id, sum(r.for_need+r.unsure+coalesce((SELECT sum(x.base_quantity) FROM prep_inventory.bulk_held_moves x WHERE x.request_id=r.request_id AND x.ordinal=r.ordinal
+                AND x.action='thrown_out' AND x.performed_at>$4 AND NOT EXISTS(SELECT 1 FROM prep_inventory.bulk_held_moves b WHERE b.takes_back=x.id)), 0)) AS amount FROM (SELECT DISTINCT counted_at FROM unnest($2::timestamptz[]) AS x(counted_at)) d
             CROSS JOIN LATERAL prep_inventory.bulk_not_received(d.counted_at) r
             JOIN unnest($3::uuid[], $2::timestamptz[]) AS s(product_id, counted_at) ON s.product_id=r.product_id AND s.counted_at=d.counted_at
             WHERE r.store_id=$1 AND ($4::timestamptz IS NULL OR r.signed_at<=$4) GROUP BY s.product_id''', store, since[1], since[0], until)
