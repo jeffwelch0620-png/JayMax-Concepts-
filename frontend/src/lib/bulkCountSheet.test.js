@@ -1,4 +1,4 @@
-import { SHEET, storeSheet, startUnit, paperLabels } from "./bulkCountSheet";
+import { SHEET, storeSheet, startUnit, paperLabels, matchSheet, isPieceItem } from "./bulkCountSheet";
 
 const line = name => SHEET.flatMap(s => s.items).filter(i => i.name === name);
 
@@ -36,4 +36,30 @@ test("red onion rounds start on the deep 1/6 pan, not the 8 lb third pan (Jeff, 
   expect(startUnit(profiles.filter(p => p.id !== "deep"), rounds.panUnits)).toBe("lb");
   // Sliced red onion keeps its third pan.
   expect(line("Red onion, sliced")[0].panUnits).toEqual(["third pan"]);
+});
+
+test("lines find their item by its master name or its older app name (Jeff, Dec 22 master names)", () => {
+  const find = (code, products, line) => matchSheet(code, products).sections.flatMap(s => s.items).find(i => i.name === line).product;
+  const old = [{ product_id: "a", name: "Julienne red onion" }, { product_id: "b", name: "Sliced red onion" }, { product_id: "c", name: "Julienne peppers" }, { product_id: "d", name: "Beef tips" }];
+  const renamed = [{ product_id: "a", name: "Red onion, sliced" }, { product_id: "b", name: "Red onion, rounds" }, { product_id: "c", name: "Green pepper, sliced" }, { product_id: "d", name: "Beef tips, trim" }];
+  for (const products of [old, renamed]) {
+    expect(find("BRT", products, "Red onion, sliced").product_id).toBe("a");
+    expect(find("BRT", products, "Red onion, rounds").product_id).toBe("b");
+    expect(find("BRT", products, "Green pepper, sliced").product_id).toBe("c");
+    expect(find("BRT", products, "Beef tips, trim").product_id).toBe("d");
+    expect(matchSheet("BRT", products).others).toEqual([]);
+  }
+  // Rudd's own copies keep their own names, so they stay separate from the Bert's items made at Rudd's.
+  const rudds = [{ product_id: "r1", name: "Red onion, sliced (Rudd's)" }, { product_id: "b1", name: "Red onion, sliced" }];
+  expect(find("RUD", rudds, "Red onion, sliced").product_id).toBe("r1");
+  expect(matchSheet("RUD", rudds).others.map(p => p.product_id)).toEqual(["b1"]);
+  // Steaks still read as pieces by either name form.
+  expect(isPieceItem("BRT", "Ribeye 14 oz")).toBe(isPieceItem("BRT", "ribeye 14 oz"));
+});
+
+test("beef tips backup is counted in 8 oz bags (Jeff, Dec 20)", () => {
+  const tips = line("Beef tips, trim")[0];
+  expect(tips.bulk).toBe("8-oz bag");
+  const profiles = [{ id: "lb", source_unit: "lb", base_units_per_source_unit: "1" }, { id: "bag", source_unit: "bag", base_units_per_source_unit: "0.5" }];
+  expect(startUnit(profiles, tips.bulkUnits)).toBe("bag");
 });
