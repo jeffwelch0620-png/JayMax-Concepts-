@@ -46,7 +46,7 @@ export const SHEET = [
     { name: "Pork chops, cut (4 oz)", products: { BRT: "Pork chops" }, pieces: true, pan: "chops", panUnits: ["each"] }] },
   { title: { BRT: "OTHER MEATS", RUD: "MEATS" }, items: [
     // Tips are bagged 8 oz raw (Jeff 2026-12-20; the app has an 8 oz "bag" unit), so backup is counted in bags.
-    { name: "Beef tips, trim", products: { BRT: ["Beef tips, trim", "Beef tips"] }, bulk: "8-oz bag", pan: "1/6 pan", partial: false, bulkUnits: ["bag", "lb"], panUnits: ["sixth pan"] },
+    { name: "Beef tips, trim", products: { BRT: ["Beef tips, trim", "Beef tips"] }, bulk: "8-oz bag", pan: "1/6 pan", partial: false, bulkUnits: ["bag"], panUnits: ["sixth pan"] },
     { name: "Pork, pulled", products: { BRT: "Pulled pork" }, bulk: "5-gal bucket = 20 lb", pan: "1/2 pan", partial: true, bulkUnits: ["bucket"], panUnits: ["half pan"] },
     { name: "Pork, pulled", products: { RUD: "Pulled pork (Rudd's)" }, bulk: "5-gal bucket = 20 lb", pan: "portions", panNote: "5 oz each", highlight: true, partial: true, bulkUnits: ["bucket"], panUnits: ["portion"] },
     { name: "Ham, deli-sliced", products: { BRT: "Sliced deli ham", RUD: "Sliced deli ham (Rudd's)" }, bulk: "2-lb bag", pan: "1/6 pan", panNote: "~1.5 lb", ...deli("2-lb bag") },

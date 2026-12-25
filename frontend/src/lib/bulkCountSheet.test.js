@@ -62,4 +62,8 @@ test("beef tips backup is counted in 8 oz bags (Jeff, Dec 20)", () => {
   expect(tips.bulk).toBe("8-oz bag");
   const profiles = [{ id: "lb", source_unit: "lb", base_units_per_source_unit: "1" }, { id: "bag", source_unit: "bag", base_units_per_source_unit: "0.5" }];
   expect(startUnit(profiles, tips.bulkUnits)).toBe("bag");
+  // With no bag unit set up, the count starts on lb and the paper says so, so 8 bags are never saved as 8 lb.
+  const lbOnly = profiles.filter(p => p.id === "lb");
+  expect(startUnit(lbOnly, tips.bulkUnits)).toBe("lb");
+  expect(paperLabels({ ...tips, product: { product_id: "d" } }, lbOnly).bulk).toBe("write lb");
 });
