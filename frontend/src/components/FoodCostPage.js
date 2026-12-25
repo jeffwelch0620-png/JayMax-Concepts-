@@ -23,11 +23,11 @@ export function gaps(w) {
     ...(m.sales_days.length === 7 ? ["No Toast sales are in for this week."] : m.sales_days.length ? [`No Toast sales for ${and(m.sales_days.map(dayText))}.`] : m.no_sales ? ["Toast shows no sales for this week."] : []),
     ...m.unread.map(d => `${d.name} invoice ${d.number} has a line with no amount.`), 
     ...m.short.map(d => `${d.name} invoice ${d.number} says ${dollars(Math.abs(Number(d.difference)))} ${Number(d.difference) > 0 ? "more" : "less"} than its lines add up to. ${Number(d.difference) > 0 ? "A line may be missing." : "Check its lines."}`),
-    ...m.twice.map(d => `${d.name} invoice ${d.number} was brought in twice. Put it on the record at the store that bought it, and the other one stops counting.`)];
+    ...m.twice.map(d => `${d.name} invoice ${d.number} ${d.posted ? "is on the record twice. Only one of them can be right." : "was brought in twice. Put it on the record at the store that bought it, and the other one stops counting."}`)];
 }
 function notes(w) {
   const k = w.notes;
-  return [...k.held.map(d => `${d.name} invoice ${d.number} ${d.difference == null ? "doesn't add up" : `is off by ${dollars(Math.abs(Number(d.difference)))}`}. It counts as its lines read.`),
+  return [...k.held.map(d => `${d.name} invoice ${d.number} ${Number(d.difference) ? `is off by ${dollars(Math.abs(Number(d.difference)))}` : "couldn't be checked against its total"}. It counts as its lines read.`),
     k.review_days.length && `Toast marked ${n(k.review_days.length, "day")} for a check. ${k.review_days.length === 1 ? "Its" : "Their"} sales still count.`,
     ...k.elsewhere.filter(d => some(d.food)).map(d => `${size(d.food)} of this food was delivered to ${d.name}. It counts here because this store bought it.`),
     some(w.moved) && (Number(w.moved) < 0 ? `${size(w.moved)} of stock went to another store, so it's taken off.` : `${size(w.moved)} of stock came from another store, so it's added.`),

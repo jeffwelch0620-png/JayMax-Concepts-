@@ -117,7 +117,7 @@ class WeekTests(unittest.TestCase):
         w = self.weeks([*full(MON), invoice(MON, line(None), number='S-1')], sold(MON))[0]
         self.assertEqual((w['state'], w['missing']['unread']), ('incomplete', [{'name': 'US Foods', 'number': 'S-1'}]))
         w = self.weeks([*full(MON), invoice(MON, '9', number='S-2', twice=True)], sold(MON))[0]
-        self.assertEqual((w['state'], w['missing']['twice']), ('incomplete', [{'name': 'US Foods', 'number': 'S-2'}]))
+        self.assertEqual((w['state'], w['missing']['twice']), ('incomplete', [{'name': 'US Foods', 'number': 'S-2', 'posted': False}]))
 
     def test_an_invoice_that_does_not_add_up_counts_and_is_named(self):
         off = invoice(MON, '40', number='S-3', gap='-3')
@@ -131,6 +131,15 @@ class WeekTests(unittest.TestCase):
         w = self.weeks([*full(MON), far], sold(MON))[0]
         self.assertEqual((w['state'], w['food_percent'], w['missing']['short'], w['notes']['held']), ('incomplete', None, [{'name': 'US Foods', 'number': 'S-4', 'difference': D('600')}], []))
         self.assertEqual(self.weeks([*full(MON), {**far, 'posted': True}], sold(MON))[0]['state'], 'complete')
+        # PFG prints its own subtotal. A blank tax cell, or a discount on the whole invoice, must not hide the gap.
+        pfg = dict(vendor='pfg', net_after_adjustment_source=None, net_before_adjustment_source=None, delivery_adjustment_source=None, fees_source=D('12'))
+        for header, gap in ((dict(total_source=D('1012'), subtotal_source=D('1000'), tax_source=None, discount_source=D(0)), D('600')),
+                            (dict(total_source=D('1012'), subtotal_source=None, tax_source=None, discount_source=None), D('600')),
+                            (dict(total_source=D('312'), subtotal_source=D('400'), tax_source=D(0), discount_source=D('100')), D('-100'))):
+            w = self.weeks([*full(MON), invoice(MON, '400', number='S-5', **pfg, **header)], sold(MON))[0]
+            self.assertEqual((w['state'], [x['difference'] for x in w['missing']['short']]), ('incomplete', [gap]), header)
+        w = self.weeks([*full(MON), invoice(MON, '400', number='S-6', **pfg, total_source=None, subtotal_source=None, tax_source=None, discount_source=None)], sold(MON))[0]
+        self.assertEqual((w['state'], w['notes']['held']), ('complete', [{'name': 'PFG', 'number': 'S-6', 'difference': None}]), 'it states no total, so there is nothing to hold it against')
 
     def test_stock_delivered_to_another_kitchen_stays_with_the_store_that_bought_it(self):
         bulk = invoice(MON, '80', line('20', 'BAG, SAMPLE'), ship_to='SAMPLE KITCHEN')
@@ -138,9 +147,11 @@ class WeekTests(unittest.TestCase):
         self.assertEqual((w['food'], w['notes']['elsewhere']), (D('180'), [{'name': 'SAMPLE KITCHEN', 'food': D('80')}]))
 
     def test_a_received_store_transfer_moves_its_cost(self):
-        w = self.weeks(full(MON, '200'), sold(MON), [{'record_date': date(2026, 11, 4), 'cost': D('-25')}, {'record_date': date(2026, 11, 9), 'cost': D('5')}])
+        w = self.weeks(full(MON, '200'), sold(MON), [{'record_date': date(2026, 11, 4), 'cost': D('-25'), 'kind': 'food'}, {'record_date': date(2026, 11, 9), 'cost': D('5'), 'kind': 'food'}])
         self.assertEqual((w[0]['moved'], w[0]['food'], w[0]['bought'], w[0]['food_percent']), (D('-25'), D('175'), D('175'), D('25.0')))
         self.assertEqual(w[1]['moved'], D('5'))
+        cola = self.weeks([*full(MON, '200'), invoice(MON, line('40', 'SYRUP, FONTN COLA'))], sold(MON), [{'record_date': MON, 'cost': D('-5'), 'kind': 'drinks'}])[0]
+        self.assertEqual((cola['food'], cola['drinks'], cola['bought']), (D('200'), D('35'), D('235')), 'a drink sent over is still a drink')
 
     def test_this_week_is_running_and_gets_no_percent(self):
         now = date(2026, 11, 23)
@@ -340,7 +351,12 @@ class FoodCostDatabaseTests(moved.StoreTransferDatabaseTests):
         got = await self.step('rudds', t, action='receive', received_base_quantity='8', record_date='2026-10-06', note='x'); self.assertEqual(got.status_code, 200, got.text)
         after = FIRST + WEEK
         self.assertEqual([(await self.week(after, s))['moved'] for s in ('berts', 'rudds')], [D('-8.00'), D('8.00')])
-        async with self.pool.acquire() as c: await c.execute('DROP TABLE integrations.toast_daily_sales')
+        async with self.pool.acquire() as c:
+            self.assertEqual([m['kind'] for m in await food_cost.read_moves(c, 'rudds', after, after + WEEK)], ['food'])
+            # Read again as if the invoice line had been a fountain syrup: the move follows the line that priced it.
+            with patch.object(food_cost, 'sort_line', lambda vendor, category, name, decided: (vendor, name, decided)):
+                self.assertEqual([m['kind'] for m in await food_cost.read_moves(c, 'rudds', after, after + WEEK)], [('pfg', 'Synthetic food 1', 'food')])
+            await c.execute('DROP TABLE integrations.toast_daily_sales')
         r = await self.read()
         self.assertEqual((r['available'], 'weeks' in r), (False, False))
 

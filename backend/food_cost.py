@@ -74,6 +74,15 @@ def fees(header, totals):
     return totals.get('storeCost') or 0
 
 
+def shortfall(header, totals):
+    """How far the supplier's own figures for the goods are from the lines, at the worst; None when it states none.
+    document_totals leaves this open when a fee or tax cell is blank, or a discount is on the whole invoice."""
+    if totals['lineTotal'] is None: return None
+    stated = [header.get(k) for k in ('subtotal_source', 'net_after_adjustment_source')]
+    if header.get('total_source') is not None: stated.append(header['total_source'] - fees(header, totals))
+    return max((s - totals['lineTotal'] for s in stated if s is not None), key=abs, default=None)
+
+
 def build_week(monday, invoices, sales, moves, today):
     sunday = monday + timedelta(days=6)
     running = sunday >= today
@@ -81,7 +90,7 @@ def build_week(monday, invoices, sales, moves, today):
     unread, short, twice, held, elsewhere = [], [], [], [], {}
     for doc in invoices:
         name = {'name': doc['vendor_name'], 'number': doc['number']}
-        if doc['twice']: twice.append(name)
+        if doc['twice']: twice.append({**name, 'posted': doc['posted']})
         if any(x['amount'] is None for x in doc['lines']): unread.append(name)
         away = doc['ship_to'] and doc['customer_name'] and doc['ship_to'].strip().upper() != doc['customer_name'].strip().upper()
         for x in doc['lines']:
@@ -92,11 +101,12 @@ def build_week(monday, invoices, sales, moves, today):
         dollars['fees'] += fees(doc['header'], totals)
         if totals['status'] == 'held' and not doc['posted'] and name not in unread:
             # A few dollars off changes no percent. Far off can be a line that never came in, so the week waits.
-            gap = totals['difference']
+            gap = shortfall(doc['header'], totals)
             (short if gap is not None and abs(gap) > STORE_COST_LIMIT else held).append({**name, 'difference': gap})
+    for m in moves: dollars[m['kind']] += m['cost']
     moved = sum((m['cost'] for m in moves), Decimal(0))
-    food = dollars['food'] + moved
-    bought = food + dollars['drinks'] + dollars['supplies']
+    food = dollars['food']
+    bought = sum(dollars[k] for k in KINDS)
     sold = sum((d['net_sales'] or 0 for d in sales), Decimal(0))
     missing = {'sales_days': [], 'no_sales': False, 'deliveries': [], 'unread': [], 'short': [], 'twice': []}
     if not running:
@@ -180,10 +190,16 @@ async def read_invoices(conn, store, start, end):
 
 
 async def read_moves(conn, store, start, end):
-    """Stock received from, or by, another store at cost (store_transfers.py): in for the one, out for the other."""
+    """Stock received from, or by, another store at cost (store_transfers.py): in for the one, out for the other. It is
+    the kind of thing the invoice line that priced it is."""
     if not await analytics._has(conn, 'actual_inventory.transfer_movements'): return []
-    return [dict(r) for r in await conn.fetch('''SELECT record_date, cost_amount AS cost FROM actual_inventory.transfer_movements
-        WHERE store_id=$1 AND record_date BETWEEN $2 AND $3''', store, start, end)]
+    rows = await conn.fetch('''SELECT v.record_date, v.cost_amount AS cost, i.vendor_id, l.vendor_category_raw AS category, l.description_snapshot AS description,
+            m.classification AS decided
+        FROM actual_inventory.transfer_movements v JOIN actual_inventory.store_transfers t ON t.id=v.transfer_id
+        JOIN purchasing.mapping_decisions m ON m.id=t.cost_mapping_id JOIN purchasing.document_lines l ON l.id=m.line_id
+        JOIN purchasing.document_versions d ON d.id=l.document_version_id JOIN purchasing.document_identities i ON i.id=d.document_id
+        WHERE v.store_id=$1 AND v.record_date BETWEEN $2 AND $3''', store, start, end)
+    return [{'record_date': r['record_date'], 'cost': r['cost'], 'kind': sort_line(r['vendor_id'], r['category'], r['description'], r['decided'])} for r in rows]
 
 
 def today_of(now):
