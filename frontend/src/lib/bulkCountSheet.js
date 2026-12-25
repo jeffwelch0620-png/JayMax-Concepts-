@@ -30,11 +30,11 @@ export const SHEET = [
     { name: "Tartar sauce", products: { BRT: "Tartar sauce" }, bulk: "bulk container", pan: "1/6 pan", ...sauce(["bulk container", "container"], ["sixth pan"]) }] },
   { title: "VEGETABLES & ONIONS", items: [
     { name: "Green pepper, chopped", products: { BRT: "Chopped green pepper" }, bulk: "5-gal bucket = 17.5 lb", pan: "1/3 pan", panNote: "~2.5 lb", ...veg },
-    { name: "Green pepper, sliced", products: { BRT: "Julienne peppers", RUD: "Julienne peppers (Rudd's)" }, bulk: "5-gal bucket / bin = 17.5 lb", pan: "1/3 pan", panNote: "~2.5 lb", ...veg },
+    { name: "Green pepper, sliced", products: { BRT: ["Green pepper, sliced", "Julienne peppers"], RUD: ["Green pepper, sliced (Rudd's)", "Julienne peppers (Rudd's)"] }, bulk: "5-gal bucket / bin = 17.5 lb", pan: "1/3 pan", panNote: "~2.5 lb", ...veg },
     { name: "White onion, chopped", products: { BRT: "Chopped white onion" }, bulk: "5-gal bucket = 20 lb", pan: "1/3 pan", panNote: "~2.5 lb", ...veg },
-    { name: "Red onion, sliced", products: { BRT: "Julienne red onion", RUD: "Julienne red onion (Rudd's)" }, bulk: "5-gal bucket / bin = 15 lb", pan: "1/3 pan", ...veg },
+    { name: "Red onion, sliced", products: { BRT: ["Red onion, sliced", "Julienne red onion"], RUD: ["Red onion, sliced (Rudd's)", "Julienne red onion (Rudd's)"] }, bulk: "5-gal bucket / bin = 15 lb", pan: "1/3 pan", ...veg },
     // Rounds sit in deep 1/6 pans on the line (Jeff 2026-12-23), so the line starts on that pan, not the 8 lb third pan.
-    { name: "Red onion, rounds", products: { BRT: "Sliced red onion", RUD: "Sliced red onion (Rudd's)" }, bulk: "8-qt Cambro", pan: "1/6 pan deep", ...veg, bulkUnits: ["8-qt cambro", "cambro"], panUnits: ["sixth pan deep", "sixth pan"] },
+    { name: "Red onion, rounds", products: { BRT: ["Red onion, rounds", "Sliced red onion"], RUD: ["Red onion, rounds (Rudd's)", "Sliced red onion (Rudd's)"] }, bulk: "8-qt Cambro", pan: "1/6 pan deep", ...veg, bulkUnits: ["8-qt cambro", "cambro"], panUnits: ["sixth pan deep", "sixth pan"] },
     { name: "Onion, frizzled", products: { RUD: "Frizzled Onions" }, bulk: "bin", pan: "pans on line", ...veg, bulkUnits: ["bin"], panUnits: ["pan"] }] },
   { title: "PASTA (cooked)", items: [
     { name: "Spaghetti, cooked", products: { BRT: "Cooked spaghetti" }, bulk: "5-gal bucket = 1 batch", pan: "small bucket", panNote: "2 = 1 batch", partial: true, bulkUnits: ["bucket"], panUnits: ["small bucket"] },
@@ -45,7 +45,8 @@ export const SHEET = [
     { name: "Sirloin, cut (8 oz)", products: { BRT: "Sirloin 8 oz" }, pieces: true, pan: "steaks", panUnits: ["each"] },
     { name: "Pork chops, cut (4 oz)", products: { BRT: "Pork chops" }, pieces: true, pan: "chops", panUnits: ["each"] }] },
   { title: { BRT: "OTHER MEATS", RUD: "MEATS" }, items: [
-    { name: "Beef tips, trim", products: { BRT: "Beef tips" }, bulk: "bag (write lb)", pan: "1/6 pan", partial: false, bulkUnits: ["lb"], panUnits: ["sixth pan"] },
+    // Tips are bagged 8 oz raw (Jeff 2026-12-20; the app has an 8 oz "bag" unit), so backup is counted in bags.
+    { name: "Beef tips, trim", products: { BRT: ["Beef tips, trim", "Beef tips"] }, bulk: "8-oz bag", pan: "1/6 pan", partial: false, bulkUnits: ["bag"], panUnits: ["sixth pan"] },
     { name: "Pork, pulled", products: { BRT: "Pulled pork" }, bulk: "5-gal bucket = 20 lb", pan: "1/2 pan", partial: true, bulkUnits: ["bucket"], panUnits: ["half pan"] },
     { name: "Pork, pulled", products: { RUD: "Pulled pork (Rudd's)" }, bulk: "5-gal bucket = 20 lb", pan: "portions", panNote: "5 oz each", highlight: true, partial: true, bulkUnits: ["bucket"], panUnits: ["portion"] },
     { name: "Ham, deli-sliced", products: { BRT: "Sliced deli ham", RUD: "Sliced deli ham (Rudd's)" }, bulk: "2-lb bag", pan: "1/6 pan", panNote: "~1.5 lb", ...deli("2-lb bag") },
@@ -57,9 +58,13 @@ export const SHEET = [
 ];
 
 const fold = s => String(s || "").trim().toLowerCase();
+// The app item a line counts at a store, by name. A line can list its master name first and the
+// item's older app name after it (Jeff 2026-12-22, master names from rules/item-names.csv), so the
+// sheet keeps working before and after the items are renamed on the server.
+export const productNames = (item, code) => [].concat(item.products[code] || []);
 // Steaks and chops are counted and cut one by one (Jeff 2026-12-21: "Steaks and chops are individual"), so
 // the Bulk prep sheet shows them in pieces, not batches.
-export const isPieceItem = (code, name) => SHEET.some(sec => sec.items.some(i => i.pieces && i.products[code] === name));
+export const isPieceItem = (code, name) => SHEET.some(sec => sec.items.some(i => i.pieces && productNames(i, code).some(n => fold(n) === fold(name))));
 export const sectionTitle = (section, code) => typeof section.title === "string" ? section.title : section.title[code];
 
 // The store's sheet: its sections and lines in paper order (lines for this store only).
@@ -74,7 +79,7 @@ export function matchSheet(code, products) {
   const byName = new Map(products.map(p => [fold(p.name), p]));
   const used = new Set();
   const sections = storeSheet(code).map(s => ({ ...s, items: s.items.map(i => {
-    const product = byName.get(fold(i.products[code])) || null;
+    const product = productNames(i, code).map(n => byName.get(fold(n))).find(Boolean) || null;
     if (product) used.add(product.product_id);
     return { ...i, product };
   }) }));
