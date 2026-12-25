@@ -93,8 +93,10 @@ export function lineState(line, entries) {
   return line.boxes.length && line.boxes.every(b => answered(line, entries, b)) ? "counted" : "open";
 }
 
-// Under half or over double the last count. With no last count there is nothing to compare.
-export const needsCheck = (value, last) => last > 0 && (value < last / 2 || value > last * 2);
+// More than there could be: over the last count plus what was made or delivered since, by more than 5% (counts are rounded
+// to a quarter pan). The server works the most out, and again at save (backend/prep_count_checks.py). It says nothing for an
+// item it can't know, and then there is nothing to compare.
+export const overPossible = (value, most) => !!most && value > Number(most.most) * 1.05 + 1e-6;
 // More than double par, even with no earlier count.
 export const overPar = (value, par) => par > 0 && value > par * 2;
 
@@ -120,17 +122,19 @@ export function questions(line, entries, setup, box = null) {
     asked.push({ id: `${b.key}|unit|${unit.id}`, kind: "unit", box: b, unit: unit.source_unit });
   }
   if (lineState(line, entries) !== "counted") return asked;
-  const total = baseTotal(line, entries), last = Number(setup.lastCounts?.[line.id]?.base_quantity), par = Number(setup.pars?.[line.id]), id = `${line.id}|amount|${total}`;
+  const total = baseTotal(line, entries), most = setup.possible?.[line.id], par = Number(setup.pars?.[line.id]), id = `${line.id}|amount|${total}`;
   if (!Number.isFinite(total)) return asked;
-  if (needsCheck(total, last)) asked.push({ id, kind: "last", total, compare: last });
+  if (overPossible(total, most)) asked.push({ id, kind: "possible", total, compare: Number(most.most), last: Number(most.last), added: Number(most.added), night: most.last_night });
   else if (overPar(total, par)) asked.push({ id, kind: "par", total, compare: par });
   return asked;
 }
+// What a closer can say about an odd number, kept as the draft's ok[id]; a draft from before this has true for "right".
+export const ANSWERS = ["right", "delivery_missing"];
 // The next one to ask, or null.
 export const question = (line, entries, setup, ok = {}, box = null) => questions(line, entries, setup, box).find(q => !ok[q.id]) || null;
 
 // What the closer was asked about the numbers being sent, and the answer, for the server to keep on the count.
-const answersFor = (line, entries, setup, ok) => questions(line, entries, setup).filter(q => ok[q.id]).map(q => ({ product_version_id: line.versionId, asked: q.kind, answer: "right",
+const answersFor = (line, entries, setup, ok) => questions(line, entries, setup).filter(q => ok[q.id]).map(q => ({ product_version_id: line.versionId, asked: q.kind, answer: ANSWERS.includes(ok[q.id]) ? ok[q.id] : "right",
   ...(q.kind === "unit" ? { zone_code: q.box.zone, source_unit: q.unit } : { compared_with: String(Math.round(q.compare * 1e4) / 1e4) }) }));
 
 // Whether a part was already saved tonight, from when the server's last count of it was taken. A count from

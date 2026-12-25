@@ -10,7 +10,7 @@ const setup = {
   products: [{ id: "v-gp", product_id: "gp", name: "Chopped green pepper", base_unit: "lb" }, { id: "v-rib", product_id: "rib", name: "Ribeye 14 oz", base_unit: "each" }, { id: "v-cuc", product_id: "cuc", name: "Sliced cucumbers", base_unit: "lb" }],
   profiles: [{ id: "u-bucket", product_version_id: "v-gp", source_unit: "bucket", base_units_per_source_unit: "17.5" }, { id: "u-third", product_version_id: "v-gp", source_unit: "third pan", base_units_per_source_unit: "2.5" },
     { id: "u-each", product_version_id: "v-rib", source_unit: "each", base_units_per_source_unit: "1" }, { id: "u-cuc", product_version_id: "v-cuc", source_unit: "quarter pan", base_units_per_source_unit: "2" }],
-  policy: null, tracks: { gp: "bulk", rib: "bulk", cuc: "daily" }, lastCounts: { rib: { business_date: "2026-12-20", base_quantity: "24" } }, pars: {},
+  policy: null, tracks: { gp: "bulk", rib: "bulk", cuc: "daily" }, lastCounts: { rib: { business_date: "2026-12-20", base_quantity: "24" } }, possible: { rib: { most: "24", last: "20", last_night: "2026-12-20", added: "4" } }, pars: {},
   zoneLayout: { header: { id: "layout-1" }, zones: [{ zone_code: "backup", name: "Backup", product_ids: ["gp"] }, { zone_code: "line", name: "Line", product_ids: ["gp", "rib"] }, { zone_code: "walk-in", name: "Walk-in", product_ids: ["cuc"] }] },
 };
 const now = () => new Date("2026-12-22T02:30:00Z");
@@ -61,20 +61,20 @@ test("Salad Bar is left off the walk for now", async () => {
 test("last night's number is not on the page before the closer types, and an odd one gets a second look", async () => {
   await render(); await press("1", "Next", "Count in quarter pan", "1", "Next", "1", "Next");
   expect(part().textContent).toContain("Ribeye"); expect(part().textContent).not.toContain("24");
-  await press("3", "Next");
-  expect(part().querySelector('[role="alert"]').textContent).toContain("comes to 3 each. The last count was 24 each.");
-  await press("Change it", "2", "0", "Next");
+  await press("3", "2", "Next");
+  expect(part().querySelector('[role="alert"]').textContent).toContain("comes to 32 each. There could be 24 each at most.20 each was counted on Sun, Dec 20, and 4 each was made or delivered since. Take a second look.");
+  await press("Change it", "3", "Next");
   expect(part().textContent).toContain("Ready to save");
 });
 
 test("the total is only looked at once every place is counted, and a confirmed odd number is not asked about again", async () => {
-  api.staffNightCountSetup.mockResolvedValue({ ...setup, keepsAnswers: true, lastCounts: { gp: { base_quantity: "10" } } }); await render();
+  api.staffNightCountSetup.mockResolvedValue({ ...setup, keepsAnswers: true, possible: { gp: { most: "10", last: "10", last_night: "2026-12-20", added: "0" } } }); await render();
   await press("4", "Next"); expect(part().querySelector('[role="alert"]')).toBeNull();   // the cooler alone isn't the total
-  await press("Count in quarter pan", "1", "Next", "1", "Next"); expect(part().querySelector('[role="alert"]').textContent).toContain("comes to 72.5 lb. The last count was 10 lb.");
+  await press("Count in quarter pan", "1", "Next", "1", "Next"); expect(part().querySelector('[role="alert"]').textContent).toContain("comes to 72.5 lb. There could be 10 lb at most.10 lb was counted on Sun, Dec 20, and nothing made or delivered since is in the app.");
   expect(part().querySelector('[role="alert"]').textContent).toContain("Walk-in cooler: 4 bucket · On the line: 1 third pan");
-  await press("Yes, that's right", "2", "4", "Next"); expect(part().textContent).toContain("Ready to save");
+  await press("It's right. A delivery isn't in the app", "2", "4", "Next"); expect(part().textContent).toContain("Ready to save");
   await click(SAVE); expect(api.staffNightCountSave).toHaveBeenCalledTimes(2);
-  expect(sent().map(x => x.answers)).toEqual([[{ product_version_id: "v-gp", asked: "last", answer: "right", compared_with: "10" }], undefined]);
+  expect(sent().map(x => x.answers)).toEqual([[{ product_version_id: "v-gp", asked: "possible", answer: "delivery_missing", compared_with: "10" }], undefined]);
 });
 
 test("can't count needs a reason, sends no number, and says it takes the other places off too", async () => {
@@ -108,7 +108,7 @@ test("a count with nothing counted is not sent, and a list with nothing counted 
 
 test("a reload restores numbers, reasons and checks for the same closer only", async () => {
   await render();
-  await press("2", "Add ½", "Next", "Count in quarter pan", "4", "Next", "1", "Next", "3", "Next", "Yes, that's right");
+  await press("2", "Add ½", "Next", "Count in quarter pan", "4", "Next", "1", "Next", "3", "2", "Next", "Yes, that's right");
   await act(async () => root.render(<div />)); await render();
   expect(part().textContent).toContain("The numbers you typed earlier are still here.");
   await click("Review and saveNot saved yet");
@@ -163,8 +163,8 @@ test("fixing a number after saving is not saved again until it is", async () => 
 });
 
 test("the review opens each place on its own, and an odd total lets the closer pick which place to fix", async () => {
-  api.staffNightCountSetup.mockResolvedValue({ ...setup, lastCounts: { gp: { base_quantity: "10" } } }); await render();
-  await press("4", "Next", "Count in quarter pan", "1", "Next", "1", "Next", "Change the walk-in cooler"); expect(unit()).toBe("bucket"); expect(number()).toBe("4");
+  api.staffNightCountSetup.mockResolvedValue({ ...setup, possible: { gp: { most: "20", last: "0", last_night: "2026-12-20", added: "20" } } }); await render();
+  await press("4", "Next", "Count in quarter pan", "1", "Next", "1", "Next"); expect(part().querySelector('[role="alert"]').textContent).toContain("None was counted on Sun, Dec 20, and 20 lb was made or delivered since."); await press("Change the walk-in cooler"); expect(unit()).toBe("bucket"); expect(number()).toBe("4");
   await press("1", "Next", "2", "4", "Next"); expect(part().textContent).toContain("Ready to save");
   await click("Change Green pepper, chopped, On the line"); expect(unit()).toBe("third pan"); await click(`Review and saveNot saved yet`);
   await click("Change Green pepper, chopped, Walk-in cooler"); expect(unit()).toBe("bucket");

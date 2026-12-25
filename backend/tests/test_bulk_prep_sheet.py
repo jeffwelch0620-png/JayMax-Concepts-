@@ -1,7 +1,7 @@
 """Tablet Bulk Prep Sheet: both stores' Bulk for one run, need and whole batches, and the made sign-off."""
 import os
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal as D
 from unittest.mock import patch
 from uuid import uuid4
@@ -11,6 +11,7 @@ from pydantic import ValidationError
 
 import bulk_prep_sheet as sheet
 import bulk_sheet_entries as entries
+import prep_count_checks as count_checks
 import prep_observations as observations
 
 
@@ -235,7 +236,11 @@ class BulkSheetEntryDatabaseTests(supply.BulkSupplyDatabaseTests):
         counts = lambda c: c.fetchrow("SELECT (SELECT count(*) FROM prep_inventory.batch_events) b, (SELECT count(*) FROM prep_inventory.bulk_events) e, (SELECT count(*) FROM prep_inventory.observations) o")
         async with self.pool.acquire() as c: start = await counts(c)
         key = str(uuid4())
+        async def most():
+            async with self.pool.acquire() as c: return set(await count_checks.most_possible(c, 'berts', date(2026, 10, 9)))
+        self.assertEqual(await most(), {mine['product_id']})
         first = await self.enter(auth, key, **mine); self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(await most(), set())     # some was made and no manager has saved how much, so there's no telling
         self.assertEqual((await self.enter(auth, key, **mine)).json(), {'id': first.json()['id'], 'replayed': True})
         self.assertEqual((await self.enter(auth, key, **(mine | {'made': '2'}))).status_code, 409)
         self.assertEqual((await self.enter(auth, **(other | {'reason': None}))).status_code, 422)     # short: say why

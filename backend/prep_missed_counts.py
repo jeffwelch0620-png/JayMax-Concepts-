@@ -134,7 +134,7 @@ async def read(conn, store, event_id):
         # An item moved to another flow since the count is still on this one's.
         'tracks': {p: track for p in mine} if track else None,
         'lastCounts': {k: v for k, v in full['lastCounts'].items() if k in mine}, 'pars': {k: v for k, v in full['pars'].items() if k in mine},
-        'keepsAnswers': full['keepsAnswers']})
+        'possible': {k: v for k, v in full['possible'].items() if k in mine}, 'keepsAnswers': full['keepsAnswers']})
 
 
 async def preview(conn, store, event_id, missed):
@@ -168,9 +168,11 @@ async def preview(conn, store, event_id, missed):
     p['definitions'] = sorted([*p.get('definitions', []), *({k: v for k, v in x.items() if k != 'zones'} for _, x in added.values())], key=lambda d: str(d['product']['product_id']))
     p['body']['lines'] = [*p['body']['lines'], *(observations.line_dump(l.model_dump(mode='json')) for l, _ in added.values())]
     # What was asked about the items added now goes beside what the closer was asked last night.
-    checks = count_checks.kept(missed.answers, new, {k: items[k]['name'] for k in added})
+    called = {k: items[k]['name'] for k in added}
+    checks = count_checks.with_possible(count_checks.kept(missed.answers, new, called), new, called, await count_checks.most_or_none(conn, store, count_checks.night_of(missed.counted_at, old['timezone_name'])))
     if checks:
         p['checks'] = sorted([*(p.get('checks') or []), *checks], key=lambda c: (c['product_id'], c['asked']))
+    if missed.answers:
         p['body']['answers'] = [*(p['body'].get('answers') or []), *count_checks.dump({'answers': [a.model_dump(mode='json') for a in missed.answers]})['answers']]
     gone = {i['product_version_id'] for k, i in items.items() if k in added}
     for part, keep in ((p, lambda n: n['product_id'] not in added), (p['body'], lambda n: n['product_version_id'] not in gone)):

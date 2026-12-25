@@ -3,29 +3,46 @@
 The count screen already asks for a second look at an odd number (frontend lib/nightCount.js question), but only the
 closer ever knew it had asked. What was asked, both numbers and the answer now go on the count itself, in
 review_snapshot checks, beside "can't count" reasons (not_counted). Nothing here stops a count from saving, changes a
-number or needs a database change. The counted number is always the count's own line, never the one the screen sent."""
+number or needs a database change. The counted number is always the count's own line, never the one the screen sent.
+
+One question is worked out here too: more than possible. An item can't be more than its last count plus what was made
+or delivered since plus what is still held for the store. On 88 real counts that found all three impossible numbers and
+asked about nothing else, where "half or double the last count" asked about 30 and found one. The screen asks it as the
+closer types; the server works it out again when the count is saved, so a count from an older screen is checked too."""
+import logging
+from datetime import datetime, timedelta
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 from typing import Literal
 from uuid import UUID
 
 from pydantic import Field, model_validator
 import prep_mapping as mapping
 
+log = logging.getLogger(__name__)
+# Counts are rounded to a quarter pan, so this much over is not a question. The highest good count was 100% of what was
+# possible and the lowest bad one 107%.
+OVER = Decimal('1.05')
+# A close that runs past midnight is still the night it started (frontend lib/countDraft.js countNight).
+NIGHT_SHIFT = timedelta(hours=6)
+
 
 class Answer(mapping.Strict):
     product_version_id: UUID
-    # last: half or double the last count. par: more than double par. unit: a full bucket where the line has pans.
-    asked: Literal['last', 'par', 'unit']
+    # possible: more than there could be. par: more than double par. unit: a full bucket where the line has pans.
+    # last: half or double the last count, which a screen loaded before possible still asks.
+    asked: Literal['possible', 'last', 'par', 'unit']
     compared_with: Decimal | None = Field(None, ge=0, max_digits=28, decimal_places=12)  # as the closer saw it, in base units
     zone_code: str | None = Field(None, min_length=1, max_length=80)
     source_unit: str | None = Field(None, min_length=1, max_length=80)
-    answer: Literal['right']
+    answer: Literal['right', 'delivery_missing']   # delivery_missing: it's right, and a delivery isn't in the app
 
     @model_validator(mode='after')
     def shape(self):
         about_unit = self.zone_code is not None and self.source_unit is not None and self.compared_with is None
         about_amount = self.compared_with is not None and self.zone_code is None and self.source_unit is None
         if not (about_unit if self.asked == 'unit' else about_amount): raise ValueError('Say what the count was compared with')
+        if self.answer == 'delivery_missing' and self.asked != 'possible': raise ValueError('A missing delivery only answers what is possible')
         return self
 
 
@@ -58,6 +75,91 @@ def kept(answers, lines, names, before=None):
     return [out[k] for k in sorted(out)]
 
 
+def night_of(at, timezone):
+    return (at.astimezone(ZoneInfo(timezone)) - NIGHT_SHIFT).date()
+
+
+async def most_possible(conn, store, night, until=None):
+    """The most of each Bulk item there could be on a night, in base units, by product id: {most, last, last_night, added}.
+
+    last: its latest count from an earlier night, in today's container sizes, so a corrected size reads the same on both
+    nights. A second count the same night is never compared with the first. added: made here since, and for a store whose
+    Bulk is made elsewhere everything signed off for it that the last count can't have (bulk_not_received.py): received
+    since, on its way, or still held for it. until: leave out what was made or signed off after this, for a correction.
+    Only Bulk items, because only Bulk records what is made. An item is left out when there is nothing to compare with,
+    or when someone reported making some and a manager hasn't saved it yet."""
+    import bulk_not_received as not_received, bulk_supply as bulk  # both build on modules that use this one
+    if not await conn.fetchval("SELECT to_regclass('prep_inventory.planning_versions') IS NOT NULL"): return {}
+    delivered = store in bulk.MAKERS
+    if delivered and not await not_received.installed(conn): return {}
+    parts = await conn.fetch('''WITH last AS (SELECT DISTINCT ON (c.product_id) c.product_id, c.profile_id, c.base_unit, c.quantity, c.factor, o.performed_at,
+                ((o.performed_at AT TIME ZONE o.timezone_name) - interval '6 hours')::date AS night, o.review_snapshot->'zones'->(c.product_id::text) AS zones
+            FROM prep_inventory.count_observations c JOIN prep_inventory.observations o ON o.id=c.event_id
+            WHERE o.store_id=$1 AND o.purpose='count' AND o.kind<>'void' AND ((o.performed_at AT TIME ZONE o.timezone_name) - interval '6 hours')::date<$2
+              AND NOT EXISTS(SELECT 1 FROM prep_inventory.observations x WHERE x.predecessor_id=o.id)
+            ORDER BY c.product_id, o.performed_at DESC, o.id)
+        SELECT l.product_id, l.performed_at, l.night, l.base_unit=v.base_unit AS same_unit, coalesce(z.quantity, l.quantity) AS quantity,
+            coalesce((SELECT n.base_units_per_source_unit FROM prep_inventory.unit_profiles n WHERE n.product_version_id=v.id AND n.source_unit=coalesce(z.source_unit, u.source_unit)
+                ORDER BY n.revision DESC LIMIT 1), z.factor, l.factor) AS factor
+        FROM last l
+        JOIN LATERAL (SELECT w.track FROM prep_inventory.planning_versions w WHERE w.product_id=l.product_id ORDER BY w.revision DESC LIMIT 1) t ON t.track='bulk'
+        JOIN LATERAL (SELECT w.id, w.base_unit FROM prep_inventory.product_versions w WHERE w.product_id=l.product_id ORDER BY w.revision DESC LIMIT 1) v ON true
+        JOIN prep_inventory.unit_profiles u ON u.id=l.profile_id
+        -- Each place in its own container; an older count has one total in the line's unit instead.
+        LEFT JOIN LATERAL jsonb_to_recordset(CASE WHEN l.zones->0 ? 'source_unit' THEN l.zones END) AS z(quantity numeric, factor numeric, source_unit text) ON true''', store, night)
+    last, skip = {}, {p['product_id'] for p in parts if not p['same_unit']}
+    for p in parts:
+        at = last.setdefault(p['product_id'], {'last': Decimal(0), 'last_night': p['night'], 'counted_at': p['performed_at'], 'added': Decimal(0)})
+        at['last'] += p['quantity'] * p['factor']
+    since = [[k for k in last], [last[k]['counted_at'] for k in last]]
+    rows = list(await conn.fetch('''SELECT b.product_id, sum((b.review_snapshot->>'usableBaseOutput')::numeric) AS amount
+        FROM unnest($2::uuid[], $3::timestamptz[]) AS s(product_id, counted_at) JOIN prep_inventory.batch_events b ON b.product_id=s.product_id
+        WHERE b.store_id=$1 AND b.kind<>'void' AND coalesce(to_jsonb(b)->>'source_kind','production')='production' AND b.performed_at>s.counted_at AND ($4::timestamptz IS NULL OR b.performed_at<=$4)
+          AND NOT EXISTS(SELECT 1 FROM prep_inventory.batch_events n WHERE n.predecessor_id=b.id) GROUP BY b.product_id''', store, *since, until))
+    if delivered:
+        rows += await conn.fetch('''SELECT s.product_id, sum(r.for_need+r.unsure) AS amount FROM (SELECT DISTINCT counted_at FROM unnest($2::timestamptz[]) AS x(counted_at)) d
+            CROSS JOIN LATERAL prep_inventory.bulk_not_received(d.counted_at) r
+            JOIN unnest($3::uuid[], $2::timestamptz[]) AS s(product_id, counted_at) ON s.product_id=r.product_id AND s.counted_at=d.counted_at
+            WHERE r.store_id=$1 AND ($4::timestamptz IS NULL OR r.signed_at<=$4) GROUP BY s.product_id''', store, since[1], since[0], until)
+    for r in rows: last[r['product_id']]['added'] += r['amount'] or 0
+    # Reported by a cook or a prep tablet since the count and not saved by a manager yet: nobody can say how much there could be.
+    if await conn.fetchval("SELECT to_regclass('prep_inventory.staff_production_submissions') IS NOT NULL"):
+        skip |= {r['product_id'] for r in await conn.fetch('''SELECT t.product_id FROM prep_inventory.staff_production_submissions s JOIN prep_inventory.day_tasks t ON t.id=s.task_id
+            WHERE s.store_id=$1 AND s.kind='submit' AND NOT EXISTS(SELECT 1 FROM prep_inventory.staff_production_submissions n WHERE n.predecessor_id=s.id)
+              AND NOT EXISTS(SELECT 1 FROM prep_inventory.staff_production_decisions d WHERE d.submission_id=s.id)''', store)}
+    if await conn.fetchval("SELECT to_regclass('prep_inventory.bulk_sheet_entries') IS NOT NULL"):
+        skip |= {r['product_id'] for r in await conn.fetch('''SELECT e.product_id FROM unnest($2::uuid[], $3::timestamptz[]) AS s(product_id, counted_at)
+            JOIN prep_inventory.bulk_sheet_entries e ON e.product_id=s.product_id AND e.line_store_id=$1 AND e.recorded_at>s.counted_at AND e.made>0
+            WHERE NOT EXISTS(SELECT 1 FROM prep_inventory.batch_events b WHERE b.product_id=e.product_id AND b.kind<>'void' AND b.recorded_at>=e.recorded_at)
+              AND NOT EXISTS(SELECT 1 FROM prep_inventory.bulk_events f WHERE f.request_id=e.request_id AND f.action='fulfill')''', store, *since)}
+    return {str(k): {'most': plain(v['last'] + v['added']), 'last': plain(v['last']), 'last_night': v['last_night'].isoformat(), 'added': plain(v['added'])}
+            for k, v in last.items() if k not in skip}
+
+
+async def most_or_none(conn, store, night, until=None):
+    """most_possible, or None when it can't be worked out: a check never holds up a count."""
+    try:
+        async with conn.transaction(): return await most_possible(conn, store, night, until)
+    except Exception:
+        log.exception('The most there could be on the count was not worked out for %s', store)
+        return None
+
+
+def with_possible(checks, lines, names, most):
+    """checks with every line that is more than possible, worked out here, and the closer's answer when they were asked.
+    One the screen asked about that is possible after all (a delivery came in meanwhile) comes off."""
+    if most is None: return checks
+    mine = {str(l['product_id']) for l in lines}
+    answers = {c['product_id']: c.get('answer') for c in checks if c['asked'] == 'possible'}
+    out = [c for c in checks if c['asked'] != 'possible' or c['product_id'] not in mine]
+    for l in lines:
+        ident = str(l['product_id']); m = most.get(ident)
+        if m and Decimal(l['base_quantity']) > Decimal(m['most']) * OVER:
+            out.append({'product_id': ident, 'name': names[ident], 'asked': 'possible', 'counted': plain(l['base_quantity']), 'base_unit': l['base_unit'], 'compared_with': m['most'],
+                        'last': m['last'], 'last_night': m['last_night'], 'added': m['added'], 'answer': answers.get(ident)})
+    return sorted(out, key=lambda c: (c['product_id'], c['asked'], c.get('zone_code') or ''))
+
+
 def plain(value):
     """An exact amount as text, without trailing zeros."""
     text = format(Decimal(value), 'f')
@@ -66,4 +168,4 @@ def plain(value):
 
 def shown(snapshot):
     """What the pages that list a night's counts read: no ids beyond the item's."""
-    return [{k: c[k] for k in ('product_id', 'name', 'asked', 'counted', 'compared_with', 'base_unit', 'source_unit', 'answer') if k in c} for c in snapshot or []]
+    return [{k: c[k] for k in ('product_id', 'name', 'asked', 'counted', 'compared_with', 'last', 'last_night', 'added', 'base_unit', 'source_unit', 'answer') if k in c} for c in snapshot or []]

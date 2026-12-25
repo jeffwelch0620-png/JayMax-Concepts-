@@ -10,6 +10,7 @@ import asyncpg
 from pydantic import ValidationError
 
 import bulk_supply as bulk
+import prep_count_checks as count_checks
 import prep_day_tasks as tasks
 import prep_missed_counts as missed_counts
 import prep_observations as observations
@@ -602,6 +603,81 @@ class BulkFlowCountTests(BulkSupplyDatabaseTests):
         fixed = await self.catalog.post(f"/api/pg/purchases/berts/prep-observations/count/{saved['id']}/change-preview", json=change)
         self.assertEqual(fixed.status_code, 200, fixed.text)
         self.assertEqual([c['name'] for c in fixed.json()['review']['checks']], ['Second sauce'])
+
+    async def made_here(self, amount, at, kind='production'):
+        ident = uuid4()
+        async with self.pool.acquire() as c, c.transaction():
+            await c.execute('SET LOCAL session_replication_role = replica')
+            await c.execute("""INSERT INTO prep_inventory.batch_events(id,store_id,root_id,revision,kind,product_id,product_version_id,recipe_version_id,base_unit,
+                performed_at,business_date,timezone_name,reason,review_snapshot,review_hash,recorded_by,request_key,request_fingerprint)
+                VALUES($1,'berts',$1,1,'initial',$2,$3,$4,$5,$6,$7,'America/New_York','Invented batch',$8,$9,'tester',$10,$9)""", ident, UUID(self.p['product_id']), UUID(self.p['id']),
+                UUID(self.r['id']), self.p['base_unit'], datetime.fromisoformat(at), date.fromisoformat(at[:10]), {'usableBaseOutput': str(amount)}, b'\x01' * 32, uuid4())
+        return ident
+
+    async def checks(self, quantity, stamp='2026-10-08T22:00:00-04:00', **more):
+        body = self.flow_body(stamp=stamp) | more; body['lines'] = [body['lines'][0] | {'quantity': quantity}]
+        r = await self.catalog.post('/api/pg/purchases/berts/prep-observations/count/preview', json=body)
+        self.assertEqual(r.status_code, 200, r.text); return r.json()['review'].get('checks') or []
+
+    async def test_more_than_there_could_be_is_marked_even_when_the_screen_did_not_ask(self):
+        f = D(self.u['base_units_per_source_unit'])
+        self.assertEqual(await self.checks('500'), [])     # nothing to compare with yet
+        await self.save_count(self.flow_body(stamp='2026-10-07T22:00:00-04:00') | {'lines': [self.flow_body()['lines'][0] | {'quantity': '10'}]})
+        await self.made_here(4 * f, '2026-10-08T10:00:00-04:00'); await self.made_here(50 * f, '2026-10-07T10:00:00-04:00')     # the second one is in that count
+        # 10 last night + 4 made since = 14 at most, and up to 5% over isn't asked about.
+        self.assertEqual(await self.checks('14.7'), [])
+        [c] = await self.checks('14.8')
+        self.assertEqual((c['asked'], D(c['counted']), D(c['compared_with']), D(c['last']), c['last_night'], D(c['added']), c['answer']),
+                         ('possible', D('14.8') * f, 14 * f, 10 * f, '2026-10-07', 4 * f, None))
+        # The closer's answer goes with it; the amount is worked out here, whatever the screen said.
+        [c] = await self.checks('20', answers=[self.answer(asked='possible', compared_with='1') | {'answer': 'delivery_missing'}])
+        self.assertEqual((D(c['compared_with']), c['answer']), (14 * f, 'delivery_missing'))
+        # Asked, but possible after all: nothing to look at.
+        self.assertEqual(await self.checks('12', answers=[self.answer(asked='possible', compared_with='1')]), [])
+        # The screen gets the same limit.
+        shown = (await self.catalog.get('/api/pg/purchases/berts/prep-observations/setup')).json()['possible'][self.p['product_id']]
+        self.assertEqual((D(shown['most']), D(shown['last']), D(shown['added'])), (14 * f, 10 * f, 4 * f))
+
+    async def test_a_second_count_the_same_night_is_checked_against_the_night_before(self):
+        one = lambda q, stamp: self.save_count(self.flow_body(stamp=stamp) | {'lines': [self.flow_body()['lines'][0] | {'quantity': q}]})
+        await one('10', '2026-10-07T22:00:00-04:00'); await one('2', '2026-10-08T21:00:00-04:00')
+        self.assertEqual(await self.checks('9'), [])                                         # 2 was typed first tonight, but 10 were here last night
+        self.assertEqual(await self.checks('9', stamp='2026-10-09T01:30:00-04:00'), [])      # past midnight is still tonight
+        self.assertEqual(len(await self.checks('9', stamp='2026-10-09T22:00:00-04:00')), 1)  # the next night it is 2 at most
+        # Counted at none, and none made since: any is too many.
+        await one('0', '2026-10-09T21:00:00-04:00'); self.assertEqual([D(c['compared_with']) for c in await self.checks('1', stamp='2026-10-10T22:00:00-04:00')], [D(0)])
+
+    async def test_a_corrected_container_size_is_used_for_both_nights(self):
+        big = await self.profile(self.p, unit='invented pan', factor='8')
+        line = lambda u, q: {'lines': [self.flow_body()['lines'][0] | {'profile_id': u['id'], 'quantity': q}]}
+        await self.save_count(self.flow_body(stamp='2026-10-07T22:00:00-04:00') | line(big, '7'))
+        right = await self.profile(self.p, unit='invented pan', factor='3', predecessor=big['id'])
+        async with self.pool.acquire() as c: most = await count_checks.most_possible(c, 'berts', date(2026, 10, 8))
+        self.assertEqual(D(most[self.p['product_id']]['most']), D(21))     # 7 pans of 3, not the 56 it was saved as
+        body = self.flow_body() | line(right, '8')
+        r = await self.catalog.post('/api/pg/purchases/berts/prep-observations/count/preview', json=body)
+        self.assertEqual([D(c['compared_with']) for c in r.json()['review']['checks']], [D(21)])
+
+    async def test_correcting_a_number_takes_its_mark_off_and_a_later_batch_does_not(self):
+        f = D(self.u['base_units_per_source_unit'])
+        await self.save_count(self.flow_body(stamp='2026-10-07T22:00:00-04:00') | {'lines': [self.flow_body()['lines'][0] | {'quantity': '10'}]})
+        body = self.flow_body() | {'answers': [self.answer(asked='possible', compared_with='10')]}; line = body['lines'][0]
+        _, saved = await self.save_count(body | {'lines': [line | {'quantity': '40'}]})
+        self.assertEqual([c['answer'] for c in saved['review_snapshot']['checks']], ['right'])
+        await self.made_here(100 * f, '2026-10-09T09:00:00-04:00')     # after the count, so it explains nothing about it
+        async def corrected(q):
+            r = await self.catalog.post(f"/api/pg/purchases/berts/prep-observations/count/{saved['id']}/change-preview",
+                                        json={'kind': 'replacement', 'reason': 'Invented recount', 'replacement': self.flow_body() | {'lines': [line | {'quantity': q}]}})
+            self.assertEqual(r.status_code, 200, r.text); return [c['answer'] for c in r.json()['review'].get('checks') or []]
+        self.assertEqual((await corrected('4'), await corrected('40'), await corrected('30')), ([], ['right'], [None]))
+
+    async def test_a_check_that_fails_never_holds_up_the_count(self):
+        await self.save_count(self.flow_body(stamp='2026-10-07T22:00:00-04:00'))
+        async def broken(conn, *a): await conn.fetch('SELECT * FROM prep_inventory.no_such_table')
+        with patch.object(count_checks, 'most_possible', broken), self.assertLogs(count_checks.log, 'ERROR'):
+            _, saved = await self.save_count(self.flow_body() | {'lines': [self.flow_body()['lines'][0] | {'quantity': '500'}], 'answers': [self.answer(asked='par', compared_with='1')]})
+            self.assertEqual([c['asked'] for c in saved['review_snapshot']['checks']], ['par'])
+            self.assertEqual((await self.catalog.get('/api/pg/purchases/berts/prep-observations/setup')).json()['possible'], {})
 
     async def test_an_answer_never_holds_up_a_count(self):
         # About an item that has no number on this count: left out, and the count saves.

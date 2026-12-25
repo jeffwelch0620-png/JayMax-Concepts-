@@ -5,8 +5,8 @@ export function baseText(n, unit) {
   const quarts = unit === "fl_oz" && Number(n) >= 32;
   return quarts ? `${round(Number(n) / 32)} qt` : `${round(n)}${unit ? ` ${unit === "fl_oz" ? "fl oz" : unit}` : ""}`;
 }
-const ANSWERS = { right: "Marked as right" };
+const ANSWERS = { right: "Marked as right", delivery_missing: "They said a delivery isn't in the app" };
 export function checkText(c) {
-  const saw = c.asked === "unit" ? `counted as full ${c.source_unit}s on the line` : `${baseText(c.counted, c.base_unit)} counted, ${c.asked === "par" ? "more than double the par of" : "and the last count was"} ${baseText(c.compared_with, c.base_unit)}`;
-  return `${c.name}: ${saw}. ${ANSWERS[c.answer] || "Nobody answered"}.`;
+  const saw = c.asked === "possible" ? `${baseText(c.counted, c.base_unit)} counted, and there could be ${baseText(c.compared_with, c.base_unit)} at most` : c.asked === "unit" ? `counted as full ${c.source_unit}s on the line` : `${baseText(c.counted, c.base_unit)} counted, ${c.asked === "par" ? "more than double the par of" : "and the last count was"} ${baseText(c.compared_with, c.base_unit)}`;
+  return `${c.name}: ${saw}. ${ANSWERS[c.answer] || "Nobody was asked"}.`;
 }

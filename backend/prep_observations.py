@@ -1,6 +1,6 @@
 """Standalone measured waste and full physical prep counts; Track 1 independent."""
 import os
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID, uuid4
@@ -323,7 +323,9 @@ async def preview(conn, store, purpose, body=None, old_id=None, change=None, con
                 raise HTTPException(422, 'Full prep count requires every item in its declared scope once, with an explicit quantity including zero, or a reason it could not be counted')
             for n, x in enumerate(sorted(resolved, key=lambda x: str(x['product']['product_id'])), 1):
                 p['lines'].append(saved_line(n, x))
-            checks = count_checks.kept(body.answers, p['lines'], {str(x['product']['product_id']): x['product']['name'] for x in resolved}, old and old['review_snapshot'])
+            names = {str(x['product']['product_id']): x['product']['name'] for x in resolved}
+            most = await count_checks.most_or_none(conn, store, count_checks.night_of(body.performed_at, body.timezone_name), body.performed_at if old else None)
+            checks = count_checks.with_possible(count_checks.kept(body.answers, p['lines'], names, old and old['review_snapshot']), p['lines'], names, most)
             if checks: p['checks'] = checks
             p['definitions'] = [{k: v for k, v in x.items() if k != 'zones'} for x in resolved]
             # Kept beside the lines: a database trigger compares the lines to the saved count exactly.
@@ -515,11 +517,13 @@ async def setup(conn, store):
     events = await conn.fetch('''SELECT * FROM prep_inventory.observations e WHERE store_id=$1
         AND NOT EXISTS(SELECT 1 FROM prep_inventory.observations WHERE predecessor_id=e.id) ORDER BY recorded_at DESC,id''', store)
     zoned = await count_zones.installed(conn)
+    tonight = count_checks.night_of(datetime.now(timezone.utc), batch['policy']['timezone_name'] if batch['policy'] else 'America/New_York')
     return serial({'products': foundation['products'], 'profiles': foundation['profiles'], 'rawItems': foundation['rawItems'],
                    'lots': batch['lots'], 'policy': batch['policy'], 'events': [dict(x) for x in events],
                    'zoneLayout': await count_zones.get_layout(conn, store) if zoned else None,
                    'proposedZoneLayout': await count_zones.proposed_layout(conn, store) if zoned else None,
                    'tracks': await tracks(conn, store), **await second_look(conn, store),
+                   'possible': await count_checks.most_or_none(conn, store, tonight) or {},
                    'keepsAnswers': True,  # the screen sends answers only to a server that keeps them
                    'scope': 'Full prepared inventory; purchased items excluded', 'countBehavior': 'Observation only; no balance reset',
                    'cost': {'status': 'not_calculated', 'amount': None}})
@@ -527,7 +531,7 @@ async def setup(conn, store):
 
 # What the nightly count sheet reads. A night manager's name + PIN session (actor 'member:<id>', see
 # staff_login.night_count_request) gets only this (with each item's last count and par, for the second look), never the observation journal, lots or raw items.
-COUNT_SHEET = ('products', 'profiles', 'policy', 'zoneLayout', 'proposedZoneLayout', 'tracks', 'lastCounts', 'pars', 'keepsAnswers', 'scope', 'countBehavior')
+COUNT_SHEET = ('products', 'profiles', 'policy', 'zoneLayout', 'proposedZoneLayout', 'tracks', 'lastCounts', 'pars', 'possible', 'keepsAnswers', 'scope', 'countBehavior')
 
 
 def count_sheet_view(full):
