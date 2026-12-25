@@ -1,6 +1,6 @@
 """M2 Bulk daily pars, phase B (Jeff 2026-11-04 and 2026-11-05): the quick daily Bulk count and the
-spot-prep check. A manager counts only the store's active to-par Bulk items at night (Bert's
-includes its Bulk held at Rudd's). In daily par mode each item's on hand, plus spot requests still
+spot-prep check. A manager counts only the store's active to-par Bulk items at night (what is
+still at Rudd's for Bert's is added from the records, bulk_not_received.py). In daily par mode each item's on hand, plus spot requests still
 on their way, is compared with its daily pars for the days left before the next Tuesday or Friday
 run; anything short is shown as a spot prep needed. The check only suggests: a requesting store
 still sends its own spot request, and the Bulk kitchen makes its own spot prep. Separate from the
@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import Header, HTTPException, Request
 from pydantic import AwareDatetime, Field, model_validator
+import bulk_not_received as not_received
 import bulk_supply as bulk
 import prep_day_tasks as day_tasks
 import prep_mapping as mapping
@@ -106,8 +107,18 @@ async def incoming(conn, store, counted_at, next_run):
     the next run and not cancelled; the amount asked until the maker signs off, then what it actually
     sent; once accepted, what arrived, but only if it was accepted after the count (earlier deliveries
     are already in the count). Stock the maker holds for this store counts toward its par too, if it
-    was signed off after the count (earlier holdings are in the count's "Held at" zone)."""
+    was signed off after the count (earlier holdings are in the count's "Held at" zone).
+    Once made, not received is set up (bulk_not_received.py), everything signed off for this store that it hadn't
+    received as of the count counts, whatever request it was made for and whenever; the count has none of it."""
     if bulk.MAKERS.get(store) is None or not await bulk.installed(conn): return {}
+    if await not_received.installed(conn):
+        found = await not_received.for_need(conn, store, counted_at, next_run - timedelta(days=1))
+        for r in await conn.fetch('''SELECT l.product_id::text AS product_id, sum(l.requested_base_quantity) AS amount
+            FROM prep_inventory.bulk_request_lines l JOIN prep_inventory.bulk_requests r ON r.id=l.request_id
+            WHERE r.store_id=$1 AND r.kind='spot' AND r.run_date<$2
+            AND NOT EXISTS(SELECT 1 FROM prep_inventory.bulk_events e WHERE e.request_id=r.id AND e.action IN ('fulfill','cancel')) GROUP BY l.product_id''', store, next_run):
+            found[r['product_id']] = found.get(r['product_id'], Decimal(0)) + r['amount']
+        return found
     rows = await conn.fetch('''SELECT l.product_id::text AS product_id,
         sum(CASE WHEN ae.id IS NOT NULL THEN CASE WHEN ae.created_at>$2 THEN a.base_quantity ELSE 0 END
             ELSE coalesce(f.base_quantity, l.requested_base_quantity) END
@@ -154,8 +165,10 @@ async def read(conn, store, night):
                 'counted_base_quantity': counted[i['product_id']], 'incoming_base_quantity': on_way.get(i['product_id'], Decimal(0)),
                 **(need or {'days': None, 'next_run': None, 'need_base_quantity': None, 'short_base_quantity': None, 'spot_quantity': None})})
     days, run = days_before_next_run(night)
+    placed = bulk.MAKERS.get(store) is not None and bool(await not_received.installed(conn))
+    unsure = await not_received.unsure(conn, store, latest['performed_at']) if placed and latest else {}
     return serial({'store_id': store, 'business_date': night, 'par_mode': mode, 'maker_store_id': bulk.MAKERS.get(store),
-        'days_before_next_run': days, 'next_run': run, 'revision': latest['revision'] if latest else 0,
+        'not_received_ready': placed, **unsure, 'days_before_next_run': days, 'next_run': run, 'revision': latest['revision'] if latest else 0,
         'items': [{k: v for k, v in i.items() if k != 'plan'} for i in found], 'counts': counts, 'check': check,
         'check_complete': check is not None and all(c['counted'] for c in check)})
 

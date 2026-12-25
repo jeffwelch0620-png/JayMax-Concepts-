@@ -11,6 +11,7 @@ login id or email is never returned. Night managers' sessions cannot read this (
 from datetime import date
 
 from fastapi import HTTPException, Request
+import prep_count_checks
 import prep_tracks
 from purchase_api import serial
 
@@ -32,7 +33,7 @@ async def counts(conn, store, night):
             -- A missed item counted the next morning (prep_missed_counts) leaves the count the closer's.
             CASE WHEN o.review_snapshot->'counted_later' IS NULL THEN o.recorded_by ELSE (SELECT f.recorded_by FROM prep_inventory.observations f WHERE f.id=o.root_id) END AS recorded_by,
             o.review_snapshot->'counted_later' AS counted_later, o.review_snapshot->'body'->>'track' AS track,
-            o.review_snapshot->'not_counted' AS not_counted,
+            o.review_snapshot->'not_counted' AS not_counted, o.review_snapshot->'checks' AS checks,
             (SELECT count(*) FROM prep_inventory.count_observations c WHERE c.event_id=o.id) AS lines
         FROM prep_inventory.observations o WHERE o.store_id=$1 AND o.purpose='count' AND o.business_date=$2 AND o.kind<>'void'
           AND NOT EXISTS(SELECT 1 FROM prep_inventory.observations n WHERE n.predecessor_id=o.id)
@@ -84,6 +85,8 @@ async def read(conn, store, night):
                          'lines': row['lines'], 'corrected': row['revision'] > 1, 'counted_by': who[str(row['recorded_by'])],
                          # Items the closer marked "can't count", with the reason (prep_observations.NotCounted); none on older counts.
                          'not_counted': [{'product_id': n['product_id'], 'name': n['name'], 'reason': n['reason']} for n in row['not_counted'] or []],
+                         # Odd numbers the closer was asked about, and the answer; none on older counts.
+                         'checks': prep_count_checks.shown(row['checks'], row['counted_later']),
                          'counted_later': [{'name': n['name'], 'counted_at': n['counted_at']} for n in row['counted_later'] or []]}
         entry = {'track': flow, 'status': 'submitted' if row else 'missing', 'count': count}
         if planned is not None: entry['items_in_scope'] = planned.get(flow, 0)

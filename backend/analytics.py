@@ -7,6 +7,7 @@ revision. Nothing here writes, and no table or view is added: switched off, the 
 and the database is untouched. Quantities are compared item by item in each item's own unit;
 nothing adds pounds to quarts.
 """
+import asyncio
 import json
 import os
 from datetime import date, datetime, time, timedelta
@@ -17,6 +18,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, HTTPException, Request
 
 import order_calendar
+import toast_sales
 from purchase_api import serial
 
 TRACKS = ('daily', 'bulk', 'salad')
@@ -122,6 +124,15 @@ async def waste(conn, store, start, end, track):
         WHERE o.store_id=$1 AND o.purpose='waste' AND o.kind<>'void' AND o.business_date BETWEEN $2 AND $3
           AND NOT EXISTS (SELECT 1 FROM prep_inventory.observations x WHERE x.predecessor_id=o.id)
         GROUP BY o.id, n.name, i.name, pl.track''', store, start, end)
+    if await _has(conn, 'prep_inventory.bulk_held_moves'):
+        # Bulk thrown out before this store received it (bulk_not_received.py): its owner's waste, not the maker's.
+        rows = [*rows, *await conn.fetch(f'''SELECT m.id, (m.performed_at AT TIME ZONE 'America/New_York')::date AS business_date,
+                CASE WHEN m.reason IN ('past_date','spoiled') THEN 'storage_spoilage' ELSE 'other' END AS category, l.base_unit, l.product_id, NULL::text AS raw_item_code,
+                n.name, 'bulk' AS track, m.base_quantity AS quantity
+            FROM prep_inventory.bulk_held_moves m JOIN prep_inventory.bulk_request_lines l ON l.request_id=m.request_id AND l.ordinal=m.ordinal
+            LEFT JOIN {NAMES} n ON n.product_id=l.product_id
+            WHERE m.store_id=$1 AND m.action='thrown_out' AND (m.performed_at AT TIME ZONE 'America/New_York')::date BETWEEN $2 AND $3
+              AND NOT EXISTS (SELECT 1 FROM prep_inventory.bulk_held_moves b WHERE b.takes_back=m.id)''', store, start, end)]
     rows = [r for r in rows if track is None or r['track'] == track]
     items = {}
     for r in rows:
@@ -180,7 +191,7 @@ async def transfers(conn, store, start, end, track):
     else:
         rows = await conn.fetch('''SELECT r.id, r.store_id, r.maker_store_id, r.run_date, r.kind, q.ordinal, q.base_unit, q.requested_base_quantity AS requested,
                 (SELECT l->>'name' FROM jsonb_array_elements(r.review_snapshot->'lines') l WHERE (l->>'ordinal')::int=q.ordinal LIMIT 1) AS name,
-                f.base_quantity AS sent, f.held_base_quantity AS held, a.base_quantity AS accepted,
+                f.base_quantity AS sent, f.held_base_quantity AS held, a.base_quantity AS accepted, a.held_base_quantity AS still_there,
                 EXISTS (SELECT 1 FROM prep_inventory.bulk_events c WHERE c.request_id=r.id AND c.action='cancel') AS cancelled
             FROM prep_inventory.bulk_requests r JOIN prep_inventory.bulk_request_lines q ON q.request_id=r.id
             LEFT JOIN (prep_inventory.bulk_event_lines f JOIN prep_inventory.bulk_events fe ON fe.id=f.event_id AND fe.action='fulfill')
@@ -195,8 +206,8 @@ async def transfers(conn, store, start, end, track):
         differences = []
         for r in rows:
             if r['cancelled'] or r['accepted'] is None: continue
-            owed = max(_num(r['requested']) - _num(r['accepted']) - _num(r['held']), Decimal(0))
-            lost = _num(r['sent']) - _num(r['accepted'])
+            owed = max(_num(r['requested']) - _num(r['accepted']) - _num(r['held']) - _num(r['still_there']), Decimal(0))
+            lost = _num(r['sent']) - _num(r['accepted']) - _num(r['still_there'])  # what is still at the maker isn't lost
             if owed or lost:
                 differences.append({'run_date': r['run_date'], 'from_store_id': r['maker_store_id'], 'to_store_id': r['store_id'], 'kind': r['kind'],
                                     'name': r['name'], 'unit': r['base_unit'], 'requested': r['requested'], 'sent': r['sent'], 'held': r['held'],
@@ -292,46 +303,32 @@ TOAST_STORE = {'berts': 'berts', 'rudds': 'rudds', 'papa': 'papa', 'papa_leonis'
 # The daily sync saves yesterday at 10:15 UTC and builds it at 10:45 UTC (about 6 AM Eastern). After 8 AM a
 # missing yesterday is late, not just early.
 SALES_DUE_HOUR = 8
-# Salad Bar covers (proposed rule, to confirm with Jay and Rudd): menu items and add-ons whose Toast name
-# contains "salad bar", e.g. "Salad Bar Entree", "Pizza Bar and Salad Bar Combo", "Salad Bar with meal".
-SALAD_BAR = '%salad bar%'
 
 
-TOAST_TABLES = ('integrations.toast_daily_sales', 'integrations.toast_item_sales', 'integrations.toast_modifier_sales',
-                'integrations.toast_location_map')
+def no_sales(problem):
+    """No sales to show, and why when it is more than "not set up here": the screens say so in words."""
+    return {'available': False} if problem == toast_sales.NOT_HERE else {'available': False, 'reason': problem}
 
 
-async def toast_readable(conn):
-    """The Toast tables are server-only (no anon or authenticated access). A database login that may not read
-    them sees the section as not set up, instead of the whole report failing. Schema access is checked first:
-    without USAGE on the schema, even resolving a table name in it is a permission error (runtime_permissions.py
-    keeps the restricted login out of integrations)."""
-    if not await conn.fetchval("""SELECT CASE WHEN to_regnamespace('integrations') IS NULL THEN false
-                                      ELSE has_schema_privilege('integrations', 'USAGE') END"""):
-        return False
-    for table in TOAST_TABLES:
-        if not await conn.fetchval("SELECT CASE WHEN to_regclass($1) IS NULL THEN false ELSE has_table_privilege(to_regclass($1), 'SELECT') END", table):
-            return False
-    return True
-
-
-async def sales(conn, store, start, end, track, now):
+async def sales(conn, store, start, end, track, now, source=None):
     """Net sales, orders and average check by day from integrations.toast_daily_sales, the same days before
     for comparison, the best-selling items, Salad Bar covers and whether every day has arrived from Toast.
-    Store-wide: shown with All tracks; the Salad track sees its Salad Bar covers only."""
+    Store-wide: shown with All tracks; the Salad track sees its Salad Bar covers only.
+    source: where the sales come from (toast_sales.py), this database unless the route fetched them."""
     if track not in (None, 'salad'): return STORE_WIDE
     toast = TOAST_STORE.get(store)
-    if toast is None or not await toast_readable(conn): return {'available': False}
+    if toast is None: return {'available': False}
+    source = source or toast_sales.Local(conn)
+    problem = await source.problem()
+    if problem: return no_sales(problem)
     zone = ZoneInfo(order_calendar.DEFAULT_ZONE)
     local = now.astimezone(zone)
     today = local.date()
     span = (end - start).days + 1
-    rows = await conn.fetch('''SELECT business_date, orders, net_sales, discounts, refunds, status, problems
-        FROM integrations.toast_daily_sales WHERE store_id=$1 AND business_date BETWEEN $2 AND $3 ORDER BY business_date''',
-                            toast, start - timedelta(days=span), end)
+    rows = await source.days(toast, start - timedelta(days=span), end)
     days = [r for r in rows if r['business_date'] >= start]
     before = [r for r in rows if r['business_date'] < start]
-    latest = await conn.fetchval('SELECT max(business_date) FROM integrations.toast_daily_sales WHERE store_id=$1', toast)
+    latest = await source.latest(toast)
 
     def totals(part):
         net, orders = sum((_num(r['net_sales']) for r in part), Decimal(0)), sum(r['orders'] or 0 for r in part)
@@ -348,28 +345,13 @@ async def sales(conn, store, start, end, track, now):
     stale = latest is None or latest < today - timedelta(days=1 if local.hour >= SALES_DUE_HOUR else 2)
     health = {'latest_day': latest, 'missing_days': missing, 'needs_review': review, 'stale': stale}
 
-    covers = await conn.fetch('''SELECT business_date, sum(quantity) AS quantity, sum(amount) AS amount FROM (
-            SELECT s.business_date, s.quantity, s.net_amount AS amount FROM integrations.toast_item_sales s
-            JOIN integrations.toast_location_map m ON m.toast_restaurant_guid=s.toast_restaurant_guid
-            WHERE m.store_id=$1 AND s.business_date BETWEEN $2 AND $3 AND s.display_name ILIKE $4
-            UNION ALL
-            SELECT s.business_date, s.quantity, s.amount FROM integrations.toast_modifier_sales s
-            JOIN integrations.toast_location_map m ON m.toast_restaurant_guid=s.toast_restaurant_guid
-            WHERE m.store_id=$1 AND s.business_date BETWEEN $2 AND $3 AND s.display_name ILIKE $4
-              -- An add-on on an item that is itself a Salad Bar item is the same cover: count it once.
-              AND NOT EXISTS (SELECT 1 FROM integrations.toast_item_sales p WHERE p.toast_restaurant_guid=s.toast_restaurant_guid
-                              AND p.business_date=s.business_date AND p.item_key=s.parent_item_key AND p.display_name ILIKE $4)) x
-        GROUP BY business_date ORDER BY business_date''', toast, start, end, SALAD_BAR)
+    covers = await source.covers(toast, start, end)
     salad = {'covers': sum((_num(r['quantity']) for r in covers), Decimal(0)), 'amount': sum((_num(r['amount']) for r in covers), Decimal(0)),
              'by_day': [dict(r) for r in covers]}
     if track == 'salad':
         return {'available': True, 'track_only': True, 'salad_bar': salad, **health}
 
-    items = await conn.fetch('''SELECT coalesce(s.item_guid::text, s.item_key) AS item, min(s.display_name) AS name,
-            sum(s.quantity) AS quantity, sum(s.net_amount) AS net_sales
-        FROM integrations.toast_item_sales s JOIN integrations.toast_location_map m ON m.toast_restaurant_guid=s.toast_restaurant_guid
-        WHERE m.store_id=$1 AND s.business_date BETWEEN $2 AND $3
-        GROUP BY 1 ORDER BY sum(s.net_amount) DESC NULLS LAST, min(s.display_name) LIMIT $4''', toast, start, end, LIST_LIMIT)
+    items = await source.top(toast, start, end)
     by_day = [{'business_date': r['business_date'], 'orders': r['orders'], 'net_sales': r['net_sales'],
                'average_check': round(_num(r['net_sales']) / r['orders'], 2) if r['orders'] else None, 'status': r['status']} for r in days]
     # The comparison covers the range up to the newest saved day (today is never saved yet), against the same
@@ -385,7 +367,7 @@ async def sales(conn, store, start, end, track, now):
             'by_day': by_day, 'top_items': [dict(r) for r in items], 'salad_bar': salad, **health}
 
 
-async def report(conn, store, start, end, track, now):
+async def report(conn, store, start, end, track, now, source=None):
     import menu_portions  # imports this module
     zone = order_calendar.DEFAULT_ZONE
     today = now.astimezone(ZoneInfo(zone)).date()
@@ -396,22 +378,22 @@ async def report(conn, store, start, end, track, now):
                    'acceptance': await acceptance(conn, store, start, end, track, zone),
                    'transfers': await transfers(conn, store, start, end, track),
                    'on_time': await on_time(conn, store, start, end, now) if track is None else STORE_WIDE,
-                   'sales': await sales(conn, store, start, end, track, now),
-                   'prep_vs_sales': await menu_portions.prep_against_sales(conn, store, start, end, track)})
+                   'sales': await sales(conn, store, start, end, track, now, source),
+                   'prep_vs_sales': await menu_portions.prep_against_sales(conn, store, start, end, track, source)})
 
 
 GROUP_STORES = ('berts', 'rudds', 'papa')   # the three restaurants on the owner's Group Overview
 GROUP_DAYS = 7
 
 
-async def store_summary(conn, store, start, end, now):
+async def store_summary(conn, store, start, end, now, source=None):
     """One store's tiles for the owner's Group Overview, from the same figures as its Analytics tab:
     sales against the days just before (only when both stretches are complete), Toast freshness,
     waste records, and prep against sales (coverage and the prep item furthest from what sales imply)."""
     import menu_portions  # imports this module
-    s = await sales(conn, store, start, end, None, now)
+    s = await sales(conn, store, start, end, None, now, source)
     w = await waste(conn, store, start, end, None)
-    p = await menu_portions.prep_against_sales(conn, store, start, end, None)
+    p = await menu_portions.prep_against_sales(conn, store, start, end, None, source)
     out = {'store_id': store, 'sales': {'available': False}, 'waste': {'available': False}, 'prep_vs_sales': {'available': False}}
     if s.get('available'):
         before = s['before']
@@ -420,13 +402,25 @@ async def store_summary(conn, store, start, end, now):
                         'compared_days': before['compared_days'] if before['complete'] else 0,
                         'range_days': (end - start).days + 1, 'latest_day': s['latest_day'], 'stale': s['stale'],
                         'missing_days': len(s['missing_days']), 'needs_review': len(s['needs_review'])}
+    else:
+        out['sales'] = s
     if w.get('available'):
         out['waste'] = {'available': True, 'entries': w['entries'], 'items': w['items']}
     if p.get('available'):
         gap = next((i for i in p['items'] if i['has_portions'] and i['gap']), None)
         out['prep_vs_sales'] = {'available': True, 'covered_percent': p['coverage']['covered_percent'], 'missing_count': p['missing_count'],
                                 'largest_gap': {k: gap[k] for k in ('name', 'unit', 'gap', 'gap_percent')} if gap else None}
+    else:
+        out['prep_vs_sales'] = p
     return out
+
+
+async def fetch_sales(pool, store, start, end):
+    """The sales a report needs, when this server reads them through the door; None reads its own database."""
+    if not toast_sales.linked(): return None
+    import menu_portions  # imports this module
+    async with pool.acquire() as conn: modifiers = await menu_portions.modifiers_with_portions(conn, store)
+    return await toast_sales.for_report(TOAST_STORE.get(store), start, end, modifiers)
 
 
 def window(start, end, today):
@@ -447,8 +441,9 @@ def create_router(pool_factory, store_check, manager_authorize, clock=lambda: da
         if track not in (None, *TRACKS): raise HTTPException(422, 'Track must be daily, bulk or salad')
         now = clock()
         start, end = window(start, end, now.astimezone(ZoneInfo(order_calendar.DEFAULT_ZONE)).date())
+        source = await fetch_sales(pool_factory(), store, start, end)
         async with pool_factory().acquire() as conn, conn.transaction(isolation='repeatable_read', readonly=True):
-            return await report(conn, store, start, end, track, now)
+            return await report(conn, store, start, end, track, now, source)
 
     @router.get('/api/pg/analytics-summary')
     async def group(request: Request):
@@ -466,8 +461,9 @@ def create_router(pool_factory, store_check, manager_authorize, clock=lambda: da
         now = clock()
         end = now.astimezone(ZoneInfo(order_calendar.DEFAULT_ZONE)).date() - timedelta(days=1)
         start = end - timedelta(days=GROUP_DAYS - 1)
+        sources = await asyncio.gather(*(fetch_sales(pool_factory(), store, start, end) for store in stores))
         async with pool_factory().acquire() as conn, conn.transaction(isolation='repeatable_read', readonly=True):
             return serial({'start': start, 'end': end, 'timezone_name': order_calendar.DEFAULT_ZONE,
-                           'stores': [await store_summary(conn, store, start, end, now) for store in stores]})
+                           'stores': [await store_summary(conn, store, start, end, now, source) for store, source in zip(stores, sources)]})
 
     return router

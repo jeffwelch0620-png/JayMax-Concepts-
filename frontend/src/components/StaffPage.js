@@ -6,8 +6,8 @@ import { alt, box, card, go } from "./BulkPrepSheetNew";
 
 // Staff and PINs (Jeff 2026-12-22, step 4 of the new screens): one row per person with their role, PIN and unlock.
 // Before, everyone was listed twice: once to sign in and once on the roster. Owners change people and issue PINs; a
-// manager sees the list and unlocks someone. The server checks PINs and unlocks by position (positions.py issue_pins,
-// unlock_pins); for the list itself it asks only for a manager login, so who may change people is this page's rule.
+// manager sees the list and unlocks someone. The server checks all three by position (positions.py edit_staff_list,
+// issue_pins, unlock_pins).
 export const STAFF_ROLES = [{ id: "cook", label: "Cook" }, { id: "night_manager", label: "Night manager", does: "also opens the nightly count" },
   { id: "prep_tablet", label: "Prep tablet", does: "opens on the Bulk or Daily prep sheet" }, { id: "owner_admin", label: "Owner or admin", does: "a name on lists only; it opens nothing extra" }];
 const roleName = id => STAFF_ROLES.find(r => r.id === id)?.label || id;

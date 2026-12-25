@@ -1,6 +1,7 @@
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { Login } from "./Login";
+import { authLogin } from "../lib/api";
 
 jest.mock("../lib/api", () => ({ __esModule: true, authLogin: jest.fn() }));
 jest.mock("../lib/newScreens", () => {
@@ -25,6 +26,17 @@ test("staff PIN sign-in is a full button that opens the employee sign-in", async
 test("without a staff screen there is no PIN button", async () => {
   await act(async () => root.render(<Login onLogin={() => {}} />));
   expect(container.querySelector('[data-testid="open-staff-pin-sign-in"]')).toBeNull();
+});
+
+test("pressing Sign in twice sends one try, and a refusal shows and lets them try again", async () => {
+  let refuse; authLogin.mockReset(); authLogin.mockImplementation(() => new Promise((_, no) => { refuse = no; }));
+  await act(async () => root.render(<Login onLogin={() => {}} />));
+  const form = container.querySelector("form"), send = () => act(async () => { form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); });
+  await send(); await send();
+  expect(authLogin).toHaveBeenCalledTimes(1); expect(container.querySelector('button[type="submit"]').disabled).toBe(true);
+  await act(async () => refuse({ response: { data: { detail: "Too many wrong passwords." } } }));
+  expect(container.textContent).toContain("Too many wrong passwords."); expect(container.querySelector('button[type="submit"]').disabled).toBe(false);
+  await send(); expect(authLogin).toHaveBeenCalledTimes(2);
 });
 
 describe("the new sign-in", () => {

@@ -4,7 +4,7 @@ import { bulkDayGroupLabel } from "../lib/prepTracks";
 import { todayISO } from "../lib/calc";
 import { nextRunDate, storeName } from "./BulkSupply";
 import { clean, detail, madeText, pieces, plain, refused } from "./BulkPrepSheet";
-import { Line, MISSING, alt, box, canMake, card, entryOf, explained, lineId, mathText, planOf } from "./BulkPrepSheetNew";
+import { Line, LookFirst, MISSING, alt, box, canMake, card, entryOf, explained, lineId, mathText, planOf } from "./BulkPrepSheetNew";
 
 // The Bulk prep sheet for the prep tablet's own name and PIN (Jeff 2026-12-22): the same lines and amounts as the
 // manager's sheet (BulkPrepSheetNew.js), one save per line. A save tells the manager what was made
@@ -75,6 +75,7 @@ function Sheet({ rid, day, data }) {
     {data.sections.filter(s => s.issue).map(s => <p key={s.store_id} role="alert" className={warn}>{storeName(s.store_id)}: {s.issue}</p>)}
     {share && !share.request && !share.issue && <p role="alert" className={warn}>{owner} hasn't sent its Bulk request for this run yet, so its lines can't be saved. Tell your manager.</p>}
     {(share?.not_counted || []).map(x => <p key={x.product_id} role="status" className={warn}>Check before prep: {x.name} for {owner}. Last night's closer {MISSING[x.reason] || "couldn't count it"}, so no amount was asked for.</p>)}
+    <LookFirst sections={data.sections} />
     <div className="flex flex-wrap justify-between items-center gap-3"><h4 className="font-display text-2xl font-bold text-jm-ink-strong">{todo.length ? `${todo.length} left to make` : lines.length > stuck.length ? "All entered" : "Nothing on this run"}</h4>
       <button type="button" className={alt} aria-pressed={allMath} onClick={() => setAllMath(!allMath)}>{allMath ? "Hide the math" : "Show the math"}</button></div>
     {!todo.length && lines.length > stuck.length && <p role="status" className="text-lg text-jm-ink">Your manager checks it and signs it off.</p>}

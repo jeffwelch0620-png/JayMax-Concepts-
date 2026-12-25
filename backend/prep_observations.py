@@ -1,6 +1,6 @@
 """Standalone measured waste and full physical prep counts; Track 1 independent."""
 import os
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID, uuid4
@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from fastapi import Header, HTTPException, Request
 from pydantic import AwareDatetime, Field, model_validator
 import prep_batches as batches
+import prep_count_checks as count_checks
 import prep_count_zones as count_zones
 import prep_mapping as mapping
 from native_units import lock_store
@@ -94,6 +95,8 @@ class CountIn(Stamp):
     # Items in the count's scope that could not be counted, each with a reason. They get no line, so
     # nothing downstream sees a number for them: a missing count is never zero.
     not_counted: list[NotCounted] = Field(default_factory=list, max_length=500)
+    # What the screen asked the closer about an odd number, and the answer (prep_count_checks).
+    answers: count_checks.Answers = Field(default_factory=list)
 
     @model_validator(mode='after')
     def unique(self):
@@ -114,6 +117,7 @@ def body_dump(body):
         if payload.get('zone_layout_id') is None: payload.pop('zone_layout_id', None)
         if payload.get('track') is None: payload.pop('track', None)
         if not payload.get('not_counted'): payload.pop('not_counted', None)
+        count_checks.dump(payload)
         for line in payload['lines']: line_dump(line)
     return payload
 
@@ -319,6 +323,11 @@ async def preview(conn, store, purpose, body=None, old_id=None, change=None, con
                 raise HTTPException(422, 'Full prep count requires every item in its declared scope once, with an explicit quantity including zero, or a reason it could not be counted')
             for n, x in enumerate(sorted(resolved, key=lambda x: str(x['product']['product_id'])), 1):
                 p['lines'].append(saved_line(n, x))
+            names = {str(x['product']['product_id']): x['product']['name'] for x in resolved}
+            asked = count_checks.kept(body.answers, p['lines'], names, old and old['review_snapshot'], count_checks.places(resolved))
+            most = await count_checks.most_or_none(conn, store, body.performed_at, body.timezone_name, body.performed_at if old or count_checks.saved_late(body.performed_at) else None)
+            checks = count_checks.with_possible(asked, p['lines'], names, most, count_checks.unchanged(old and old['review_snapshot'], p['lines']))
+            if checks: p['checks'] = checks
             p['definitions'] = [{k: v for k, v in x.items() if k != 'zones'} for x in resolved]
             # Kept beside the lines: a database trigger compares the lines to the saved count exactly.
             if layout: p.update(zone_layout_id=layout['header']['id'], zones={str(x['product']['product_id']): x['zones'] for x in resolved})
@@ -353,7 +362,8 @@ async def copies_uncounted(conn):
 async def made_for_others(conn, store):
     """A Bulk maker's copies of the stores it makes for, by product id: the maker's active to-par Bulk items
     (the plans bulk_supply.maker_products routes requests to) with the same identity as a requesting store's
-    active Bulk item and no par of their own (every par 0). A recurring item makes its own fixed quantity and a
+    Bulk item and no par of their own (every par 0), also after that store retires it, or its stock would land on
+    this store's count (Jeff 2026-12-24). A recurring item makes its own fixed quantity and a
     retired one may still have stock, so both stay counted. Copies exist so that store's requests reach this
     store's run; they are made to the request
     and leave on delivery, so the maker's nightly Bulk count leaves them out (Jeff 2026-12-21: Rudd's Bulk is
@@ -369,7 +379,7 @@ async def made_for_others(conn, store):
           AND (v.daily_pars IS NULL OR 0=ALL(v.daily_pars))
           AND p.identity_key IN (SELECT o.identity_key FROM prep_inventory.products o
             JOIN LATERAL (SELECT * FROM prep_inventory.planning_versions w WHERE w.product_id=o.id ORDER BY w.revision DESC LIMIT 1) w ON true
-            WHERE o.store_id=ANY($2::text[]) AND w.active AND w.track='bulk')''', store, requesters)
+            WHERE o.store_id=ANY($2::text[]) AND w.track='bulk')''', store, requesters)
     return {r['id'] for r in rows}
 
 
@@ -377,7 +387,8 @@ async def retired_cleared(conn, store):
     """Retired items with nothing left to count, by product id (Jeff 2026-12-22, "Build it"): the item's
     latest plan is retired and its latest saved count line was 0, or it was never counted, and no stock of
     it can have arrived since: no production, no accepted Bulk delivery, no Bulk delivery on its way, none of
-    it held for this store at the maker (bulk_supply: held goods are on this store's count) and no cook
+    it held for this store at the maker (once bulk_not_received.py is set up, held goods are a place of their own and
+    only what was received from there counts as arrived) and no cook
     report waiting (the arrival paths prep_missed_counts.waiting checks, plus held goods). A retired item that may
     be on hand stays on its flow's count until it is counted down to 0, so no stock leaves the count unseen."""
     if not await conn.fetchval("SELECT to_regclass('prep_inventory.planning_versions') IS NOT NULL"): return set()
@@ -389,7 +400,11 @@ async def retired_cleared(conn, store):
             JOIN prep_inventory.bulk_request_lines l ON l.request_id=x.request_id AND l.ordinal=x.ordinal
             WHERE l.store_id=p.store_id AND l.product_id=p.id'''
         arrivals.append(f"EXISTS(SELECT 1 {lines} AND x.base_quantity>0 AND e.action='accept' AND {since.format(at='e.created_at')})")
-        arrivals.append(f"EXISTS(SELECT 1 {lines} AND x.held_base_quantity>0 AND e.action='fulfill' AND {since.format(at='e.created_at')})")
+        if await conn.fetchval("SELECT to_regclass('prep_inventory.bulk_held_moves') IS NOT NULL"):
+            arrivals.append(f'''EXISTS(SELECT 1 FROM prep_inventory.bulk_held_moves h JOIN prep_inventory.bulk_request_lines l ON l.request_id=h.request_id AND l.ordinal=h.ordinal
+                WHERE l.store_id=p.store_id AND l.product_id=p.id AND h.action='received' AND {since.format(at='h.performed_at')}
+                AND NOT EXISTS(SELECT 1 FROM prep_inventory.bulk_held_moves b WHERE b.takes_back=h.id))''')
+        else: arrivals.append(f"EXISTS(SELECT 1 {lines} AND x.held_base_quantity>0 AND e.action='fulfill' AND {since.format(at='e.created_at')})")
         arrivals.append(f'''EXISTS(SELECT 1 {lines} AND x.base_quantity>0 AND e.action='fulfill'
             AND NOT EXISTS(SELECT 1 FROM prep_inventory.bulk_events d WHERE d.request_id=e.request_id AND d.action IN ('accept','cancel')))''')
     if await conn.fetchval("SELECT to_regclass('prep_inventory.staff_production_submissions') IS NOT NULL"):
@@ -508,13 +523,15 @@ async def setup(conn, store):
                    'zoneLayout': await count_zones.get_layout(conn, store) if zoned else None,
                    'proposedZoneLayout': await count_zones.proposed_layout(conn, store) if zoned else None,
                    'tracks': await tracks(conn, store), **await second_look(conn, store),
+                   'possible': await count_checks.most_or_none(conn, store, datetime.now(timezone.utc), batch['policy']['timezone_name'] if batch['policy'] else 'America/New_York') or {},
+                   'keepsAnswers': True,  # the screen sends answers only to a server that keeps them
                    'scope': 'Full prepared inventory; purchased items excluded', 'countBehavior': 'Observation only; no balance reset',
                    'cost': {'status': 'not_calculated', 'amount': None}})
 
 
 # What the nightly count sheet reads. A night manager's name + PIN session (actor 'member:<id>', see
 # staff_login.night_count_request) gets only this (with each item's last count and par, for the second look), never the observation journal, lots or raw items.
-COUNT_SHEET = ('products', 'profiles', 'policy', 'zoneLayout', 'proposedZoneLayout', 'tracks', 'lastCounts', 'pars', 'scope', 'countBehavior')
+COUNT_SHEET = ('products', 'profiles', 'policy', 'zoneLayout', 'proposedZoneLayout', 'tracks', 'lastCounts', 'pars', 'possible', 'keepsAnswers', 'scope', 'countBehavior')
 
 
 def count_sheet_view(full):

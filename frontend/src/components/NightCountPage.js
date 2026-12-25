@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import * as api from "../lib/api";
+import { checkText } from "../lib/countChecks";
 import { countNight } from "../lib/countDraft";
 import { REASON_TEXT, partName } from "../lib/needsAction";
 import { asDate, clock } from "../lib/prepList";
@@ -56,7 +57,8 @@ export function NightCountPage({ rid, initialDay, drafts, now }) {
           {f.count ? `${f.count.counted_by}, ${clock(f.count.performed_at)}. ${f.count.lines} counted${f.count.corrected ? ", then corrected" : ""}.` : f.early ? `Not counted tonight. ${f.early.counted_by} counted it at ${clock(f.early.performed_at)}, before today's service.` : here ? "Nobody has saved this part." : "Nothing is saved for this night."}
           {f.count && f.early && <span className="block text-jm-warn font-semibold">That was before 3 PM, so nobody counted that night. The next morning's prep used it.</span>}
           {f.late && <span className="block text-jm-warn font-semibold">Saved after midnight, so it's dated {dayText(shift(night, 1))}. That morning's prep doesn't read it.</span>}
-          {missed.map(m => <span key={m.product_id || m.name} className="block text-jm-warn font-semibold">{m.name} {REASON_TEXT[m.reason] || "wasn't counted"}.</span>)}</span>
+          {missed.map(m => <span key={m.product_id || m.name} className="block text-jm-warn font-semibold">{m.name} {REASON_TEXT[m.reason] || "wasn't counted"}.</span>)}
+          {(f.count?.checks || []).map((c, i) => <span key={i} className="block text-jm-warn">{checkText(c)}</span>)}</span>
           {!!missed.length && (morning || f.late) && f.count.event_id && <button type="button" className={alt} onClick={() => setView({ missed: f.count.event_id })}>Count what was missed</button>}</div>; })}
         {here && !!flows.length && <button type="button" className={`${left.length ? go : alt} mt-4`} onClick={() => setView("count")}>{left.length ? "Count now" : "Count again"}</button>}
         {morning && flows.some(f => !f.count) && <p className="text-base mt-3">A count made now is dated today, so this morning's prep won't read it. Set those amounts on the prep list, then count tonight as usual.</p>}</>}</section>

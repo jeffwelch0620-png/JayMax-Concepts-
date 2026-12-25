@@ -192,6 +192,7 @@ def supply_line(l, request):
     show = lambda v: amount(v, factor, base_unit, source_unit)
     requested = dec(l.get('need_base_quantity'))
     sent, held, accepted = dec(l.get('sent_base_quantity')), dec(l.get('held_base_quantity')), dec(l.get('accepted_base_quantity'))
+    still = dec(l.get('still_there_base_quantity')) or Decimal(0)
     made = total([sent, held]) if sent is not None else None
     status = request['status'] if request else 'not_requested'
     line = {'ordinal': l.get('ordinal'), 'product_id': l.get('product_id'), 'name': l.get('name'), 'state': status,
@@ -205,10 +206,10 @@ def supply_line(l, request):
         if made < requested: line['exceptions'].append(exception('made_short', 'Made short of what was requested.')); line['short'] = show(less(requested, made))
         elif made > requested: line['exceptions'].append(exception('above_request', 'Made more than was requested.')); line['above'] = show(less(made, requested))
     if held:
-        line['exceptions'].append(exception('held_back', 'Part was kept at the making store (still counts toward this store\'s par).'))
+        line['exceptions'].append(exception('held_back', 'Part was kept at the making store. It is this store\'s, made and not received, and counts toward its par until day 7.'))
     if status == 'sent': line['exceptions'].append(exception('not_accepted', 'Sent, not accepted yet.'))
-    if accepted is not None and sent is not None and accepted < sent:
-        line['exceptions'].append(exception('accepted_less', 'Accepted less than was sent.')); line['not_accepted'] = show(less(sent, accepted))
+    if accepted is not None and sent is not None and accepted + still < sent:
+        line['exceptions'].append(exception('accepted_less', 'Accepted less than was sent.')); line['not_accepted'] = show(less(sent, accepted + still))
     return line
 
 

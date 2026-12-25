@@ -62,6 +62,9 @@ For an existing hosted database, compare recorded migration history and object d
 | 52 | [20261222_maker_copies_uncounted.sql](20261222_maker_copies_uncounted.sql) |
 | 53 | [20261223_count_missed_items.sql](20261223_count_missed_items.sql) |
 | 54 | [20261224_bulk_sheet_entries.sql](20261224_bulk_sheet_entries.sql) |
+| 55 | [20261224_usf_unlisted_store_cost.sql](20261224_usf_unlisted_store_cost.sql) |
+| 56 | [20261224_made_not_received.sql](20261224_made_not_received.sql) |
+| 57 | [20261225_usf_pickup_invoice_posting.sql](20261225_usf_pickup_invoice_posting.sql) |
 
 ## Separate manager receiving extension
 
@@ -76,5 +79,7 @@ After the reviewed native source order, [20261025_manager_handoff_notes.sql](202
 [20261119_auditor_position.sql](20261119_auditor_position.sql) (the read-only Auditor position) replaces the `app_users_position_matches_role` check from `20261031_login_positions.sql` with the same rules plus `AUD` on the `readonly` access class; apply it after that file. It runs where `app_users` lives (the auxiliary database when `AUXILIARY_DATABASE_URL` is set), seeds nothing and is outside the native installers.
 
 [20261221_staff_roster_roles.sql](20261221_staff_roster_roles.sql) (night manager and prep tablet roster roles) replaces the `staff_members_role_check` roster role check with the same `cook` and `owner_admin` roles plus `night_manager` and `prep_tablet`, and adds `role_changed` to the `staff_sessions_end_reason_check` reasons a sign-in can end for. A night manager's name + PIN sign-in opens their own store's nightly prep count; a prep tablet opens on Bulk prep. Apply it after `20261101_staff_personal_login.sql`. It seeds nothing, changes no records and is outside the native installers.
+
+[20261222_waste_reports.sql](20261222_waste_reports.sql) (raw waste intake from the Staff Companion) adds three append-only tables: `prep_inventory.waste_reports` (each entry as it was sent), `waste_report_details` (blanks filled in later) and `waste_report_reviews` (what a manager decided; a recorded one names its waste observation). Apply it after `20261005_prep_observations.sql`. It seeds nothing, changes no stock or cost records and is outside the native installers. Where the backend role is not the table owner, grant it SELECT and INSERT on the three tables.
 
 [20261203_public_api_lockdown.sql](20261203_public_api_lockdown.sql) (pre-Pilot security) removes the Supabase API roles `anon` and `authenticated` from every table, sequence and function in `public`, and from the applying role's default privileges there. The app never uses those roles; row security stays on. Apply it last, as `postgres`, on staging first. It changes no data and is outside the native installers. Check afterwards (expect 0): `SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind IN ('r','v','m','p') AND (has_table_privilege('anon', c.oid, 'SELECT') OR has_table_privilege('authenticated', c.oid, 'SELECT'))`.
