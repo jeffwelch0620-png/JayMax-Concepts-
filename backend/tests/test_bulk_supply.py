@@ -644,6 +644,9 @@ class BulkFlowCountTests(BulkSupplyDatabaseTests):
         self.assertEqual(await self.checks('9'), [])                                         # 2 was typed first tonight, but 10 were here last night
         self.assertEqual(await self.checks('9', stamp='2026-10-09T01:30:00-04:00'), [])      # past midnight is still tonight
         self.assertEqual(len(await self.checks('9', stamp='2026-10-09T22:00:00-04:00')), 1)  # the next night it is 2 at most
+        # A recount in the day is the last count for that evening, and is itself compared with the night before.
+        self.assertEqual([D(c['compared_with']) for c in await self.checks('9', stamp='2026-10-09T09:00:00-04:00')], [D(2)])
+        await one('9', '2026-10-09T09:00:00-04:00'); self.assertEqual(await self.checks('9', stamp='2026-10-09T20:00:00-04:00'), [])
         # Counted at none, and none made since: any is too many.
         await one('0', '2026-10-09T21:00:00-04:00'); self.assertEqual([D(c['compared_with']) for c in await self.checks('1', stamp='2026-10-10T22:00:00-04:00')], [D(0)])
 
@@ -652,7 +655,7 @@ class BulkFlowCountTests(BulkSupplyDatabaseTests):
         line = lambda u, q: {'lines': [self.flow_body()['lines'][0] | {'profile_id': u['id'], 'quantity': q}]}
         await self.save_count(self.flow_body(stamp='2026-10-07T22:00:00-04:00') | line(big, '7'))
         right = await self.profile(self.p, unit='invented pan', factor='3', predecessor=big['id'])
-        async with self.pool.acquire() as c: most = await count_checks.most_possible(c, 'berts', date(2026, 10, 8))
+        async with self.pool.acquire() as c: most = await count_checks.most_possible(c, 'berts', datetime.fromisoformat('2026-10-08T22:00:00-04:00'), 'America/New_York')
         self.assertEqual(D(most[self.p['product_id']]['most']), D(21))     # 7 pans of 3, not the 56 it was saved as
         body = self.flow_body() | line(right, '8')
         r = await self.catalog.post('/api/pg/purchases/berts/prep-observations/count/preview', json=body)
@@ -680,7 +683,7 @@ class BulkFlowCountTests(BulkSupplyDatabaseTests):
         async with self.pool.acquire() as c, c.transaction():
             # The columns of 20261007_staff_prep_production.sql that this reads; the rest of that setup isn't in this fixture.
             await c.execute('''CREATE TABLE prep_inventory.staff_production_submissions(id uuid, store_id text, predecessor_id uuid, task_id uuid, kind text, recorded_at timestamptz);
-                CREATE TABLE prep_inventory.staff_production_decisions(submission_id uuid); SET LOCAL session_replication_role = replica''')
+                CREATE TABLE prep_inventory.staff_production_decisions(submission_id uuid, decision text, batch_event_id uuid); SET LOCAL session_replication_role = replica''')
             await c.execute('''INSERT INTO prep_inventory.day_tasks(id,version_id,store_id,ordinal,product_id,planning_version_id,recipe_version_id,unit_profile_id,included,planned_quantity,factor,planned_base_quantity,task_snapshot)
                 VALUES($1,$1,'berts',1,$2,$1,$1,$1,true,1,1,1,'{}')''', task, UUID(self.p['product_id']))
             await c.execute("INSERT INTO prep_inventory.staff_production_submissions VALUES($1,'berts',NULL,$2,'submit','2026-10-09T10:00:00-04:00')", report, task)
@@ -688,6 +691,17 @@ class BulkFlowCountTests(BulkSupplyDatabaseTests):
         change = {'kind': 'replacement', 'reason': 'Invented recount', 'replacement': one('40', '2026-10-08T22:00:00-04:00')}
         r = await self.catalog.post(f"/api/pg/purchases/berts/prep-observations/count/{saved['id']}/change-preview", json=change)
         self.assertEqual([(c['asked'], c['answer']) for c in r.json()['review']['checks']], [('possible', 'delivery_missing')])
+        # A number changed on that correction can't be judged by what was only saved after the count, and an unchanged one isn't looked at again.
+        batch = await self.made_here(50, '2026-10-09T11:00:00-04:00')
+        await self.pool.execute("INSERT INTO prep_inventory.staff_production_decisions VALUES($1,'accepted',$2)", report, batch)
+        await self.pool.execute("UPDATE prep_inventory.staff_production_submissions SET recorded_at='2026-10-08T10:00:00-04:00'")
+        change['replacement'] = one('41', '2026-10-08T22:00:00-04:00')
+        r = await self.catalog.post(f"/api/pg/purchases/berts/prep-observations/count/{saved['id']}/change-preview", json=change)
+        self.assertEqual(r.json()['review'].get('checks') or [], [])
+        await self.pool.execute("UPDATE prep_inventory.staff_production_decisions SET decision='rejected', batch_event_id=NULL")     # nothing was made after all
+        r = await self.catalog.post(f"/api/pg/purchases/berts/prep-observations/count/{saved['id']}/change-preview", json=change)
+        self.assertEqual([c['asked'] for c in r.json()['review']['checks']], ['possible'])
+        await self.pool.execute('DELETE FROM prep_inventory.staff_production_decisions')
         # A report nobody ever looked at from before the last count was on the shelf then.
         await self.pool.execute("UPDATE prep_inventory.staff_production_submissions SET recorded_at='2026-10-08T10:00:00-04:00'")
         self.assertEqual([c['asked'] for c in await self.checks('500', stamp='2026-10-09T22:00:00-04:00')], ['possible'])

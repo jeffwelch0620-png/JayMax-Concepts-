@@ -236,8 +236,8 @@ class BulkSheetEntryDatabaseTests(supply.BulkSupplyDatabaseTests):
         counts = lambda c: c.fetchrow("SELECT (SELECT count(*) FROM prep_inventory.batch_events) b, (SELECT count(*) FROM prep_inventory.bulk_events) e, (SELECT count(*) FROM prep_inventory.observations) o")
         async with self.pool.acquire() as c: start = await counts(c)
         key = str(uuid4())
-        async def most():
-            async with self.pool.acquire() as c: return set(await count_checks.most_possible(c, 'berts', date(2026, 10, 9)))
+        async def most(until=None):
+            async with self.pool.acquire() as c: return set(await count_checks.most_possible(c, 'berts', datetime.fromisoformat('2026-10-09T22:00:00-04:00'), 'America/New_York', until))
         self.assertEqual(await most(), {mine['product_id']})
         first = await self.enter(auth, key, **mine); self.assertEqual(first.status_code, 200, first.text)
         self.assertEqual(await most(), set())     # some was made and no manager has saved how much, so there's no telling
@@ -250,6 +250,11 @@ class BulkSheetEntryDatabaseTests(supply.BulkSupplyDatabaseTests):
                     supply.UUID(self.p['product_id']), supply.UUID(self.p['id']), supply.UUID(self.r['id']), self.p['base_unit'], datetime.fromisoformat(at), date.fromisoformat(at[:10]), {'usableBaseOutput': '48'}, b'\x01' * 32)
         await batch('2026-10-02T10:00:00-04:00'); self.assertEqual(await most(), set())     # an older batch saved late isn't the one the tablet told about
         await batch('2026-10-09T10:00:00-04:00'); self.assertEqual(await most(), {mine['product_id']})     # that one is
+        # For a count taken before that batch it stays unknown: the batch isn't in what there could be then.
+        now = datetime.now(timezone.utc); self.assertEqual(await most(now), {mine['product_id']})
+        async with self.pool.acquire() as c, c.transaction():
+            await c.execute('SET LOCAL session_replication_role = replica'); await c.execute("UPDATE prep_inventory.batch_events SET performed_at=$1, business_date=($1::timestamptz AT TIME ZONE 'America/New_York')::date WHERE performed_at>'2026-10-09'", now + timedelta(hours=1))
+        self.assertEqual((await most(now), await most()), (set(), {mine['product_id']}))
         async with self.pool.acquire() as c: start = await counts(c)
         self.assertEqual((await self.enter(auth, key, **mine)).json(), {'id': first.json()['id'], 'replayed': True})
         self.assertEqual((await self.enter(auth, key, **(mine | {'made': '2'}))).status_code, 409)

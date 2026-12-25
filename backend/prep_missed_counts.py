@@ -169,7 +169,7 @@ async def preview(conn, store, event_id, missed):
     p['body']['lines'] = [*p['body']['lines'], *(observations.line_dump(l.model_dump(mode='json')) for l, _ in added.values())]
     # What was asked about the items added now goes beside what the closer was asked last night.
     called = {k: items[k]['name'] for k in added}
-    checks = count_checks.with_possible(count_checks.kept(missed.answers, new, called), new, called, await count_checks.most_or_none(conn, store, count_checks.night_of(missed.counted_at, old['timezone_name'])))
+    checks = count_checks.with_possible(count_checks.kept(missed.answers, new, called), new, called, await count_checks.most_or_none(conn, store, missed.counted_at, old['timezone_name']))
     if checks:
         p['checks'] = sorted([*(p.get('checks') or []), *checks], key=lambda c: (c['product_id'], c['asked']))
     if missed.answers:
