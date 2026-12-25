@@ -102,3 +102,10 @@ test("minus on an uneven amount gives a tidy number", async () => {
   expect(container.querySelector('[aria-label="Received Pizza sauce"]').value).toBe("1.8");
   await press("Save what came"); expect(api.signBulkStep.mock.calls[0][2].lines[0].base_quantity).toBe("1152");
 });
+
+test("an odd number on last night's count is listed and opens the count", async () => {
+  api.nightCountStatus.mockResolvedValue(night([flow("bulk", { count: { ...flow("bulk").count, checks: [{ product_id: "s", name: "Invented sauce", asked: "possible", counted: "1664", compared_with: "976", base_unit: "fl_oz", answer: "right" }] } }), flow("daily")]));
+  const onOpenPrep = jest.fn(); await render({ onOpenPrep });
+  expect(kinds()).toEqual(["odd_number"]); await press("Open the count");
+  expect(onOpenPrep).toHaveBeenCalledWith({ rid: "berts", day, track: "bulk", sub: "count" });
+});

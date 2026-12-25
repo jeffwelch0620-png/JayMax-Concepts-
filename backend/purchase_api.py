@@ -14,7 +14,7 @@ from fastapi import APIRouter, File, Header, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from purchase_parser import (FIELD_MAP, PARSER_VERSION, document_totals, fingerprint,
+from purchase_parser import (FIELD_MAP, PARSER_VERSION, document_totals, fingerprint, store_cost_explanation,
                              json_value, parse_csv)
 
 MAX_SOURCE_BYTES = 12 * 1024 * 1024
@@ -401,7 +401,7 @@ async def post_review(pool, store_id, actor, version_id, body, request_key):
                 (document_version_id,revision,line_total,expected_document_total,stated_document_total,status,component_explanation,confirmed_by)
                 VALUES($1,$2,$3,$4,$5,'balanced',$6,$7)''',version_id,revision,
                 totals['lineTotal'],totals['expectedTotal'],totals['statedTotal'],
-                {'tax':'separate','fees':'separate','unexplainedDifference':str(totals['difference'])},actor)
+                {'tax':'separate','fees':'separate','unexplainedDifference':str(totals['difference']),**store_cost_explanation(totals)},actor)
             batch_id=await conn.fetchval('SELECT purchasing.post_document($1,$2,$3,$4)',version_id,request_key,actor,request_fingerprint)
             await conn.execute('UPDATE public.store_state SET revision=revision+1,updated_at=now() WHERE store_id=$1',store_id)
             if await conn.fetchval('SELECT count(*) FROM purchasing.posting_lines WHERE batch_id=$1',batch_id)!=len(source_lines):
@@ -568,6 +568,8 @@ def create_router(pool_factory, store_check, authorize):
     install_quick_count_routes(router,context)
     from bulk_prep_sheet import install_routes as install_bulk_prep_sheet_routes
     install_bulk_prep_sheet_routes(router,context)
+    from bulk_forecast import install_routes as install_bulk_forecast_routes
+    install_bulk_forecast_routes(router,context)
     from bulk_sheet_entries import install_routes as install_bulk_sheet_entry_routes
     install_bulk_sheet_entry_routes(router,context)
     from bulk_manifest import install_routes as install_bulk_manifest_routes

@@ -56,7 +56,7 @@ test("older batches wait behind a button, and a search narrows both parts", asyn
 test("a store whose Bulk comes from another kitchen sees what came in since its count, or that it couldn't be read", async () => {
   server = countServer({ store: "berts", day }); Object.entries(server).forEach(([k, f]) => typeof f === "function" && api[k]?.mockImplementation?.(f));
   api.bulkSupply.mockResolvedValueOnce({ store_id: "berts", requests: [{ store_id: "berts", status: "accepted", events: [{ action: "accept", created_at: `${day} 16:00:00+00:00` }], lines: [{ product_id: cid(10), accepted_base_quantity: "32" }] }, { store_id: "berts", status: "sent", events: [], lines: [{ product_id: cid(10), accepted_base_quantity: null }] }] });
-  await p.show(<StockPage rid="berts" />); expect(row("Sample ranch")).toContain("2 bucket came in since"); api.bulkSupply.mockRejectedValueOnce(new Error("no")); await p.press("Refresh"); expect(p.text()).toContain("anything that came in since the count isn't shown"); expect(row("Sample ranch")).toContain("2 bucket");
+  await p.show(<StockPage rid="berts" />); expect(row("Sample ranch")).toContain("2 bucket came in since"); api.bulkSupply.mockRejectedValueOnce(new Error("no")); await p.press("Refresh"); expect(p.text()).toContain("anything that came in since the count, or is still at the Bulk kitchen, isn't shown"); expect(row("Sample ranch")).toContain("2 bucket");
 });
 
 test("a batch made on an older recipe is corrected on the item's recipe as it is now, in the unit it was recorded in", async () => {
@@ -85,4 +85,10 @@ test("closing the panel while its save is on its way frees the page, and a recip
 test("waste out of a container is taken back under Containers, and other waste by an owner", () => {
   const e = server.state.batches[0], review = { gate: { reason: "Prep or waste uses this output." }, wasteHistory: [{ id: "w1", source_batch_id: e.id, current: true, kind: "initial" }], containers: [{ fill: { source_batch_id: e.id }, allocated: "0", voided: false, waste_history: [{ event: { id: "w1" } }] }] };
   expect(heldBecause(review, e)).toBe("This can't be changed yet. Some of it was thrown out of a container. Take that back under Prep, More prep, Containers."); expect(heldBecause({ ...review, containers: [] }, e)).toContain("An owner takes that back");
+});
+test("two in the walk-in and one made, not received read as two and one, and it is received from here", async () => {
+  server = countServer({ store: "berts", day }); Object.entries(server).forEach(([k, f]) => typeof f === "function" && api[k]?.mockImplementation?.(f));
+  const lot = { request_id: "r1", ordinal: 1, product_id: cid(10), name: "Sample ranch", base_unit: "qt", source_unit: "bucket", factor: "16", made_on: day, last_day: day, day: 1, past_date: false, signed_at: `${day} 00:00:00+00:00`, movable_base_quantity: "16", waiting_base_quantity: "0" };
+  api.bulkSupply.mockResolvedValue({ store_id: "berts", requests: [], made_not_received: { last_count_at: null, lots: [lot], holding: [], recent: [{ id: "m", product_id: cid(10), name: "Sample ranch", action: "received", base_quantity: "16", base_unit: "qt", source_unit: "bucket", factor: "16", performed_at: `${day} 16:00:00+00:00`, recorded_at: `${day} 16:00:00+00:00` }] } });
+  await p.show(<StockPage rid="berts" />); expect(row("Sample ranch")).toContain("1 bucket made, not received"); expect(row("Sample ranch")).toMatch(/1 bucket came in since.*2 bucket/); expect(p.button("Receive Sample ranch")).toBeDefined();
 });

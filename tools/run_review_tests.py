@@ -25,7 +25,7 @@ OFFLINE_CLASSES = ('staff_login::StaffLoginModelTests stations::StationModelTest
 OFFLINE_CLASSES += ['reviewed_par_install::ParInstallGuards','reviewed_par_install::ParInstallReceiptTests',
                     's1_observation_pg::CollectorFixtureSafetyTests',
                     'par_role_preflight::ParRolePreflightGuards','deployment_readiness::ReadinessBatchTests',
-                    'batched_fingerprints::BatchedFingerprintGuards','analytics::AnalyticsModelTests','bulk_prep_sheet::SheetModelTests','prep_progress_view::ProgressModelTests','bulk_manifest::ManifestModelTests','night_count_status::StatusModelTests']
+                    'batched_fingerprints::BatchedFingerprintGuards','analytics::AnalyticsModelTests','toast_sales::ToastSalesTests','bulk_prep_sheet::SheetModelTests','prep_progress_view::ProgressModelTests','bulk_manifest::ManifestModelTests','night_count_status::StatusModelTests']
 DATABASE_CASES = (
  ('analytics','AnalyticsDatabaseTests','test_a_short_bulk_run_and_a_delivery_accepted_short'),
  ('staff_login','StaffLoginDatabaseTests','test_an_owner_issues_the_first_pin_and_the_employee_replaces_it'),
@@ -82,15 +82,35 @@ DATABASE_CASES = (
  ('bulk_supply','BulkFlowCountTests','test_a_missed_item_goes_onto_a_count_corrected_to_totals_and_one_placed_later_waits'),
  ('bulk_supply','BulkFlowCountTests','test_the_count_sheet_reads_the_last_count_and_par_for_a_second_look'),
  ('bulk_supply','BulkFlowCountTests','test_only_an_item_on_the_count_can_be_marked_not_counted'),
+ ('bulk_supply','BulkFlowCountTests','test_what_the_closer_was_asked_and_answered_is_kept_on_the_count'),
+ ('bulk_supply','BulkFlowCountTests','test_an_answer_never_holds_up_a_count'),
+ ('bulk_supply','BulkFlowCountTests','test_more_than_there_could_be_is_marked_even_when_the_screen_did_not_ask'),
+ ('bulk_supply','BulkFlowCountTests','test_a_second_count_the_same_night_is_checked_against_the_night_before'),
+ ('bulk_supply','BulkFlowCountTests','test_a_corrected_container_size_is_used_for_both_nights'),
+ ('bulk_supply','BulkFlowCountTests','test_correcting_a_number_takes_its_mark_off_and_a_later_batch_does_not'),
+ ('bulk_supply','BulkFlowCountTests','test_a_cooks_report_since_the_last_count_silences_the_check_but_not_a_correction'),
+ ('bulk_supply','BulkFlowCountTests','test_a_flagged_number_goes_from_the_count_to_the_morning_and_a_correction_takes_it_off'),
+ ('bulk_supply','BulkFlowCountTests','test_a_check_that_fails_never_holds_up_the_count'),
+ ('bulk_supply','BulkFlowCountTests','test_an_answer_about_a_missed_item_joins_the_count'),
  ('bulk_supply','BulkFlowCountTests','test_one_item_that_could_not_be_counted_does_not_hold_the_request'),
  ('bulk_prep_sheet','BulkPrepSheetDatabaseTests','test_sheet_lists_both_stores_with_par_on_hand_need_and_batches'),
  ('bulk_prep_sheet','BulkPrepSheetDatabaseTests','test_an_uncounted_item_says_check_before_prep_and_keeps_every_other_line'),
+ ('bulk_prep_sheet','BulkPrepSheetDatabaseTests','test_an_odd_number_is_on_the_sheet_and_in_the_request_check_and_stays_with_the_count_that_was_used'),
  ('bulk_prep_sheet','BulkPrepSheetDatabaseTests','test_the_kitchens_own_uncounted_item_has_no_need_but_can_still_be_made'),
  ('bulk_prep_sheet','BulkPrepSheetDatabaseTests','test_made_for_another_store_signs_off_through_bulk_supply'),
  ('bulk_prep_sheet','BulkPrepSheetDatabaseTests','test_kitchens_copy_of_another_stores_item_with_no_par_is_only_on_that_stores_section'),
  ('bulk_prep_sheet','BulkSheetEntryDatabaseTests','test_entries_reach_the_managers_sheet_and_change_nothing_else'),
  ('bulk_prep_sheet','BulkSheetEntryDatabaseTests','test_only_a_prep_tablet_at_its_own_kitchen_enters'),
  ('bulk_prep_sheet','BulkSheetEntryDatabaseTests','test_an_entry_for_a_request_that_was_sent_again_stays_off'),
+ ('bulk_forecast','BulkForecastDatabaseTests','test_loaded_amounts_show_beside_the_par_and_change_nothing_else'),
+ ('bulk_forecast','BulkForecastDatabaseTests','test_no_count_shows_the_need_and_no_amount_to_make'),
+ ('bulk_forecast','BulkForecastDatabaseTests','test_the_newest_file_from_before_the_run_is_the_one_used'),
+ ('bulk_forecast','BulkForecastDatabaseTests','test_a_day_typed_as_zero_in_planning_is_closed'),
+ ('bulk_forecast','BulkForecastDatabaseTests','test_a_retried_load_is_saved_once_and_a_reused_key_is_refused'),
+ ('bulk_forecast','BulkForecastDatabaseTests','test_items_that_dont_match_are_named_and_a_file_with_none_is_refused'),
+ ('bulk_forecast','BulkForecastDatabaseTests','test_a_retry_says_what_was_loaded_even_after_the_list_changed'),
+ ('bulk_forecast','BulkForecastDatabaseTests','test_a_trace_short_is_kept_so_pieces_round_up'),
+ ('bulk_forecast','BulkForecastDatabaseTests','test_only_someone_who_sets_pars_can_load'),
  ('bulk_manifest','BulkManifestDatabaseTests','test_a_signed_off_request_prints_as_a_manifest_for_both_stores'),
  ('prep_progress_view','BulkProgressDatabaseTests','test_making_store_sees_its_own_bulk_and_the_other_stores_part_with_comments'),
  ('prep_progress_view','BulkProgressDatabaseTests','test_requesting_store_reads_only_its_own_read_only_copy'),
@@ -237,6 +257,15 @@ DATABASE_CASES = (
  ('actual_inventory','ActualInventoryTests','test_prepared_items_excluded_and_fixed_unit_conflict_rolls_back'),
  ('actual_inventory','ActualInventoryTests','test_a_counted_boundary_takes_a_recount_not_a_second_count'),
  ('actual_inventory','ActualInventoryTests','test_only_credits_and_returns_link_to_a_matching_receipt'))
+DATABASE_CASES += tuple(('usf_store_cost', 'UsfStoreCostTests', name) for name in (
+    'test_charge_not_on_lines_posts_as_separate_store_cost',
+    'test_database_refuses_a_gap_without_the_store_cost_policy',
+    'test_large_gaps_totals_below_lines_and_credits_stay_held',
+    'test_correction_of_a_store_cost_invoice_keeps_the_store_cost'))
+DATABASE_CASES += tuple(('usf_pickup_invoice', 'UsfPickupInvoiceTests', name) for name in (
+    'test_pickup_invoice_is_refused_before_and_posts_after',
+    'test_pickup_invoice_keeps_the_store_cost_and_can_be_corrected',
+    'test_every_other_type_reads_as_before'))
 DATABASE_CASES += tuple(('apply_additive_migration', 'AdditiveDatabaseTests', name) for name in (
  'test_readonly_nested_failure_rolls_back_savepoint_and_keeps_outer_transaction',
  'test_dry_run_is_readonly_and_success_is_durable_without_business_changes',
@@ -300,7 +329,7 @@ OFFLINE_CLASSES += ['manager_handoff_install::InstallGuards']
 OFFLINE_CLASSES += ['workflow_integrity::SelfAcceptanceTests']
 OFFLINE_MODULES += ['journal_backup_receipts','hosted_journal_backup']
 OFFLINE_MODULES += ['receiving_install_evidence','receiving_install_coordinator']
-OFFLINE_MODULES += ['account_recheck']
+OFFLINE_MODULES += ['account_recheck','login_limit']
 OFFLINE_MODULES += ['host_header_gate']
 DATABASE_CASES += tuple(('receiving_install_coordinator_pg','TransitionDatabaseTests',name) for name in (
  'test_complete_six_to_seven_chain_and_post_failure_keeps_installation',
@@ -357,6 +386,7 @@ DATABASE_CASES += tuple(('prep_handoff','PrepHandoffTests',name) for name in (
  'test_history_cannot_be_rewritten'))
 
 
+OFFLINE_CLASSES += ['bulk_forecast::ForecastModelTests']
 OFFLINE_CLASSES += ['menu_portions::PortionModelTests']
 DATABASE_CASES += tuple(('menu_portions','PortionDatabaseTests',name) for name in (
  'test_made_wasted_and_counted_against_what_sales_imply',
@@ -365,12 +395,19 @@ DATABASE_CASES += tuple(('menu_portions','PortionDatabaseTests',name) for name i
  'test_a_count_taken_before_that_days_prep_is_not_used'))
 DATABASE_CASES += (('menu_portions','PortionOpeningTests','test_opening_stock_is_not_prep_made'),)
 DATABASE_CASES += tuple(('menu_portions','PortionBulkTests',name) for name in (
- 'test_bulk_sent_leaves_the_maker_and_arrives_at_the_requester', 'test_a_bulk_line_signed_off_at_zero_does_not_set_aside_a_count'))
+ 'test_bulk_made_for_another_store_is_only_on_its_owners_report', 'test_a_bulk_line_signed_off_at_zero_does_not_set_aside_a_count'))
 
 DATABASE_CASES += tuple(('agent_records','AgentRecordDatabaseTests',name) for name in (
  'test_an_acceptance_names_an_agent_plan_with_exactly_the_proposed_pars',
  'test_an_issue_keeps_the_words_said_and_its_status_is_a_new_row'))
 
+
+# Toast sales through another project's read-only door (2026-12-23).
+DATABASE_CASES += tuple(('toast_sales','ToastDoorDatabaseTests',name) for name in (
+ 'test_the_door_gives_the_same_figures_as_reading_the_tables',
+ 'test_the_door_needs_its_key_and_gives_nothing_but_sales',
+ 'test_the_door_refuses_wide_ranges_unknown_parts_and_stores',
+ 'test_sample_sales_are_never_shown_as_sales'))
 
 # Nightly staging prep export (2026-12-21).
 OFFLINE_CLASSES += ['staging_prep_export::ExportGuardTests']
@@ -386,9 +423,51 @@ DATABASE_CASES += tuple(('night_count_status','NightCountStatusDatabaseTests',na
  'test_superseded_and_void_counts_are_ignored',
  'test_a_count_through_the_count_sheet_names_no_login_id_or_email',
  'test_items_that_could_not_be_counted_are_named_with_the_reason',
+ 'test_an_odd_number_shows_what_was_asked_and_the_answer',
  'test_a_missed_item_counted_the_next_morning_leaves_the_closers_name',
  'test_night_manager_sessions_cannot_read_it',
  'test_before_the_count_tables_exist_it_says_so'))
+
+# Raw waste intake from the Staff Companion (2026-12-21).
+OFFLINE_CLASSES += ['waste_intake::WasteIntakeModelTests']
+DATABASE_CASES += tuple(('waste_intake','WasteIntakeDatabaseTests',name) for name in (
+ 'test_an_entry_lands_once_and_changes_nothing_in_inventory',
+ 'test_an_entry_with_nothing_filled_in_waits_and_can_be_recorded',
+ 'test_details_sent_later_fill_the_blanks_and_change_nothing_else',
+ 'test_details_during_and_after_a_review',
+ 'test_resends_at_the_same_moment_keep_one_entry',
+ 'test_each_store_sees_only_its_own_and_late_night_counts_on_its_own_day',
+ 'test_a_review_records_the_measured_waste_once',
+ 'test_two_reviewers_cannot_both_record_one_entry',
+ 'test_a_refused_match_saves_nothing',
+ 'test_close_reopen_and_a_voided_record_goes_back_to_waiting',
+ 'test_the_database_holds_the_rules_without_the_app'))
+
+# Made, not received: another store's Bulk still at the kitchen (2026-12-24).
+OFFLINE_CLASSES += ['bulk_not_received::NotReceivedModelTests']
+DATABASE_CASES += tuple(('bulk_not_received','NotReceivedDatabaseTests',name) for name in (
+ 'test_three_made_two_moved_reads_one_not_received_and_only_for_its_owner',
+ 'test_received_in_parts_and_the_rest_stays',
+ 'test_the_most_there_could_be_counts_each_delivery_once_wherever_it_is',
+ 'test_thrown_out_is_the_owners_waste_and_a_mistake_is_taken_back',
+ 'test_the_request_and_the_sheet_take_off_what_is_not_received',
+ 'test_stock_received_after_the_count_is_counted_once',
+ 'test_a_count_typed_in_after_the_check_in_never_takes_stock_off_twice',
+ 'test_a_missed_item_waits_for_its_delivery_and_leaves_out_what_came_later',
+ 'test_after_a_count_the_server_takes_no_guess',
+ 'test_the_day_it_was_made',
+ 'test_stock_that_was_already_here_for_the_count_is_said_so',
+ 'test_a_short_delivery_stays_there_only_when_its_owner_says_so',
+ 'test_from_day_seven_it_is_not_counted_on_and_asks_to_be_thrown_out',
+ 'test_the_quick_check_counts_everything_made_and_not_received',
+ 'test_the_database_holds_the_rules_without_the_app',
+ 'test_the_request_guard_reads_the_same_amount_and_still_takes_an_older_apps_request',
+ 'test_the_dated_list_no_longer_makes_another_stores_bulk',
+ 'test_an_item_its_owner_retires_stays_off_the_kitchens_count',
+ 'test_a_retired_item_held_at_the_kitchen_is_counted_only_once_it_is_received',
+ 'test_made_against_sales_has_what_was_received_and_nothing_at_the_kitchen',
+ 'test_practice_sign_offs_from_before_the_start_are_left_out',
+ 'test_before_the_migration_and_after_its_undo_everything_is_as_it_was'))
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)

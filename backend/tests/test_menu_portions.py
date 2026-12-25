@@ -293,7 +293,7 @@ class PortionBulkTests(supply.BulkSupplyDatabaseTests):
         await super().asyncSetUp()
         await install_portions(self)
 
-    async def test_bulk_sent_leaves_the_maker_and_arrives_at_the_requester(self):
+    async def test_bulk_made_for_another_store_is_only_on_its_owners_report(self):
         # Bert's makes Rudd's Bulk: it signs off 12 lb sent and 3 lb held for Rudd's; Rudd's accepts the 12 lb.
         # Rudd's counted 0 lb before the night before and early today, before the Bulk arrived.
         today = datetime.now(ZoneInfo(portions.BULK_ZONE)).date()
@@ -308,12 +308,12 @@ class PortionBulkTests(supply.BulkSupplyDatabaseTests):
             maker = await portions.prep_against_sales(c, 'berts', today, today, None)
             requester = await portions.prep_against_sales(c, 'rudds', today, today, None)
             before = await portions.prep_against_sales(c, 'rudds', today - timedelta(days=1), today - timedelta(days=1), None)
-        m = next(i for i in maker['items'] if i['product_id'] == self.product_id)
-        self.assertEqual((m['bulk_sent'], m['bulk_received'], m['used']), (D(15), D(0), D(-15)), 'sent and held leave the maker')
+        # Jeff 2026-12-24: another store's stock is never on the kitchen's report, not even as something taken off it.
+        self.assertEqual([i for i in maker['items'] if i['product_id'] == self.product_id], [])
         r = next(i for i in requester['items'] if i['product_id'] == self.requester['product'])
         # Held at the maker is Rudd's stock from the sign-off and what arrived is its stock once accepted: 15 lb.
         # Today's count was taken before the Bulk arrived, so it isn't the end of the day and is left out.
-        self.assertEqual((r['bulk_received'], r['bulk_sent'], r['used'], r['counts_used']), (D(15), D(0), D(15), False))
+        self.assertEqual((r['bulk_received'], r['used'], r['counts_used']), (D(15), D(15), False))
         self.assertEqual(before['items'], [], 'Bulk counts on the day it was signed off')
 
     async def test_a_bulk_line_signed_off_at_zero_does_not_set_aside_a_count(self):

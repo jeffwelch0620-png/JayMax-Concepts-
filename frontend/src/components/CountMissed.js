@@ -11,7 +11,7 @@ const card = "bg-jm-surface border border-jm-line rounded-2xl p-5";
 const alt = "min-h-[52px] rounded-xl px-4 text-base font-semibold bg-jm-surface text-jm-ink-strong border-2 border-jm-line-strong";
 const warn = "rounded-xl bg-jm-warn-soft text-jm-warn font-semibold p-3";
 const detail = e => { const d = e?.response?.data?.detail; return typeof d === "string" ? d : Array.isArray(d) ? d.map(x => x.msg).join("; ") : e?.message || "Request failed"; };
-const missedBody = b => ({ counted_at: b.performed_at, lines: b.lines, note: b.note });
+const missedBody = b => ({ counted_at: b.performed_at, lines: b.lines, note: b.note, ...(b.answers ? { answers: b.answers } : {}) });
 
 export function CountMissed({ rid, eventId, maker, onClose, now }) {
   const [data, setData] = useState(null), [error, setError] = useState(""), [saved, setSaved] = useState(false), [bulk, setBulk] = useState(null);
@@ -27,7 +27,7 @@ export function CountMissed({ rid, eventId, maker, onClose, now }) {
     <div className={`${card} flex flex-wrap justify-between items-center gap-3`}><div><h2 className="font-display text-2xl font-bold text-jm-ink-strong">Count what was missed</h2>
         <p className="text-base">{data?.track ? `${partName(data.track)}. ` : ""}Count what is there now. It goes on last night's count, and nothing else on it changes.</p></div>
       <button type="button" className={alt} onClick={() => onClose(saved)}>Go back</button></div>
-    {!saved && (data?.items || []).filter(i => i.blocked).map(i => <p key={i.product_id} role="status" className={warn}>{i.name}: {i.blocked}. Count it tonight.</p>)}
+    {!saved && (data?.items || []).filter(i => i.blocked).map(i => <p key={i.product_id} role="status" className={warn}>{i.name}: {i.blocked}. {i.check_in_first ? "Check it in first, then open this again." : "Count it tonight."}</p>)}
     {!saved && (data?.items || []).filter(i => i.note && !i.blocked).map(i => <p key={i.product_id} role="status" className={warn}>{i.name}: {i.note}</p>)}
     {problem ? <p role="alert" className={warn}>{problem}</p> : !data ? <p role="status">Loading what was missed…</p>
       : <NightCountWalk key={eventId} rid={rid} setup={data} flows={flows} by={by} scope={null} later now={now} nextLabel="Done" onNext={() => onClose(true)}

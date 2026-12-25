@@ -21,16 +21,21 @@ export function unitsOf(setup) {
   return units;
 }
 
-export function stockRows(setup, events, requests = [], store = null) {
+// held: this store's Bulk still at the Bulk kitchen and what it received from there (notReceived.js). It has its own place
+// beside the count, so 2 buckets counted and 1 made, not received never read as 3.
+const arrived = r => { const e = r.events?.find(x => x.action === "accept"); return canonicalTime(e?.arrived_at || e?.created_at); };
+export function stockRows(setup, events, requests = [], store = null, held = null) {
   const units = unitsOf(setup);
   // An item on no prep flow is never counted here: another store's Bulk item that this kitchen only makes, or one not planned yet.
   return setup.products.filter(p => !setup.tracks || setup.tracks[p.product_id]).map(p => {
     const id = p.product_id, last = setup.lastCounts?.[id] || null, from = last ? canonicalTime(last.performed_at) : 0, u = units[id];
     const made = last ? events.filter(e => e.product_id === id && e.kind !== "void" && canonicalTime(e.performed_at) > from).reduce((n, e) => n + Number(e.review_snapshot?.usableBaseOutput || 0), 0) : 0;
-    const came = last ? requests.filter(r => r.store_id === store && r.status === "accepted" && canonicalTime(r.events?.find(e => e.action === "accept")?.created_at) > from)
-      .flatMap(r => r.lines).filter(l => l.product_id === id).reduce((n, l) => n + Number(l.accepted_base_quantity || 0), 0) : 0;
+    const came = last ? requests.filter(r => r.store_id === store && r.status === "accepted" && arrived(r) > from)
+      .flatMap(r => r.lines).filter(l => l.product_id === id).reduce((n, l) => n + Number(l.accepted_base_quantity || 0), 0)
+      + (held?.recent || []).filter(m => m.product_id === id && m.action === "received" && canonicalTime(m.performed_at) > from).reduce((n, m) => n + Number(m.base_quantity), 0) : 0;
+    const lots = (held?.lots || []).filter(l => l.product_id === id), there = lots.reduce((n, l) => n + Number(l.movable_base_quantity) + Number(l.waiting_base_quantity), 0);
     return { id, name: p.name, track: setup.tracks?.[id] || null, counted: last && amountIn(last.base_quantity, u), at: last?.performed_at || null,
-      made: made > 0 ? amountIn(made, u) : null, came: came > 0 ? amountIn(came, u) : null, par: setup.pars?.[id] != null ? amountIn(setup.pars[id], u) : null };
+      made: made > 0 ? amountIn(made, u) : null, came: came > 0 ? amountIn(came, u) : null, there: there > 0 ? amountIn(there, u) : null, past: lots.some(l => l.past_date), par: setup.pars?.[id] != null ? amountIn(setup.pars[id], u) : null };
   }).sort((a, b) => a.name.localeCompare(b.name));
 }
 
