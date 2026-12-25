@@ -347,15 +347,26 @@ axios.interceptors.response.use(undefined, (error) => {
   return Promise.reject(error);
 });
 
-export const authLogin = (email, password) => axios.post(`${API}/auth/login`, { email, password }).then((r) => {
-  localStorage.setItem(TOKEN_KEY, JSON.stringify(r.data));
-  return r.data;
+// Marks from logins that have signed in on this browser before. They open nothing: they give this browser its own password
+// tries, so someone else trying a login can't keep its owner out here (backend/login_limit.py).
+const KNOWN_KEY = "jaymax_known_browser", KNOWN_MAX = 8;
+function knownMarks() {
+  try { const kept = JSON.parse(localStorage.getItem(KNOWN_KEY) || "[]"); return Array.isArray(kept) ? kept.filter(m => typeof m === "string").slice(0, KNOWN_MAX) : []; }
+  catch { return []; }
+}
+export const authLogin = (email, password) => axios.post(`${API}/auth/login`, { email, password, knownBrowsers: knownMarks() }).then((r) => {
+  const { knownBrowser, ...signedIn } = r.data;
+  if (knownBrowser) try { localStorage.setItem(KNOWN_KEY, JSON.stringify([knownBrowser, ...knownMarks().filter(m => m !== knownBrowser)].slice(0, KNOWN_MAX))); } catch { /* it signs in without one */ }
+  localStorage.setItem(TOKEN_KEY, JSON.stringify(signedIn));
+  return signedIn;
 });
 // Email/password logins (owner only).
 export const listLogins = () => axios.get(`${API}/auth/users`).then((r) => r.data);
 export const createLogin = (body) => axios.post(`${API}/auth/users`, body).then((r) => r.data);
 export const setLoginAccess = (id, body) => axios.put(`${API}/auth/users/${id}/access`, body).then((r) => r.data);
 export const resetLoginPassword = (id, password) => axios.put(`${API}/auth/users/${id}/password`, { password }).then((r) => r.data);
+// Lets someone sign in again after too many wrong passwords, their own login included.
+export const unlockLogin = (id) => axios.post(`${API}/auth/users/${id}/unlock`).then((r) => r.data);
 export const deleteLogin = (id) => axios.delete(`${API}/auth/users/${id}`).then((r) => r.data);
 export const authLogout = () => localStorage.removeItem(TOKEN_KEY);
 export const currentSession = () => session();

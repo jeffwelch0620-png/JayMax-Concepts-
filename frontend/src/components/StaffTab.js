@@ -17,6 +17,7 @@ const ROLES = [
 // Roster roles confer no authentication or management authority. Managers and
 // owners use a personal collaboration login through LoginsPanel/Login.
 export function StaffTab({ rid, showToast, showLogins = true }) {
+  const edits = api.currentSession()?.user?.role === "owner";   // positions.py edit_staff_list; a manager reads the list
   const [members, setMembers] = useState(null);
   const [name, setName] = useState("");
   const [role, setRole] = useState("cook");
@@ -60,7 +61,7 @@ export function StaffTab({ rid, showToast, showLogins = true }) {
   return (
     <div className="fade-slide-in" data-testid="staff-tab">
       <PageTitle>Staff</PageTitle>
-      {showLogins && api.currentSession()?.user?.role === "owner" && <LoginsPanel showToast={showToast} />}
+      {showLogins && edits && <LoginsPanel showToast={showToast} />}
       {api.isPostgres && <StaffSignInPanel rid={rid} showToast={showToast} rosterKey={members} />}
       <div className="font-display font-bold text-slate-100 mb-1">{api.staffPersonalLoginEnabled ? "Roster" : "PIN Roster"}</div>
       <div className="text-xs text-slate-500 -mt-2 mb-5">
@@ -69,7 +70,8 @@ export function StaffTab({ rid, showToast, showLogins = true }) {
           : "Anyone who enters the shared PIN can claim a name from this list for Prep/Counts/Tasks. Roster roles do not grant manager or owner access. Use a personal email/password login for management."}
       </div>
 
-      <div className={`${cardCls} p-5 mb-6`} data-testid="add-staff-panel">
+      {!edits && <p className="text-sm text-slate-400 mb-4" data-testid="staff-list-read-only">An owner adds people and changes this list.</p>}
+      {edits && <div className={`${cardCls} p-5 mb-6`} data-testid="add-staff-panel">
         <div className="font-display font-bold text-slate-100 mb-3">Add Staff Member</div>
         <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(auto-fit,minmax(160px,1fr))" }}>
           <label className="flex flex-col gap-1 text-xs text-slate-400 font-semibold">Name
@@ -86,12 +88,12 @@ export function StaffTab({ rid, showToast, showLogins = true }) {
         <div className="mt-4 flex justify-end">
           <button className={btnAcc} onClick={add} disabled={busy} data-testid="staff-add-submit"><Plus size={14} /> {busy ? "Adding…" : "Add Staff Member"}</button>
         </div>
-      </div>
+      </div>}
 
       <div>
         <div className="text-[11px] uppercase tracking-[0.08em] text-slate-500 font-bold mb-2">Roster</div>
         {!members || members.length === 0 ? (
-          <EmptyState text="No staff members yet. Add one above." />
+          <EmptyState text="No staff members yet." />
         ) : (
           <div className="flex flex-col gap-2" data-testid="staff-member-list">
             {members.map((m) => (
@@ -101,6 +103,7 @@ export function StaffTab({ rid, showToast, showLogins = true }) {
                   <div className="font-bold text-slate-100 text-sm">{m.name}</div>
                   {!m.active && <Pill color="var(--jm-mid)" bg="var(--jm-mid-soft)">Inactive</Pill>}
                 </div>
+                {!edits ? <Pill>{ROLES.find((r) => r.id === m.role)?.label || m.role}</Pill> : <>
                 <select className={inpCls} style={{ width: 160 }} data-testid={`staff-member-role-${m.id}`}
                   value={m.role} onChange={(e) => changeRole(m, e.target.value)}>
                   {ROLES.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
@@ -108,7 +111,7 @@ export function StaffTab({ rid, showToast, showLogins = true }) {
                 <button className={btnGhost} onClick={() => toggleActive(m)} data-testid={`staff-member-toggle-${m.id}`}>
                   {m.active ? "Deactivate" : "Reactivate"}
                 </button>
-                <button className={btnDanger} onClick={() => remove(m)} data-testid={`staff-member-delete-${m.id}`}><Trash2 size={12} /></button>
+                <button className={btnDanger} onClick={() => remove(m)} data-testid={`staff-member-delete-${m.id}`}><Trash2 size={12} /></button></>}
               </div>
             ))}
           </div>
