@@ -75,3 +75,11 @@ test("an order waiting for approval opens, and Refresh reads every store again",
   const before = api.nightCountStatus.mock.calls.length; await act(async () => find("owner-refresh").click());
   expect(api.nightCountStatus.mock.calls.length).toBe(before + 3); expect(api.nightCountStatus.mock.calls.every(([, night]) => night < day)).toBe(true);
 });
+
+test("an odd number on a count shows on that store's card only", async () => {
+  const checks = [{ product_id: "s", name: "Invented sauce", asked: "possible", counted: "1664", compared_with: "976", base_unit: "fl_oz", answer: "right" }];
+  api.nightCountStatus.mockImplementation(rid => Promise.resolve({ store_id: pg(rid), flows: [flow("bulk", rid === "berts" ? { count: { ...flow("bulk").count, checks } } : {}), flow("daily")] }));
+  await render();
+  expect(find("store-card-berts").textContent).toContain("Counted, 1 number to check"); expect(find("store-actions-berts").textContent).toBe("Check last night's number for Invented sauce");
+  expect(find("store-head-rudds").textContent).toBe("Nothing needs a manager"); expect(find("store-card-rudds").textContent).not.toContain("Invented sauce");
+});

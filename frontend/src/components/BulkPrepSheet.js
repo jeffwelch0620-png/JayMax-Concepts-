@@ -6,6 +6,7 @@ import { bulkDayGroupLabel } from "../lib/prepTracks";
 import { ManifestButton, hasManifest, nextRunDate, storeName } from "./BulkSupply";
 import { simpleBatch } from "./StaffPrepProduction";
 import { STORE_CODES, isPieceItem } from "../lib/bulkCountSheet";
+import { lookFirst } from "../lib/countChecks";
 import { checkFirst } from "../lib/notCounted";
 
 // The tablet Bulk Prep Sheet (Jeff 2026-12-21): one page for the Bulk kitchen on a Tuesday or Friday
@@ -167,6 +168,7 @@ function OwnSection({ rid, day, section, runNote }) {
   return <section className="space-y-3" aria-label={`${storeName(section.store_id)} Bulk`}>
     <h4 className="font-semibold rounded px-3 py-2 bg-jm-surface-3">{storeName(section.store_id).toUpperCase()} BULK</h4>
     {section.issue && <p role="alert">{section.issue}</p>}
+    {(section.checks || []).map((c, i) => <p key={i} role="alert">{lookFirst(c)}</p>)}
     {waiting && <p role="alert">A save was not confirmed. Press the save button to retry the same record; it is not saved twice.</p>}
     {section.lines.map(l => <Line key={l.product_id} l={l} made={made[l.product_id] ?? ""} disabled={busy || !!done[l.product_id] || !!pending[l.product_id]} done={done[l.product_id]}
       onMade={v => setMade(x => ({ ...x, [l.product_id]: v }))} comment={comments[l.product_id] ?? ""} onComment={v => setComments(x => ({ ...x, [l.product_id]: v }))} extra={errors[l.product_id] && <p role="alert" className="text-sm">{errors[l.product_id]}</p>} />)}
@@ -211,6 +213,7 @@ function MadeForSection({ rid, day, maker, section, onSaved, runNote }) {
     {section.issue && <p role="alert">{section.issue}</p>}
     {!request && !section.issue && <p role="alert">{owner} hasn't sent its Bulk request for this run yet. These numbers are from {owner}'s Bulk count last night. {owner} sends it from its Bulk tab (Send Bulk count) before you can sign off what was made.</p>}
     {(section.not_counted || []).map(x => <p key={x.product_id} role="alert">{checkFirst(x, owner)}</p>)}
+    {(section.checks || []).map((c, i) => <p key={i} role="alert">{lookFirst(c, owner)}</p>)}
     {request && <div className="flex flex-wrap gap-3 items-center"><p className="text-sm">{STATUS[request.status] || request.status}</p>
       {hasManifest(request) && <ManifestButton rid={rid} request={{ ...request, store_id: section.store_id, run_date: day, kind: "scheduled" }} />}</div>}
     {section.lines.map(l => <Line key={l.ordinal} l={l} made={made[l.ordinal] ?? ""} disabled={!open || frozen} onMade={v => { reset(); setMade(x => ({ ...x, [l.ordinal]: v })); }}
@@ -273,6 +276,7 @@ export function PrintablePrepSheet({ data }) {
     <table className="cps-table"><thead><tr><th>Item</th><th>Store</th><th>Par</th><th>On hand</th><th>Need</th><th>To make</th><th>Made</th><th>Comment</th></tr></thead>
       <tbody>{data.sections.flatMap(s => [<tr key={`h:${s.store_id}`} className="cps-section"><td colSpan={8}>{storeName(s.store_id).toUpperCase()} BULK</td></tr>,
         ...(s.not_counted || []).map(x => <tr key={`check:${s.store_id}:${x.product_id}`}><td colSpan={8}><b>{checkFirst(x)}</b></td></tr>),
+        ...(s.checks || []).map((c, i) => <tr key={`look:${s.store_id}:${i}`}><td colSpan={8}><b>{lookFirst(c)}</b></td></tr>),
         ...s.lines.map(l => <tr key={`${s.store_id}:${l.product_id}`}><td><b>{l.name}</b>{l.not_counted_reason ? <><br /><small>{l.issue}</small></> : null}</td><td>{storeName(l.store_id)}</td>
           {pieces(l) ? <><td>{l.par != null ? `${plain(l.par)} ${l.source_unit}` : "—"}</td><td>{shown(l.on_hand_quantity, l.on_hand_base_quantity, l)}</td>
           <td>{shown(l.need_quantity, l.need_base_quantity, l)}</td></> : <><td>{inBatches(l.par_batches) ?? "—"}</td><td>{onHandText(l) ?? "—"}</td>

@@ -1,4 +1,4 @@
-import { amount, amountText, answered, baseTotal, buildCount, lineState, needsCheck, overPar, question, saveTimes, savedTonight, startContainer, toBody, totalText, unitKeys } from "./nightCount";
+import { amount, amountText, answerTo, answered, baseTotal, buildCount, keptAnswers, lineState, overPar, overPossible, question, questions, saveTimes, savedTonight, startContainer, toBody, totalText, unitKeys } from "./nightCount";
 
 // Invented counts on staging item names and containers.
 const product = (id, name, base_unit = "lb") => ({ id: `v-${id}`, product_id: id, name, base_unit });
@@ -14,8 +14,9 @@ const setup = {
 const none = { values: {}, fracs: {}, units: {}, cant: {} };
 const bulk = buildCount({ code: "BRT", flows: ["bulk"], setup }), pepper = bulk.lines.find(l => l.id === "gp");
 
-test("needsCheck and overPar: under half or over double the last count, or over double par", () => {
-  expect([[30, 2], [0, 1], [1, 2], [4, 2], [5, 0], [5, NaN]].map(([v, last]) => needsCheck(v, last))).toEqual([true, true, false, false, false, false]);
+test("overPossible and overPar: more than 5% over the most there could be, or over double par", () => {
+  expect([[52, "30.5"], [32.1, "30.5"], [32, "30.5"], [0, "30.5"], [1, "0"], [0, "0"]].map(([v, most]) => overPossible(v, { most }))).toEqual([true, true, false, false, true, false]);
+  expect(overPossible(500, undefined)).toBe(false);
   expect([[56, 10.5], [17.5, 10.5], [5, 0], [5, NaN]].map(([v, par]) => overPar(v, par))).toEqual([true, false, false, false]);
 });
 
@@ -86,16 +87,36 @@ test("a full bucket count of 2 plus the half key is 2.5, exactly", () => {
 });
 
 test("a second look adds the boxes up in one unit, asks once, and asks again when the number changes", () => {
-  const known = { ...setup, lastCounts: { gp: { business_date: "2026-12-20", base_quantity: "20" } }, pars: { gp: "10" } };
+  const known = { ...setup, possible: { gp: { most: "20", last: "15", last_night: "2026-12-20", added: "5" } }, pars: { gp: "10" } };
   const e = { ...none, values: { "gp|backup": "3", "gp|line": "1" } };
   expect(baseTotal(pepper, e)).toBe(55);
   const q = question(pepper, e, known);
-  expect(q).toMatchObject({ kind: "last", total: 55, compare: 20 });
+  expect(q).toMatchObject({ kind: "possible", total: 55, compare: 20, last: 15, added: 5, night: "2026-12-20" });
   expect(question(pepper, e, known, { [q.id]: true })).toBeNull();
   expect(question(pepper, { ...e, values: { "gp|backup": "4", "gp|line": "1" } }, known, { [q.id]: true })).toMatchObject({ total: 72.5 });
   expect(question(pepper, e, { ...setup, pars: { gp: "10" } })).toMatchObject({ kind: "par", compare: 10 });
   expect(question(pepper, e, setup)).toBeNull();
   expect(question(pepper, { ...e, values: { "gp|backup": "3" } }, known)).toBeNull();   // not finished yet
+});
+
+test("what a closer was asked and answered is sent once it is answered, to a server that keeps it", () => {
+  const known = { ...setup, keepsAnswers: true, possible: { gp: { most: "20", last: "20", last_night: "2026-12-20", added: "0" } }, pars: {} };
+  const e = { ...none, values: { "gp|backup": "3", "gp|line": "1" }, units: { "gp|line": "u-gp-bucket" }, cant: { rib: "not_found", soup: "not_found" } };
+  const [bucket, amountAsked] = questions(pepper, e, known), ok = { [bucket.id]: answerTo(bucket), [amountAsked.id]: answerTo(amountAsked) };
+  const send = extras => toBody({ count: bulk, flow: "bulk", entries: e, timezone: "America/New_York", now: new Date(), by: "x", extras }).answers;
+  expect(send({ setup: known, ok })).toEqual([{ product_version_id: "v-gp", asked: "unit", answer: "right", zone_code: "line", source_unit: "bucket" }, { product_version_id: "v-gp", asked: "possible", answer: "right", compared_with: "20" }]);
+  expect(send({ setup: known, ok: { ...ok, [amountAsked.id]: answerTo(amountAsked, "delivery_missing") } })[1].answer).toBe("delivery_missing");
+  expect(send({ setup: known, ok: { [bucket.id]: answerTo(bucket) } })).toHaveLength(1);
+  // What's possible or par can change before the save (a delivery entered, a reload). What goes is what the closer saw, and a question they didn't see is asked.
+  const later = { ...known, possible: { gp: { most: "500", last: "20", last_night: "2026-12-20", added: "480" } }, pars: { gp: "10" } }, said = { ...ok, [amountAsked.id]: answerTo(amountAsked, "delivery_missing") };
+  expect(question(pepper, e, later, said)).toMatchObject({ kind: "par", compare: 10 });
+  const both = { ...said, [question(pepper, e, later, said).id]: answerTo(question(pepper, e, later, said)) };
+  expect(send({ setup: later, ok: both }).map(a => [a.asked, a.answer, a.compared_with])).toEqual([["unit", "right", undefined], ["possible", "delivery_missing", "20"], ["par", "right", "10"]]);
+  // Only answers with what was asked come back from the tablet's draft.
+  expect(keptAnswers({ ...ok, "gp|amount|72.5": true, "gp|possible|9": "right", "gp|par|8": { asked: "other" } })).toEqual(ok); expect(keptAnswers(undefined)).toEqual({});
+  expect([send({ setup: known }), send({ setup: { ...known, keepsAnswers: undefined }, ok }), send({})]).toEqual([undefined, undefined, undefined]);
+  // Changing the number leaves the old answer behind.
+  expect(toBody({ count: bulk, flow: "bulk", entries: { ...e, values: { "gp|backup": "1", "gp|line": "0" } }, timezone: "America/New_York", now: new Date(), by: "x", extras: { setup: known, ok } }).answers).toBeUndefined();
 });
 
 test("full buckets on the line are asked about; pans, and buckets in the back, are not", () => {

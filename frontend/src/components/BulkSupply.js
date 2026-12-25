@@ -3,6 +3,7 @@ import * as api from "../lib/api";
 import { Field, cardCls, inpCls, btnAcc, btnGhost } from "./common";
 import { RESTAURANTS, todayISO } from "../lib/calc";
 import { bulkDayGroup, bulkDayGroupLabel } from "../lib/prepTracks";
+import { lookFirst } from "../lib/countChecks";
 import { checkFirst } from "../lib/notCounted";
 import { BulkQuickCount } from "./BulkQuickCount";
 import { CountNotes } from "./MadeNotReceived";
@@ -74,7 +75,7 @@ export function RequestForm({ rid, maker, onSent, placed = false }) {
     {counts && !latest && <p role="alert">No prep count from the night before {runDate}. Count Bulk items first.</p>}
     {s.error && <p role="alert">{s.error}</p>}
     {review ? <>
-      <CountNotes found={review.result.review} className="" />{missed.map(x => <p key={x.product_id} role="alert">{checkFirst(x)}</p>)}
+      <CountNotes found={review.result.review} className="" />{missed.map(x => <p key={x.product_id} role="alert">{checkFirst(x)}</p>)}{(review.result.checks || []).map((c, i) => <p key={i} role="alert">{lookFirst(c)}</p>)}
       <div className="overflow-auto"><table className="ops-table"><thead><tr><th>Item</th><th>Par</th><th>Counted</th>{placed && <th>Made, not received</th>}<th>Request</th></tr></thead>
         <tbody>{lines.map(l => <tr key={l.ordinal}><td>{l.name}</td><td>{l.target_par} {l.source_unit}</td><td>{amount(l.counted_base_quantity, l.base_unit)}</td>{placed && <td>{amount(l.not_received_base_quantity, l.base_unit)}</td>}<td><strong>{amount(l.requested_base_quantity, l.base_unit)}</strong></td></tr>)}</tbody></table></div>
       <label><input type="checkbox" aria-label="Review Bulk request" checked={checked} onChange={e => setChecked(e.target.checked)} /> I checked the items and amounts.</label>

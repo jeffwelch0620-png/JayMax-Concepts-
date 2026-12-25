@@ -222,3 +222,13 @@ test("items the closer couldn't count are named on the screen and on the paper b
   expect(q("Bert's Bulk made at Rudd's").textContent).toContain("Check before prep: Tartar sauce for Bert's. Last night's closer couldn't get to it");
   expect(paper).toContain("Check before prep: Tartar sauce."); expect(paper).toContain("Pork, pulledCheck before prep: last night's closer couldn't find it.");
 });
+
+test("an odd number on either count is on the screen and on the paper backup", async () => {
+  const odd = name => ({ product_id: name, name, asked: "possible", counted: "1664", compared_with: "976", base_unit: "fl_oz", answer: null }), data = sheet();
+  data.sections[0].checks = [odd("Mac sauce")]; data.sections[1].checks = [odd("Tartar sauce")];
+  api.bulkPrepSheet.mockResolvedValue(data);
+  await render(<BulkPrepSheet rid="rudds" />);
+  expect(q("Bert's Bulk made at Rudd's").textContent).toContain("Check before prep: Tartar sauce for Bert's: 52 qt counted"); expect(q("Rudd's Bulk").textContent).toContain("Check before prep: Mac sauce: 52 qt counted");
+  const paper = container.querySelector(".count-print-sheet").textContent;
+  expect(paper).toContain("Check before prep: Mac sauce: 52 qt"); expect(paper).toContain("Check before prep: Tartar sauce: 52 qt");
+});

@@ -1,6 +1,6 @@
 """Standalone measured waste and full physical prep counts; Track 1 independent."""
 import os
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID, uuid4
@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from fastapi import Header, HTTPException, Request
 from pydantic import AwareDatetime, Field, model_validator
 import prep_batches as batches
+import prep_count_checks as count_checks
 import prep_count_zones as count_zones
 import prep_mapping as mapping
 from native_units import lock_store
@@ -94,6 +95,8 @@ class CountIn(Stamp):
     # Items in the count's scope that could not be counted, each with a reason. They get no line, so
     # nothing downstream sees a number for them: a missing count is never zero.
     not_counted: list[NotCounted] = Field(default_factory=list, max_length=500)
+    # What the screen asked the closer about an odd number, and the answer (prep_count_checks).
+    answers: count_checks.Answers = Field(default_factory=list)
 
     @model_validator(mode='after')
     def unique(self):
@@ -114,6 +117,7 @@ def body_dump(body):
         if payload.get('zone_layout_id') is None: payload.pop('zone_layout_id', None)
         if payload.get('track') is None: payload.pop('track', None)
         if not payload.get('not_counted'): payload.pop('not_counted', None)
+        count_checks.dump(payload)
         for line in payload['lines']: line_dump(line)
     return payload
 
@@ -319,6 +323,11 @@ async def preview(conn, store, purpose, body=None, old_id=None, change=None, con
                 raise HTTPException(422, 'Full prep count requires every item in its declared scope once, with an explicit quantity including zero, or a reason it could not be counted')
             for n, x in enumerate(sorted(resolved, key=lambda x: str(x['product']['product_id'])), 1):
                 p['lines'].append(saved_line(n, x))
+            names = {str(x['product']['product_id']): x['product']['name'] for x in resolved}
+            asked = count_checks.kept(body.answers, p['lines'], names, old and old['review_snapshot'], count_checks.places(resolved))
+            most = await count_checks.most_or_none(conn, store, body.performed_at, body.timezone_name, body.performed_at if old or count_checks.saved_late(body.performed_at) else None)
+            checks = count_checks.with_possible(asked, p['lines'], names, most, count_checks.unchanged(old and old['review_snapshot'], p['lines']))
+            if checks: p['checks'] = checks
             p['definitions'] = [{k: v for k, v in x.items() if k != 'zones'} for x in resolved]
             # Kept beside the lines: a database trigger compares the lines to the saved count exactly.
             if layout: p.update(zone_layout_id=layout['header']['id'], zones={str(x['product']['product_id']): x['zones'] for x in resolved})
@@ -514,13 +523,15 @@ async def setup(conn, store):
                    'zoneLayout': await count_zones.get_layout(conn, store) if zoned else None,
                    'proposedZoneLayout': await count_zones.proposed_layout(conn, store) if zoned else None,
                    'tracks': await tracks(conn, store), **await second_look(conn, store),
+                   'possible': await count_checks.most_or_none(conn, store, datetime.now(timezone.utc), batch['policy']['timezone_name'] if batch['policy'] else 'America/New_York') or {},
+                   'keepsAnswers': True,  # the screen sends answers only to a server that keeps them
                    'scope': 'Full prepared inventory; purchased items excluded', 'countBehavior': 'Observation only; no balance reset',
                    'cost': {'status': 'not_calculated', 'amount': None}})
 
 
 # What the nightly count sheet reads. A night manager's name + PIN session (actor 'member:<id>', see
 # staff_login.night_count_request) gets only this (with each item's last count and par, for the second look), never the observation journal, lots or raw items.
-COUNT_SHEET = ('products', 'profiles', 'policy', 'zoneLayout', 'proposedZoneLayout', 'tracks', 'lastCounts', 'pars', 'scope', 'countBehavior')
+COUNT_SHEET = ('products', 'profiles', 'policy', 'zoneLayout', 'proposedZoneLayout', 'tracks', 'lastCounts', 'pars', 'possible', 'keepsAnswers', 'scope', 'countBehavior')
 
 
 def count_sheet_view(full):

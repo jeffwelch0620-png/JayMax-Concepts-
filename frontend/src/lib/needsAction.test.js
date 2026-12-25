@@ -73,3 +73,25 @@ test("a set-days Bulk item on the dated list still counts beside the run, once",
   const dated = { items: [{ product_id: "mac", name: "Mac sauce", state: "open" }, { product_id: "mar", name: "Marinara", state: "open" }] };
   expect(prepDone({ dated, bulk_run: run })).toEqual({ done: 1, total: 2, left: ["Marinara"] });
 });
+
+test("odd numbers on last night's count are one line a part, even when the closer said they're right, and go when it is corrected", () => {
+  const odd = (name, more = {}) => ({ product_id: name, name, asked: "possible", counted: "1664", compared_with: "976", base_unit: "fl_oz", answer: "right", ...more });
+  const count = checks => ({ flows: [flow("bulk", { count: { event_id: "c-1", not_counted: [], checks } }), flow("daily")] });
+  const [one] = needsAction({ night: count([odd("Invented sauce"), odd("Invented sauce", { asked: "par", compared_with: "464" })]) });
+  expect([one.kind, one.title, one.action]).toEqual(["odd_number", "Check last night's number for Invented sauce", { type: "prep", track: "bulk", sub: "count" }]);
+  expect(one.detail).toContain("52 qt counted, and there could be 30.5 qt at most. Marked as right."); expect(one.detail).toContain("An owner can correct the count in More setup."); expect(one.detail).not.toContain("request");
+  // The request that went out keeps the number it was worked out from, also after something else on the count changed.
+  const sent = (more = {}, quantity = "1664") => ({ store_id: "berts", requests: [{ id: "r", store_id: "berts", maker_store_id: "rudds", kind: "scheduled", status: "requested", run_date: "2026-12-22", count_event_id: "c-1", lines: [{ product_id: "Invented sauce", counted_base_quantity: quantity }], ...more }] });
+  const said = (...a) => needsAction({ night: { night: "2026-12-21", ...count([odd("Invented sauce")]) }, supply: sent(...a) });
+  const went = "Your Bulk request already went to Rudd's with this number. If it's wrong, cancel that request and send it again after the count is corrected.";
+  expect(said()).toHaveLength(1); expect(said()[0].detail).toContain(went);
+  expect(said({ count_event_id: "c-0" }).map(a => [a.kind, a.detail.includes(went)])).toEqual([["odd_number", true]]);
+  // Not about an item the request doesn't have, another number, another run, or a request that is over.
+  for (const a of [[{ lines: [] }], [{}, "1000"], [{ run_date: "2026-12-29" }], [{ status: "cancelled" }], [{ store_id: "rudds" }]]) expect(said(...a).map(x => x.detail).join()).not.toContain("request");
+  const two = needsAction({ night: count([odd("Invented sauce"), odd("Second sauce", { answer: null })]) });
+  expect(two.map(a => a.title)).toEqual(["Check last night's numbers for 2 Bulk items"]); expect(two[0].detail).toContain("Second sauce: 52 qt counted, and there could be 30.5 qt at most. Nobody was asked.");
+  expect(needsAction({ night: count([]) })).toEqual([]);
+  // One count of the whole store is on every part, and is said once.
+  const all = { event_id: "c-2", whole_store: true, not_counted: [], checks: [odd("Invented sauce"), odd("Second sauce")] };
+  expect(needsAction({ night: { flows: [flow("bulk", { count: all }), flow("daily", { count: all })] } }).map(a => a.title)).toEqual(["Check last night's numbers for 2 items"]);
+});

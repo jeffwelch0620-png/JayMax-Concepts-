@@ -299,3 +299,10 @@ test("leaving while a save is being prepared sends nothing, so it can't be saved
   expect(api.saveNativePrepBatch.mock.calls.length).toBe(saves);
   await open([mac], []); expect(line("rudds:mac-r").textContent).not.toContain("This save wasn't confirmed");
 });
+
+test("an odd number is said above the lines, also when it leaves nothing to make", async () => {
+  const enough = { ...sauce, on_hand_batches: "3.00", on_hand_base_quantity: "1920", need_batches: "0.00", need_base_quantity: "0", batches: "0" };
+  const checks = [{ product_id: "sauce-b", name: "Pizza sauce", asked: "possible", counted: "1664", compared_with: "976", base_unit: "fl_oz", answer: "right" }];
+  await open([mac], [enough], { id: "req-1", status: "requested" }, { checks });
+  expect(line("berts:1")).toBeNull(); expect(has("Check before prep: Pizza sauce for Bert's: 52 qt counted, and there could be 30.5 qt at most. Marked as right.")).toBe(true);
+});

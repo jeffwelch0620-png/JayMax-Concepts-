@@ -27,7 +27,8 @@ function nightText(flows) {
   if (!due.length) return ["Nothing to count", false];
   if (!done.length) return ["Not counted", true];
   if (done.length < due.length) return [`${done.length} of ${due.length} parts counted`, true];
-  return missed ? [`Counted, ${missed} ${missed === 1 ? "item" : "items"} missed`, true] : ["Counted", false];
+  const odd = new Set(done.flatMap(f => (f.count?.checks || []).map(c => c.product_id || c.name))).size, say = [missed && `${missed} ${missed === 1 ? "item" : "items"} missed`, odd && `${odd} ${odd === 1 ? "number" : "numbers"} to check`].filter(Boolean);
+  return [["Counted", ...say].join(", "), !!say.length];
 }
 
 function StoreCard({ store, day, round, analytics, summary, onOpen }) {

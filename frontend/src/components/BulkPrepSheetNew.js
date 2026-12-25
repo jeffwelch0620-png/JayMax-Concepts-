@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import * as api from "../lib/api";
 import { bulkDayGroupLabel } from "../lib/prepTracks";
 import { todayISO } from "../lib/calc";
+import { lookFirst } from "../lib/countChecks";
 import { storeMark } from "../theme/storeMark";
 import { SalesForecast } from "./BulkForecast";
 import { CountMissed } from "./CountMissed";
@@ -100,6 +101,10 @@ export function Line({ l, zero, off, entered, saved, value, onValue, reason, onR
     {error && <p role="alert" className="text-base font-semibold text-jm-bad">{error}</p>}
   </div>;
 }
+
+// Numbers on the counts these amounts come from that look wrong. Said above the lines, because one that is too high
+// leaves an item with nothing to make, down in the list of what is done.
+export const LookFirst = ({ sections }) => sections.flatMap(s => (s.checks || []).map((c, i) => <p key={`${s.store_id}:${i}`} role="status" className="rounded-xl bg-jm-warn-soft text-jm-warn font-semibold p-3">{lookFirst(c, storeName(s.store_id))}</p>));
 
 export function BulkPrepSheetNew({ rid, initialDay }) {
   const [day, setDay] = useState(() => initialDay || nextRunDate()), [data, setData] = useState(null), [progress, setProgress] = useState(null), [error, setError] = useState(""), [epoch, setEpoch] = useState(0), [counting, setCounting] = useState(null), [stale, setStale] = useState(false), [moved, setMoved] = useState(false), [saving, setSaving] = useState(false);
@@ -281,6 +286,7 @@ function Sheet({ rid, day, data, progress, onSent, onMoved, onSaved, onBusy, onC
     {share?.issue && <p role="alert" className="rounded-xl bg-jm-warn-soft text-jm-warn font-semibold p-3">{owner}: {share.issue}</p>}
     {share && !request && !share.issue && <p role="alert" className="rounded-xl bg-jm-warn-soft text-jm-warn font-semibold p-3">{owner} hasn't sent its Bulk request for this run yet, so {owner} numbers come from last night's count. {owner} has to send it (Bulk page, Send the count) before these lines can be saved.</p>}
     {(share?.not_counted || []).map(x => <p key={x.product_id} role="status" className="rounded-xl bg-jm-warn-soft text-jm-warn font-semibold p-3">Check before prep: {x.name} for {owner}. Last night's closer {MISSING[x.reason] || "couldn't count it"}, so no amount was asked for.</p>)}
+    <LookFirst sections={data.sections} />
     {data.sections.map(s => <SalesForecast key={s.store_id} section={s} />)}
     <nav className="grid gap-2 grid-cols-3" aria-label="Whose Bulk">{tabs.map(([k, t, all]) => <button type="button" key={k} aria-current={tab === k} onClick={() => setTab(k)} className={`min-h-[60px] rounded-xl px-3 py-2 text-left border-2 ${tab === k ? "border-jm-accent bg-jm-accent-soft" : "border-jm-line bg-jm-surface"}`}>
       <b className="block text-base text-jm-ink-strong">{t}</b><small className="text-sm text-jm-ink-2">{all.filter(done).length} of {all.length} done</small></button>)}</nav>

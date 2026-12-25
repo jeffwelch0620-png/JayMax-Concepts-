@@ -66,3 +66,8 @@ test("what is made and not received is on the owner's page and in its request, a
   await act(async () => root.render(null)); api.bulkSupply.mockResolvedValue({ store_id: "rudds", maker_store_id: null, makes_for: ["berts"], open_shortfalls: [], requests: [], made_not_received: { ...held, lots: [], holding: [lot] } });
   await render({ rid: "rudds" }); expect(text()).toContain("Holding for Bert's"); expect(button("Receive Ranch")).toBeUndefined();
 });
+
+test("an odd number on the count is said before it is sent, and never holds it", async () => {
+  api.previewBulkRequest.mockResolvedValue({ reviewHash: "hash", review: { lines: [line] }, checks: [{ product_id: "p1", name: "Ranch", asked: "possible", counted: "1664", compared_with: "976", base_unit: "fl_oz", answer: "right" }] });
+  await render(); expect(text()).toContain("Check before prep: Ranch: 52 qt counted, and there could be 30.5 qt at most."); await press("Send to Rudd's"); expect(api.sendBulkRequest).toHaveBeenCalledTimes(1);
+});

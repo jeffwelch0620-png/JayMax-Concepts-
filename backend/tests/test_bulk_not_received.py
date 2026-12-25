@@ -1,7 +1,7 @@
 """Made, not received (Jeff 2026-12-24): another store's Bulk still at the kitchen is the owner's stock in its own place."""
 import os
 import unittest
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal as D
 from unittest.mock import patch
 from uuid import UUID, uuid4
@@ -16,6 +16,7 @@ import bulk_not_received as not_received
 import bulk_quick_count as quick
 import bulk_supply as bulk
 import menu_portions as portions
+import prep_count_checks as count_checks
 import prep_missed_counts as missed_counts
 import prep_observations as observations
 import test_bulk_supply as supply
@@ -126,6 +127,31 @@ class NotReceivedDatabaseTests(supply.MakerCopyCountTests):
                          (D(1), D(0), str(self.today), str(self.today + timedelta(days=6)), 1, False, 'Buckets'))
         self.assertEqual((mine['holding'], theirs['lots']), ([], []), "the kitchen has none of it as its own")
         self.assertEqual([(l['store_id'], D(l['movable_base_quantity'])) for l in theirs['holding']], [('rudds', D(1))])
+
+    def night(self, after):
+        return datetime.combine(self.today + timedelta(days=after), time(22), ZoneInfo('America/New_York'))
+
+    async def most(self, until=None):
+        async with self.pool.acquire() as c: found = await count_checks.most_possible(c, 'rudds', self.night(1), 'America/New_York', until)
+        m = found.get(self.product); return m and (D(m['last']), D(m['added']), D(m['most']))
+
+    async def test_the_most_there_could_be_counts_each_delivery_once_wherever_it_is(self):
+        await self.count('5', datetime.now(timezone.utc) - timedelta(days=2))
+        self.assertEqual(await self.most(), (D(5), D(0), D(5)))
+        rid = await self.made('2', '1'); all_in = (D(5), D(3), D(8))
+        self.assertEqual(await self.most(), all_in)                                 # on its way, and one held
+        await self.accept(rid, '2'); self.assertEqual(await self.most(), all_in)    # checked in
+        await self.moved('received', rid, '0.5'); self.assertEqual(await self.most(), all_in)
+        before = datetime.now(timezone.utc)
+        await self.moved('thrown_out', rid, '0.5', reason='spoiled'); self.assertEqual(await self.most(), (D(5), D('2.5'), D('7.5')))
+        self.assertEqual(await self.most(until=before), all_in)                     # it was still there for a count taken before that
+        self.assertEqual(await self.most(until=datetime.now(timezone.utc) - timedelta(days=1)), (D(5), D(0), D(5)))     # signed off after the count being corrected
+        # A count after all that has it, except what is still at the kitchen, which is none now.
+        await self.count('6', datetime.now(timezone.utc) + timedelta(minutes=1), night=self.today)
+        async with self.pool.acquire() as c: found = await count_checks.most_possible(c, 'rudds', self.night(3), 'America/New_York')
+        self.assertEqual(D(found[self.product]['most']), D(6))
+        # The kitchen's own number never has the other store's stock in it.
+        async with self.pool.acquire() as c: self.assertEqual(await count_checks.most_possible(c, 'berts', self.night(1), 'America/New_York'), {})
 
     async def test_received_in_parts_and_the_rest_stays(self):
         rid = await self.made('0', '3'); await self.accept(rid, '0')
