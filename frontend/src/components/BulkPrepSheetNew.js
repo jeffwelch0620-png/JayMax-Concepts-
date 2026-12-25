@@ -22,7 +22,10 @@ export const alt = "min-h-[52px] rounded-xl px-4 text-base font-semibold bg-jm-s
 export const box = "rounded-xl border border-jm-line-strong bg-jm-field text-jm-ink-strong text-base p-3";
 const step = l => pieces(l) ? 1 : 0.5;
 export const lineId = l => `${l.store_id}:${l.ordinal ?? l.product_id}`;
-export const planOf = l => l.batches == null ? null : Number(l.batches);
+// The number to make, in what the line is entered in: whole batches, or for steaks and chops the pieces needed. The
+// server's batches for a steak are the cases to cut (a need of 50 chops at 45 a batch is 2), never how many to make.
+export const planOf = l => !pieces(l) ? (l.batches == null ? null : Number(l.batches))
+  : l.need_base_quantity == null || !(Number(l.factor) > 0) ? null : Math.ceil(Number((Number(l.need_base_quantity) / Number(l.factor)).toFixed(6)));
 const unitWord = (l, n) => pieces(l) ? l.source_unit === "each" ? "pieces" : l.source_unit : Number(n) === 1 ? "batch" : "batches";
 export const canMake = l => pieces(l) ? !!l.source_unit : l.batch_base_yield != null;
 
@@ -67,7 +70,7 @@ export function mathText(l) {
   if (l.need_base_quantity == null) return null;
   const p = pieces(l), par = p ? `${plain(l.par)} ${l.source_unit}` : inBatches(l.par_batches), hand = p ? shown(l.on_hand_quantity, l.on_hand_base_quantity, l) : onHandText(l);
   const way = p ? shown(null, l.incoming_base_quantity, l) : inBatches(l.incoming_batches), need = p ? shown(l.need_quantity, l.need_base_quantity, l) : inBatches(l.need_batches);
-  return `Par ${par ?? "not set"} − on hand ${hand ?? "not counted"}${Number(l.incoming_base_quantity) > 0 ? ` − made, not received ${way}` : ""} = need ${need ?? "unknown"}${!p && planOf(l) !== Number(l.need_batches) ? `, rounded up to ${batchesText(plain(l.batches))}` : ""}.`;
+  return `Par ${par ?? "not set"} − on hand ${hand ?? "not counted"}${Number(l.incoming_base_quantity) > 0 ? ` − made, not received ${way}` : ""} = need ${need ?? "unknown"}${planOf(l) != null && planOf(l) !== Number(p ? l.need_base_quantity / l.factor : l.need_batches) ? `, rounded up to ${p ? `${planOf(l)} ${unitWord(l, planOf(l))}` : batchesText(plain(l.batches))}` : ""}.`;
 }
 
 // saved: what is already recorded for this line, so only the rest is left to make. zero: 0 can be saved for this
@@ -85,7 +88,7 @@ export function Line({ l, zero, off, entered, saved, value, onValue, reason, onR
           : <p className="text-lg text-jm-ink">Make <strong className="text-[40px] leading-none text-jm-ink-strong" data-testid="to-make">{plain(plan)}</strong> {saved > 0 ? "more " : ""}{unitWord(l, plan)}{saved > 0 ? `. ${madeText(l, saved)} already saved.` : ""}</p>}
         {entered && <p className="text-base font-semibold text-jm-ink-strong mt-1">{entered}</p>}
         {onCount && <button type="button" className={`${alt} mt-2`} aria-label={`Count ${l.name} now`} disabled={busy || waiting} onClick={onCount}>Count it now</button>}
-        {!!equation && !showMath && <button type="button" className="min-h-[44px] text-base font-semibold text-jm-accent underline" aria-expanded={open} onClick={() => setOpen(!open)}>Why {plain(l.batches) ?? "this"}?</button>}</div>
+        {!!equation && !showMath && <button type="button" className="min-h-[44px] text-base font-semibold text-jm-accent underline" aria-expanded={open} onClick={() => setOpen(!open)}>Why {planOf(l) ?? "this"}?</button>}</div>
       {!blocked && !off && <div className="flex flex-wrap items-center gap-3"><Stepper value={value} by={step(l)} name={`Made ${name}`} disabled={busy || waiting} onChange={v => { onReason(""); setOther(null); onValue(v); }} />
         {waiting ? <button type="button" className={go} disabled={busy} onClick={onDone}>Try the same save again</button>
           : <button type="button" className={go} disabled={busy || !allowed || (short && !clean(reason))} onClick={onDone}>{saving ? "Saving…" : plan > 0 && n === plan ? `Made all ${plain(plan)}` : `Save ${value || "0"}`}</button>}</div>}
@@ -237,7 +240,7 @@ function Sheet({ rid, day, data, progress, onSent, onMoved, onSaved, onBusy, onC
         if (!mounted.current) return;
         if (!same) { onMoved(); return; }
         const by = pick => Object.fromEntries(theirs.map(l => [l.ordinal, pick(l)]));
-        const short = l => { const plan = planOf(l), n = Number(made(l)); return clean(reason(l)) && plan != null && n < plan ? `${plain(n)} of ${plain(l.batches)} made: ${clean(reason(l))}` : ""; };
+        const short = l => { const plan = planOf(l), n = Number(made(l)); return clean(reason(l)) && plan != null && n < plan ? `${plain(n)} of ${planOf(l)} made: ${clean(reason(l))}` : ""; };
         const body = signOffBody({ request, lines: theirs, handoff, who: names(sending.map(l => entry(l) && Number(entry(l).made) === Number(made(l)) ? entry(l).entered_by : who)) || who, made: by(made), kept: by(l => stay[id(l)] || "0"), packaging, comments: by(short), runNote: note });
         const p = await api.previewBulkSheetSignOff(rid, day, body);
         signOff.current = { key: crypto.randomUUID(), body: p.step };
@@ -253,9 +256,9 @@ function Sheet({ rid, day, data, progress, onSent, onMoved, onSaved, onBusy, onC
   const shownLines = lines.filter(l => tab === "all" || (tab === "own") === isOwn(l)), todo = shownLines.filter(l => !done(l)), finished = shownLines.filter(done);
   const tabs = [["all", "Everything", lines], ["own", here, ownLines], ...(share ? [["share", `For ${owner}`, theirs]] : [])];
   const status = l => {
-    if (isOwn(l)) return recorded[l.product_id] > 0 ? `Saved: ${madeText(l, recorded[l.product_id])} made${planOf(l) > recorded[l.product_id] ? ` of ${plain(l.batches)}` : ""}` : `Nothing needed. ${mathText(l) || ""}`;
+    if (isOwn(l)) return recorded[l.product_id] > 0 ? `Saved: ${madeText(l, recorded[l.product_id])} made${planOf(l) > recorded[l.product_id] ? ` of ${planOf(l)}` : ""}` : `Nothing needed. ${mathText(l) || ""}`;
     if (!sendable) return l.sent_base_quantity != null ? `Sent ${plain(l.sent_base_quantity)} ${l.base_unit}${Number(l.held_base_quantity) ? `, ${plain(l.held_base_quantity)} ${l.base_unit} kept here` : ""}` : "Not sent yet";
-    return isReady(l) ? `Made ${madeText(l, made(l))}${planOf(l) != null && Number(made(l)) < planOf(l) ? ` of ${plain(l.batches)}. ${clean(reason(l))}` : ""}. ${ready[id(l)] == null ? `Entered by ${entry(l).entered_by}. ` : entry(l) && Number(entry(l).made) !== Number(made(l)) ? `${enteredText(l)}. ` : ""}Not sent yet.` : `Nothing needed. ${mathText(l) || ""}`;
+    return isReady(l) ? `Made ${madeText(l, made(l))}${planOf(l) != null && Number(made(l)) < planOf(l) ? ` of ${planOf(l)}. ${clean(reason(l))}` : ""}. ${ready[id(l)] == null ? `Entered by ${entry(l).entered_by}. ` : entry(l) && Number(entry(l).made) !== Number(made(l)) ? `${enteredText(l)}. ` : ""}Not sent yet.` : `Nothing needed. ${mathText(l) || ""}`;
   };
 
   if (page === "send" && sendable) return <section className={`${card} p-5 space-y-4`} aria-label={`Send ${owner} share`}>

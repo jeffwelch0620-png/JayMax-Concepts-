@@ -1,6 +1,6 @@
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
-import { BulkPrepSheetNew, recordedMade } from "./BulkPrepSheetNew";
+import { BulkPrepSheetNew, mathText, planOf, recordedMade } from "./BulkPrepSheetNew";
 import * as api from "../lib/api";
 
 // The new Bulk prep sheet against the same reads and saves as the old one. Invented run, items and names.
@@ -12,7 +12,7 @@ const mac = { ...math, store_id: "rudds", product_id: "mac-r", name: "Mac sauce"
 const full = { ...mac, product_id: "ranch-r", name: "Ranch", on_hand_batches: "4.00", need_batches: "0.00", need_base_quantity: "0", batches: "0" };
 const lost = { ...mac, product_id: "pork-r", name: "Pork, pulled", need_batches: null, need_base_quantity: null, on_hand_batches: null, on_hand_base_quantity: null, batches: null, issue: "Check before prep: last night's closer couldn't find it.", not_counted_reason: "not_found" };
 const sauce = { ...math, store_id: "berts", product_id: "sauce-b", maker_product_id: "mac-r", ordinal: 1, name: "Pizza sauce", par: "3", par_batches: "3.00", on_hand_batches: "1.00", on_hand_base_quantity: "640", need_batches: "2.00", need_base_quantity: "1280", batches: "2" };
-const ribeye = { ...math, store_id: "berts", product_id: "rib-b", ordinal: 2, name: "Ribeye 14 oz", base_unit: "each", source_unit: "each", factor: "1", batch_base_yield: "9", par: "60", on_hand_quantity: "22", on_hand_base_quantity: "22", need_quantity: "38", need_base_quantity: "38", batches: "38" };
+const ribeye = { ...math, store_id: "berts", product_id: "rib-b", ordinal: 2, name: "Ribeye 14 oz", base_unit: "each", source_unit: "each", factor: "1", batch_base_yield: "9", par: "60", on_hand_quantity: "22", on_hand_base_quantity: "22", need_quantity: "38", need_base_quantity: "38", batches: "5" };
 const sheet = (own, theirs, request = { id: "req-1", status: "requested" }, more = {}) => ({ store_id: "rudds", run_date: "2026-12-22", day_group: "weekday",
   sections: [{ store_id: "rudds", kind: "own", issue: null, request: null, lines: own }, { store_id: "berts", kind: "made_for", issue: null, request, lines: theirs, not_counted: [], ...more }] });
 const recipe = { id: "rec-mac", reviewNeeded: false, entered_yield: "1", usable_base_yield: "640", outputUnit: "bucket", lines: [{ id: "line-1", source_kind: "raw", source_unit: "lb", factor: "16", entered_quantity: "10" }] };
@@ -36,6 +36,7 @@ const open = async (...args) => { api.bulkPrepSheet.mockResolvedValue(sheet(...a
 const line = id => container.querySelector(`[data-testid="make-${id}"]`);
 const press = async (text, inside = container) => { const b = [...inside.querySelectorAll("button")].find(x => x.textContent === text || x.getAttribute("aria-label") === text); if (!b) throw new Error(`No button "${text}"`); await act(async () => b.click()); };
 const has = text => container.textContent.includes(text);
+const type = async (name, value) => { const i = container.querySelector(`input[aria-label="${name}"]`); await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(i, value); i.dispatchEvent(new Event("input", { bubbles: true })); }); };
 
 test("Made all 3 saves 3 batches with the same request body as the old sheet", async () => {
   await open([mac], []);
@@ -103,6 +104,25 @@ test("ribeyes show pieces, not batches", async () => {
   expect(line("berts:2").textContent).toContain("Make 38 pieces"); expect(line("berts:2").textContent).not.toContain("batch");
   await press("Less Made Ribeye 14 oz for Bert's");
   expect(line("berts:2").querySelector("input").value).toBe("37");
+});
+
+test("a chop need of 50 asks for 50 pieces, not the 2 batches they are cut from", async () => {
+  const chops = { ...ribeye, product_id: "chop-b", name: "Pork chops", batch_base_yield: "45", par: "72", on_hand_quantity: "22", need_quantity: "50.000000000000", need_base_quantity: "50.000000000000", batches: "2" };
+  await open([], [chops]);
+  expect(line("berts:2").textContent).toContain("Make 50 pieces"); expect(line("berts:2").querySelector("input").value).toBe("50");
+  await press("Why 50?"); expect(line("berts:2").textContent).toContain("= need 50 each.");
+  await type("Made Pork chops for Bert's", "2");
+  expect(line("berts:2").textContent).toContain("48 short. Why?");
+  await press("Ran out of time"); await press("Save 2");
+  expect(has("Made 2 each of 50. Ran out of time")).toBe(true);
+});
+
+test("part of a piece is made as a whole one, and nothing needed stays nothing", () => {
+  expect(planOf({ ...ribeye, need_quantity: null, need_base_quantity: "37.5", batches: "5" })).toBe(38);
+  expect(mathText({ ...ribeye, need_quantity: "37.5", need_base_quantity: "37.5", batches: "5" })).toContain("= need 37.5 each, rounded up to 38 pieces.");
+  expect(planOf({ ...ribeye, need_base_quantity: "0", batches: "0" })).toBe(0);
+  expect(planOf({ ...ribeye, need_base_quantity: null, batches: null })).toBeNull();
+  expect(planOf(sauce)).toBe(2);
 });
 
 test("Bert's share goes once: made = sent + kept, with the reason for a short line", async () => {

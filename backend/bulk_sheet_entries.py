@@ -73,6 +73,15 @@ async def saved_products(conn, store, day):
     return sorted(await prep_progress.production(conn, store, day))
 
 
+def to_make(line, made_in):
+    """How many the sheet asks for, in what the entry is in: whole batches, or the pieces needed (steaks and chops),
+    never the batches those pieces are cut from."""
+    if made_in == 'batches': return Decimal(str(line['batches'])) if line['batches'] is not None else None
+    if line['need_base_quantity'] is None or not line['factor']: return None
+    whole, part = divmod(Decimal(str(line['need_base_quantity'])), Decimal(str(line['factor'])))
+    return whole + (1 if part else 0)
+
+
 def check_line(sheet, body, saved):
     """The sheet line an entry is for, or why it can't be entered."""
     section = next((s for s in sheet['sections'] if s['store_id'] == body.line_store_id), None)
@@ -91,7 +100,7 @@ def check_line(sheet, body, saved):
         raise HTTPException(409, f'{name}: its recipe needs review before you can enter it')
     elif Decimal(str(line['batch_base_yield'])) != body.batch_base_yield:
         raise HTTPException(409, f'{name}: the batch size changed. Reload the sheet and check what you made')
-    planned = Decimal(str(line['batches'])) if line['batches'] is not None else None
+    planned = to_make(line, body.made_in)
     if planned is not None and body.made < planned and not body.reason: raise HTTPException(422, f'{name}: say why it came up short')
     return section, line, planned
 

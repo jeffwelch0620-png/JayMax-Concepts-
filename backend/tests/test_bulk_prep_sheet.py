@@ -6,6 +6,7 @@ from decimal import Decimal as D
 from unittest.mock import patch
 from uuid import uuid4
 
+from fastapi import HTTPException
 from pydantic import ValidationError
 
 import bulk_prep_sheet as sheet
@@ -61,6 +62,19 @@ class SheetModelTests(unittest.TestCase):
         entries.EntryIn(line_store_id='berts', product_id=str(uuid4()), made_in='par_unit', made='12')
         for bad in (dict(made='-1'), dict(batch_base_yield=None), dict(reason='  '), dict(made='NaN'), dict(extra='x')):
             with self.assertRaises(ValidationError): entries.EntryIn(**(base | bad))
+
+    def test_pieces_are_checked_against_the_pieces_needed(self):
+        ident = str(uuid4())
+        chops = {'product_id': ident, 'name': 'Pork chops', 'source_unit': 'each', 'factor': '1', 'batch_base_yield': '45', 'batches': '2', 'need_base_quantity': '50'}
+        run = lambda line: {'sections': [{'store_id': 'rudds', 'kind': 'own', 'request': None, 'lines': [line]}]}
+        entry = lambda **k: entries.EntryIn(**(dict(line_store_id='rudds', product_id=ident, made_in='par_unit') | k))
+        with self.assertRaises(HTTPException) as short: entries.check_line(run(chops), entry(made='2'), [])     # the 2 batches they are cut from
+        self.assertEqual(short.exception.status_code, 422)
+        self.assertEqual(entries.check_line(run(chops), entry(made='48', reason='Ran out of product'), [])[2], D(50))
+        self.assertEqual(entries.check_line(run(chops), entry(made='50'), [])[2], D(50))
+        self.assertEqual(entries.check_line(run(chops), entry(made_in='batches', batch_base_yield='45', made='2'), [])[2], D(2))
+        self.assertEqual(entries.to_make(chops | {'need_base_quantity': '37.5'}, 'par_unit'), D(38))
+        self.assertIsNone(entries.to_make(chops | {'need_base_quantity': None, 'batches': None}, 'par_unit'))
 
 
 import test_bulk_supply as supply
