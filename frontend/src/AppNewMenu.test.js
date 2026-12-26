@@ -5,16 +5,18 @@ import * as api from "./lib/api";
 import { chooseOldScreens, newScreensOn } from "./lib/newScreens";
 import { useStoreState } from "./lib/useStoreState";
 import { overviewTestOwner as owner } from "./testFixtures/managerOverview";
-jest.mock("./lib/api", () => ({ currentSession: jest.fn(), authLogin: jest.fn(), authLogout: jest.fn(), actualInventoryEnabled: true, prepExecutionEnabled: true, analyticsEnabled: true, nativePurchasesEnabled: true, foodCostEnabled: true, SESSION_EXPIRED_EVENT: "test-expired" }));
+let mockJournal = false;   // whether this build has dated prep lists and counts
+jest.mock("./lib/api", () => ({ currentSession: jest.fn(), authLogin: jest.fn(), authLogout: jest.fn(), actualInventoryEnabled: true, prepExecutionEnabled: true, get prepDayTasksEnabled() { return mockJournal; }, get prepObservationsEnabled() { return mockJournal; }, analyticsEnabled: true, nativePurchasesEnabled: true, foodCostEnabled: true, SESSION_EXPIRED_EVENT: "test-expired" }));
 jest.mock("./lib/newScreens", () => ({ newScreensBuilt: true, newScreensOn: jest.fn(), chooseOldScreens: jest.fn(), oldScreensChosen: () => false, SCREENS_CHANGED_EVENT: "test-screens-changed" }));
 jest.mock("./lib/useStoreState", () => ({ useStoreState: jest.fn() }));
 jest.mock("./components/AiAssistant", () => ({ AiAssistant: props => props.open ? <p data-testid="sous">{props.stores.map(s => s.short).join(",")}</p> : null }));
 jest.mock("./components/OwnerDashboard", () => ({ OwnerDashboard: () => <p>TEST ONLY old owner page</p> }));
-jest.mock("./components/OwnershipHome", () => ({ OwnershipHome: props => <div>TEST ONLY ownership <button data-testid="open-order" onClick={() => props.onOpenOrder("rudds", "po-1")}>order</button></div> }));
+jest.mock("./components/OwnershipHome", () => ({ OwnershipHome: props => <div>TEST ONLY ownership <button data-testid="open-order" onClick={() => props.onOpenOrder("rudds", "po-1")}>order</button>{props.onOpenReport && <button data-testid="open-report" onClick={() => props.onOpenReport("rudds")}>report</button>}</div> }));
 jest.mock("./components/LoginsPanel", () => ({ LoginsPanel: () => <p>TEST ONLY logins</p> }));
 jest.mock("./components/ActualInventoryTab", () => ({ ActualInventoryTab: props => <p>TEST ONLY Actual Inventory {props.view || "counts"}</p> }));
 jest.mock("./components/ManagersPage", () => ({ ManagersPage: props => <div>TEST ONLY managers {props.rid} {props.framed ? "framed" : "own frame"}<button data-testid="go-prep" onClick={() => props.onOpenPrep({ rid: props.rid, day: "2026-12-22", track: "daily" })}>prep</button></div> }));
 jest.mock("./components/FoodCostPage", () => ({ FoodCostPage: props => <p>TEST ONLY food cost {props.rid} {props.canOpenInvoices ? "with invoices" : "no invoices page"}</p> }));
+jest.mock("./components/StoreReportPage", () => ({ StoreReportPage: props => <div>TEST ONLY daily report {props.rid}<button data-testid="report-link" onClick={() => props.onOpen("foodCost")}>{props.pages.includes("stock") ? "with stock" : "no stock"}</button></div> }));
 jest.mock("./components/PrepTab", () => ({ PrepTab: () => <p>TEST ONLY prep</p> }));
 jest.mock("./components/PurchaseOrdersTab", () => ({ PurchaseOrdersTab: props => <p>TEST ONLY orders {props.rid} {props.focusOrder?.id}</p> }));
 jest.mock("./components/OrderTab", () => ({ OrderTab: () => <p>TEST ONLY plan an order</p> }));
@@ -64,6 +66,17 @@ test("a General Manager lands on their store, with no other store on the page", 
   await click("go-prep"); expect(text()).toContain("TEST ONLY prep");
   await click("nav-tab-reports"); expect(text()).toContain("TEST ONLY food cost berts no invoices page"); expect(text()).not.toContain("TEST ONLY Actual Inventory");
   expect(text()).not.toMatch(/Rudd|Papa/);
+});
+
+test("the Daily report opens from the Ownership dashboard in its own store, and is a General Manager's first report", async () => {
+  await open({ role: "owner" }); expect(find("open-report")).toBeNull();   // a build without dated prep lists and counts has no such page
+  mockJournal = true;
+  try {
+    await act(async () => root.unmount()); root = createRoot(container); await open({ role: "owner" }); await click("open-report"); expect(text()).toContain("TEST ONLY daily report rudds"); expect(labels("tab-pages")).toEqual(["Daily report", "Weekly food cost", "Sales and prep", "Food cost from counts"]);
+    await click("report-link"); expect(text()).toContain("TEST ONLY food cost rudds");
+    await act(async () => root.unmount()); root = createRoot(container); await open({ role: "manager", position: "GM", locations: ["berts"] }); expect(text()).toContain("TEST ONLY managers berts"); await click("nav-tab-reports"); expect(text()).toContain("TEST ONLY daily report berts"); expect(text()).toContain("with stock"); expect(labels("tab-pages")).toEqual(["Daily report", "Weekly food cost"]); expect(text()).not.toMatch(/Rudd|Papa/);
+    await act(async () => root.unmount()); root = createRoot(container); await open({ role: "manager", position: "KM", locations: ["berts"] }); expect(find("nav-tab-reports")).toBeNull();
+  } finally { mockJournal = false; }
 });
 
 async function signIn(user) {
