@@ -79,7 +79,9 @@ class TrialPoolTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await hosted.client_query_denied(conn,'anon'))
 
     async def test_private_backup_uses_exported_snapshot_and_retains_migration_ledger_when_requested(self):
-        private=(Path(os.environ['LOCALAPPDATA'])/'JayMaxTests').resolve();private.mkdir(parents=True,exist_ok=True)
+        local = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.enterContext(patch.dict(os.environ, {'LOCALAPPDATA': str(local)}))
+        private=(local/'JayMaxTests').resolve();private.mkdir(parents=True,exist_ok=True)
         with tempfile.TemporaryDirectory(dir=private,prefix='synthetic-backup-guard-') as directory:
             root=Path(directory);binary=root/'pg_dump.exe';binary.write_bytes(b'')
             (root/'pg_restore.exe').write_bytes(b'')
@@ -97,7 +99,9 @@ class TrialPoolTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn('default_transaction_read_only=on',calls[0][1]['env']['PGOPTIONS'])
 
     async def test_invalid_exported_snapshot_refused_before_backup_or_process_launch(self):
-        private=(Path(os.environ['LOCALAPPDATA'])/'JayMaxTests').resolve();private.mkdir(parents=True,exist_ok=True)
+        local = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.enterContext(patch.dict(os.environ, {'LOCALAPPDATA': str(local)}))
+        private=(local/'JayMaxTests').resolve();private.mkdir(parents=True,exist_ok=True)
         with tempfile.TemporaryDirectory(dir=private,prefix='synthetic-backup-guard-') as directory:
             root=Path(directory);binary=root/'pg_dump.exe';binary.write_bytes(b'');(root/'pg_restore.exe').write_bytes(b'')
             with patch.object(hosted.subprocess,'run') as run:
