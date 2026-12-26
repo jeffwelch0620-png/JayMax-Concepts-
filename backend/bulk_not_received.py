@@ -112,21 +112,30 @@ async def lots(conn, store, today, side='store_id'):
     return [{**dict(r), 'day': (today - r['made_on']).days + 1, 'past_date': today >= r['last_day']} for r in rows]
 
 
-async def recent_moves(conn, store, since):
+async def recent_moves(conn, store, since): return await moves(conn, store, 'm.recorded_at>=$2', since, 'LIMIT 100')
+
+
+async def day_moves(conn, store, day):
+    """All that was received from the hold or thrown out on that day, on the stores' own clock."""
+    return await moves(conn, store, f"m.performed_at >= $2::date::timestamp AT TIME ZONE '{ZONE}' AND m.performed_at < ($2::date + 1)::timestamp AT TIME ZONE '{ZONE}'", day)
+
+
+async def moves(conn, store, which, value, limit=''):
     rows = await conn.fetch(f'''SELECT m.id, m.request_id, m.ordinal, n.product_id, m.action, m.base_quantity, m.reason, m.performed_at, m.recorded_at, m.note, m.actor, n.base_unit,
             {item_name('n')}, u.source_unit, u.factor FROM prep_inventory.bulk_held_moves m
         JOIN prep_inventory.bulk_request_lines n ON n.request_id=m.request_id AND n.ordinal=m.ordinal {UNIT}
-        WHERE m.store_id=$1 AND m.recorded_at>=$2 AND m.action<>'taken_back' AND NOT EXISTS(SELECT 1 FROM prep_inventory.bulk_held_moves b WHERE b.takes_back=m.id)
-        ORDER BY m.recorded_at DESC, name LIMIT 100''', store, since)
+        WHERE m.store_id=$1 AND {which} AND m.action<>'taken_back' AND NOT EXISTS(SELECT 1 FROM prep_inventory.bulk_held_moves b WHERE b.takes_back=m.id)
+        ORDER BY m.recorded_at DESC, name {limit}''', store, value)
     return [dict(r) for r in rows]
 
 
-async def read(conn, store, now=None):
-    """For the Bulk and Stock pages; None until the migration is applied."""
+async def read(conn, store, now=None, day=None):
+    """For the Bulk and Stock pages; None until the migration is applied. day: also that day's moves, for the Daily report."""
     if not await installed(conn): return None
     now = now or datetime.now(ZoneInfo(ZONE)); today = now.astimezone(ZoneInfo(ZONE)).date()
     return serial({'today': today, 'last_count_at': await last_count(conn, store), 'lots': await lots(conn, store, today),
-                   'holding': await lots(conn, store, today, 'maker_store_id'), 'recent': await recent_moves(conn, store, now - RECENT)})
+                   'holding': await lots(conn, store, today, 'maker_store_id'), 'recent': await recent_moves(conn, store, now - RECENT),
+                   **({'on_day': await day_moves(conn, store, day)} if day else {})})
 
 
 async def save(pool, store, actor, body, key):

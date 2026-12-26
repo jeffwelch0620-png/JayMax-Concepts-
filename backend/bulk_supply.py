@@ -386,7 +386,7 @@ async def read(conn, store, since, day=None):
     shown = sorted((r for r in loaded.values() if r['run_date'] >= since.isoformat() or r['status'] in ('requested', 'sent') or r['id'] in owed_ids or UUID(r['id']) in on_day),
         key=lambda r: (r['run_date'], r['created_at']), reverse=True)
     return serial({'store_id': store, 'day': day, 'maker_store_id': MAKERS.get(store), 'makes_for': sorted(s for s, m in MAKERS.items() if m == store),
-        'requests': shown, 'open_shortfalls': owed, 'made_not_received': await not_received.read(conn, store)})
+        'requests': shown, 'open_shortfalls': owed, 'made_not_received': await not_received.read(conn, store, day=day)})
 
 
 async def requested_for_run(conn, maker, run_date):

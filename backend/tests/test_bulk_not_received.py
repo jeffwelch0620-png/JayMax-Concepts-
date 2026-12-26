@@ -166,6 +166,15 @@ class NotReceivedDatabaseTests(supply.MakerCopyCountTests):
         self.assertEqual((await self.move('received', str(uuid4()), '1')).status_code, 404)
         await self.moved('received', rid, '1.75')
         after = await self.supply(); self.assertEqual((after['lots'], len(after['recent'])), ([], 2))
+        self.assertNotIn('on_day', after)
+        # The Daily report asks for one day, and gets all of it, however long ago and however many were recorded since.
+        async with self.pool.acquire() as c, c.transaction():
+            await c.execute('SET LOCAL session_replication_role = replica')
+            await c.execute("""UPDATE prep_inventory.bulk_held_moves SET performed_at='2026-11-21 03:30:00+00', recorded_at='2026-11-21 03:30:00+00' WHERE base_quantity=1.75""")
+        async def on(day, store='rudds'):
+            r = await self.catalog.get(f'/api/pg/purchases/{store}/bulk-supply', params={'since': str(self.today), 'day': day}); self.assertEqual(r.status_code, 200, r.text)
+            return [D(m['base_quantity']) for m in r.json()['made_not_received']['on_day']]
+        self.assertEqual((await on('2026-11-20'), await on('2026-11-21'), await on('2026-11-20', 'berts')), ([D('1.75')], [], []))   # 10:30 PM on Nov 20 at the store
 
     async def test_thrown_out_is_the_owners_waste_and_a_mistake_is_taken_back(self):
         rid = await self.made('0', '3'); await self.accept(rid, '0')

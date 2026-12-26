@@ -108,10 +108,10 @@ test("Bulk is asked for by the report's own day, so an old run checked in that d
   await p.type("Day", "2025-10-20"); expect(api.bulkSupply).toHaveBeenLastCalledWith("berts", TODAY, "2025-10-20"); expect(tiles()[2]).toBe("Bulk receivedNone this day");
   api.bulkSupply.mockResolvedValue(supply([])); await p.press("Refresh"); expect(tiles()[2]).toBe("Bulk receivedNot read");
 });
-test("what came later from the Bulk kitchen's hold shows on its day, and an older day says it can't tell", async () => {
-  bulkGives(supply([], { made_not_received: { lots: [{ name: "Sample ranch", past_date: true }], recent: [{ id: "m1", name: "Sample ranch", action: "received", base_quantity: "640", base_unit: "fl_oz", source_unit: "bucket", factor: "640", performed_at: NOON }] } })); await show();
+test("what came later from the Bulk kitchen's hold shows on its day, however long ago", async () => {
+  bulkGives(supply([], { made_not_received: { lots: [{ name: "Sample ranch", past_date: true }], recent: [], on_day: [{ id: "m1", name: "Sample ranch", action: "received", base_quantity: "640", base_unit: "fl_oz", source_unit: "bucket", factor: "640", performed_at: NOON }] } })); await show();
   expect(at("report-bulk")).toContain("Sample ranch: 1 bucket received."); expect(flags()).toContain("Sample ranch at the Bulk kitchen is past its dateMade for this store and never received. Have it thrown out and record it.");
-  await p.type("Day", "2026-10-20"); expect(at("report-bulk")).toContain("only go back a week"); expect(flags().join()).not.toContain("past its date");
+  await p.type("Day", "2026-10-20"); expect(at("report-bulk")).toContain("Sample ranch: 1 bucket received."); expect(at("report-bulk")).not.toContain("None was due"); expect(tiles()[2]).toBe("Bulk received1 item picked up"); expect(flags().join()).not.toContain("past its date");
 });
 test("Rudd's: what it made for Bert's is apart from its own prep, with nothing it still holds", async () => {
   const own = [{ product_id: "m", name: "Sample mac sauce", state: "made", need: amount(16, 16, "bucket"), made: amount(32, 16, "bucket"), exceptions: [], comments: [{ source: "Production note", text: "Bulk prep sheet: made 1 batch (1 bucket)\nComment: Extra for the weekend\nRun note: slow oven" }] }, { product_id: "x", name: "Sample cavatappi", state: "review_required", need: null, made: amount(0), exceptions: [{ code: "review_required", text: "No par is saved." }], comments: [] }];
@@ -134,7 +134,7 @@ test("a day with nothing recorded asks whether the store was closed", async () =
 test("a closed run day still shows the request nobody signed off, and not everything else as missed", async () => {
   api.nightCountStatus.mockImplementation(async (rid, on) => night([missing("bulk"), missing("daily")], rid, on)); days.daily = list([item("Sample slaw", 24, 0, "open")]); bulkGives(supply([request("requested", [line(1, "Sample sauce", 2)])])); await show();
   expect(at("report-empty")).toContain("If Bert's was closed"); expect(flags()).toEqual(["Bulk from Rudd's isn't signed off yetUntil it is, nothing can be checked in."]);
-  bulkGives(supply([], { made_not_received: { lots: [], recent: [{ id: "m", name: "Sample ranch", action: "received", base_quantity: "640", base_unit: "fl_oz", source_unit: "bucket", factor: "640", performed_at: NOON }] } })); await p.press("Refresh"); expect(at("report-empty")).toBe(""); expect(flags()).toHaveLength(3);
+  bulkGives(supply([], { made_not_received: { lots: [], recent: [], on_day: [{ id: "m", name: "Sample ranch", action: "received", base_quantity: "640", base_unit: "fl_oz", source_unit: "bucket", factor: "640", performed_at: NOON }] } })); await p.press("Refresh"); expect(at("report-empty")).toBe(""); expect(flags()).toHaveLength(3);
 });
 test("a run whose amounts couldn't be worked out says why once, at either store", async () => {
   days.daily = none(); bulkGives(supply([])); const message = "No Bulk count from the night before this run, and no Bulk request sent yet.";

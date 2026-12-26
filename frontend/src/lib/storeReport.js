@@ -111,14 +111,8 @@ export function noRequest({ progress, supply, store, day }, over) {
   return copy.message ? nightBefore(copy.message) : has(copy, "not_requested") ? `The Bulk count ${over ? "was never" : "hasn't been"} sent to ${storeName(copy.maker_store_id)} for this run${over ? "" : " yet"}.` : null;
 }
 
-// What this store checked in or threw out from what the Bulk kitchen was still holding for it, on this day. The read
-// keeps a week of these, so an older day says it can't tell.
-export function heldMoves(supply, day, today) {
-  const m = supply?.made_not_received; if (!m) return { rows: [], known: true };
-  const week = new Date(`${today}T12:00:00Z`); week.setUTCDate(week.getUTCDate() - 6);
-  const show = x => lineText({ factor: x.factor, source_unit: x.source_unit, base_unit: x.base_unit }, x.base_quantity);
-  return { known: day >= week.toISOString().slice(0, 10), rows: (m.recent || []).filter(x => dayAt(x.performed_at) === day).map(x => ({ id: x.id, name: x.name, amount: show(x), out: x.action === "thrown_out" })) };
-}
+// What this store checked in or threw out from what the Bulk kitchen was still holding for it, on the day asked for.
+export const heldMoves = supply => (supply?.made_not_received?.on_day || []).map(x => ({ id: x.id, name: x.name, amount: lineText({ factor: x.factor, source_unit: x.source_unit, base_unit: x.base_unit }, x.base_quantity), out: x.action === "thrown_out" }));
 
 const sentence = t => t.charAt(0).toUpperCase() + t.slice(1), ended = t => /[.!?]$/.test(t) ? t : `${t}.`;
 const list = names => names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
@@ -164,5 +158,5 @@ export function openFlags({ night, supply, progress, store, day, over, recent, q
 
 // Whether anything was done that day: a count, production, or Bulk signed off, checked in or picked up. A list or a
 // request made ahead isn't work done. A closed day looks the same as a missed one, so the page asks.
-export const nothingDone = ({ night, supply, progress, store, day, today }) => !(night?.flows || []).some(f => f.status === "submitted") && !bulkMoves(supply, store, day).some(m => m.done) && !heldMoves(supply, day, today).rows.length
+export const nothingDone = ({ night, supply, progress, store, day }) => !(night?.flows || []).some(f => f.status === "submitted") && !bulkMoves(supply, store, day).some(m => m.done) && !heldMoves(supply).length
   && Object.entries(progress).every(([t, p]) => { const part = prepPart(t, p, true); return !part.failed && !part.loose.length && !part.rows.some(r => r.made || r.cook || r.cooks || ["loose", "unknown"].includes(r.state) || r.changed); });
