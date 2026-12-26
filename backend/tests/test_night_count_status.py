@@ -87,6 +87,27 @@ class NightCountStatusDatabaseTests(day.PrepDayTaskTests):
         self.assertEqual((flows['salad']['count']['event_id'], flows['daily']['count']['event_id']), (str(salad), str(walk)))
         self.assertTrue(bulk)
 
+    async def test_a_night_is_judged_by_the_plans_of_that_night(self):
+        async def plan(track, active, at):
+            """The next version of the one item's plan, saved at that time."""
+            async with self.pool.acquire() as c, c.transaction():
+                await c.execute('SET LOCAL session_replication_role = replica')
+                await c.execute('''INSERT INTO prep_inventory.planning_versions SELECT (jsonb_populate_record(v, jsonb_build_object('id', gen_random_uuid(), 'revision', v.revision+1,
+                    'predecessor_id', v.id, 'request_key', gen_random_uuid(), 'track', $2::text, 'active', $3::boolean, 'recorded_at', $4::timestamptz))).*
+                    FROM prep_inventory.planning_versions v WHERE v.product_id=$1 ORDER BY v.revision DESC LIMIT 1''', self.p['product_id'], track, active, at)
+        async with self.pool.acquire() as c, c.transaction():
+            await c.execute('SET LOCAL session_replication_role = replica')
+            await c.execute("UPDATE prep_inventory.planning_versions SET recorded_at=$2 WHERE product_id=$1", self.p['product_id'], datetime(2026, 10, 1, tzinfo=timezone.utc))
+        then = lambda flows: {k: (v['items_in_scope'], v['items_planned_then']) for k, v in flows.items()}
+        self.assertEqual(then(await self.read()), {'bulk': (0, 0), 'daily': (1, 1)})
+        # Moved to Bulk at 12:30 AM the next day, store time: nobody is asked for a Daily count now, but one was due that night.
+        await plan('bulk', True, datetime(2026, 10, 8, 4, 30, tzinfo=timezone.utc))
+        flows = await self.read()
+        self.assertEqual((then(flows), flows['daily']['status']), ({'bulk': (1, 0), 'daily': (0, 1)}, 'missing'))
+        self.assertEqual(then(await self.read(night='2026-10-08')), {'bulk': (1, 1), 'daily': (0, 0)})
+        # Before the item was set up, nothing was due.
+        self.assertEqual(then(await self.read(night='2026-09-01')), {'bulk': (1, 0), 'daily': (0, 0)})
+
     async def test_items_that_could_not_be_counted_are_named_with_the_reason(self):
         await self.count('daily', lines=1, not_counted=[{'product_id': 'x', 'product_version_id': 'y', 'name': 'Invented sauce', 'reason': 'not_found'}])
         await self.count('bulk', at='22:10')

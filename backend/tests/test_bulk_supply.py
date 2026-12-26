@@ -206,6 +206,19 @@ class BulkSupplyDatabaseTests(day.PrepDayTaskTests):
         self.assertEqual((await self.step('rudds', sid, dict(action='accept', note='In', lines=[dict(ordinal=1, base_quantity='3')]))).status_code, 200)
         later = (await self.catalog.get('/api/pg/purchases/rudds/bulk-supply', params={'since': '2026-12-01'})).json()
         self.assertEqual((later['open_shortfalls'], later['requests']), ([], []))
+        # A report on a day gone by asks for that day: its run, or what was signed off or checked in on it on the store's clock, however old the run.
+        async def on(day, store='rudds'):
+            r = await self.catalog.get(f'/api/pg/purchases/{store}/bulk-supply', params={'since': '2026-12-01', 'day': day}); self.assertEqual(r.status_code, 200, r.text)
+            return r.json()
+        both = await on(RUN)
+        self.assertEqual((both['day'], {r['id'] for r in both['requests']}, both['open_shortfalls']), (RUN, {rid, sid}, []))
+        async with self.pool.acquire() as c, c.transaction():
+            await c.execute('SET LOCAL session_replication_role = replica')
+            await c.execute("UPDATE prep_inventory.bulk_events SET created_at='2026-11-21 03:30:00+00' WHERE request_id=$1 AND action='accept'", UUID(rid))
+        self.assertEqual([r['id'] for r in (await on('2026-11-20'))['requests']], [rid])   # 10:30 PM on Nov 20 at the store
+        self.assertEqual([r['id'] for r in (await on('2026-11-20', 'berts'))['requests']], [rid])
+        self.assertEqual((await on('2026-11-21'))['requests'], [])
+        self.assertIsNone(later['day'])
 
     async def test_database_refuses_a_forged_request_line(self):
         count = await self.rudds_count('12')
@@ -779,6 +792,15 @@ class BulkFlowCountTests(BulkSupplyDatabaseTests):
         self.assertNotIn(self.p['product_id'], await self.flow_tracks())
         # Codex P2 on #168: the nightly status asks for no Bulk count when nothing is left to count.
         r = await status(); self.assertEqual(r.status_code, 200, r.text); self.assertEqual(bulk_scope(r), 0)
+        # A night nobody counted before it was retired still says Bulk was due (Codex on #233); a night after that doesn't.
+        async with self.pool.acquire() as c, c.transaction():
+            await c.execute('SET LOCAL session_replication_role = replica')
+            await c.execute("""UPDATE prep_inventory.planning_versions SET recorded_at=CASE WHEN active THEN '2026-10-01 12:00-04'::timestamptz ELSE '2026-10-09 09:00-04' END
+                WHERE product_id=$1""", UUID(self.p['product_id']))
+        for night, due in (('2026-10-08', 1), ('2026-10-09', 0)):
+            r = await self.catalog.get(f'/api/pg/purchases/berts/night-count-status/{night}'); self.assertEqual(r.status_code, 200, r.text)
+            flow = next(f for f in r.json()['flows'] if f['track'] == 'bulk')
+            self.assertEqual((flow['status'], flow['items_in_scope'], flow['items_planned_then']), ('missing', 0, due))
         held = await self.catalog.post('/api/pg/purchases/berts/prep-observations/count/preview', json=self.flow_body())
         self.assertEqual(held.status_code, 422, held.text)
         # A whole-store count still covers every item.

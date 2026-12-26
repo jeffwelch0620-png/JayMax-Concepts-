@@ -358,7 +358,9 @@ def open_shortfalls(requests):
     return [entry | {'shortfall_base_quantity': amount} for entries in owed.values() for entry, amount in entries]
 
 
-async def read(conn, store, since):
+async def read(conn, store, since, day=None):
+    """day: also every request that belongs to that day (its run, or signed off or checked in on it, on the stores' own
+    clock), however long ago its run was, for a report on a day gone by. Neither the window nor its limit drops one."""
     await ready(conn)
     # Closed history follows the window; anything still waiting on a step or still short stays listed.
     ids = [r['id'] for r in await conn.fetch('''SELECT r.id FROM prep_inventory.bulk_requests r WHERE $1 IN (r.store_id, r.maker_store_id) AND (r.run_date>=$2
@@ -368,7 +370,10 @@ async def read(conn, store, since):
             JOIN prep_inventory.bulk_event_lines f ON f.request_id=q.request_id AND f.ordinal=q.ordinal JOIN prep_inventory.bulk_events fe ON fe.id=f.event_id AND fe.action='fulfill'
             WHERE q.request_id=r.id AND a.base_quantity+a.held_base_quantity+f.held_base_quantity<q.requested_base_quantity))
         ORDER BY r.run_date DESC, r.created_at DESC LIMIT 500''', store, since)]
-    loaded = {i: await one(conn, i) for i in ids}
+    on_day = {r['id'] for r in await conn.fetch('''SELECT r.id FROM prep_inventory.bulk_requests r WHERE $1 IN (r.store_id, r.maker_store_id) AND (r.run_date=$2
+        OR EXISTS(SELECT 1 FROM prep_inventory.bulk_events e WHERE e.request_id=r.id AND e.action IN ('fulfill','accept')
+            AND e.created_at >= $2::date::timestamp AT TIME ZONE $3 AND e.created_at < ($2::date + 1)::timestamp AT TIME ZONE $3))''', store, day, not_received.ZONE)} if day else set()
+    loaded = {i: await one(conn, i) for i in dict.fromkeys([*ids, *on_day])}
     # A short request is closed by a delivery accepted after it, whatever that request's own date.
     short = [r['id'] for r in loaded.values() if r['status'] == 'accepted' and any(Decimal(l['shortfall_base_quantity'] or 0) > 0 for l in r['lines'])]
     if short:
@@ -378,9 +383,9 @@ async def read(conn, store, since):
             if i not in loaded: loaded[i] = await one(conn, i)
     owed = open_shortfalls(list(loaded.values()))
     owed_ids = {o['request_id'] for o in owed}
-    shown = sorted((r for r in loaded.values() if r['run_date'] >= since.isoformat() or r['status'] in ('requested', 'sent') or r['id'] in owed_ids),
+    shown = sorted((r for r in loaded.values() if r['run_date'] >= since.isoformat() or r['status'] in ('requested', 'sent') or r['id'] in owed_ids or UUID(r['id']) in on_day),
         key=lambda r: (r['run_date'], r['created_at']), reverse=True)
-    return serial({'store_id': store, 'maker_store_id': MAKERS.get(store), 'makes_for': sorted(s for s, m in MAKERS.items() if m == store),
+    return serial({'store_id': store, 'day': day, 'maker_store_id': MAKERS.get(store), 'makes_for': sorted(s for s, m in MAKERS.items() if m == store),
         'requests': shown, 'open_shortfalls': owed, 'made_not_received': await not_received.read(conn, store)})
 
 
@@ -398,9 +403,9 @@ async def requested_for_run(conn, maker, run_date):
 
 def install_routes(router, context):
     @router.get('/{store_id}/bulk-supply')
-    async def read_supply(store_id: str, request: Request, since: date):
+    async def read_supply(store_id: str, request: Request, since: date, day: date | None = None):
         _, pool = await context(request, store_id)
-        async with pool.acquire() as conn, conn.transaction(isolation='repeatable_read', readonly=True): return await read(conn, store_id, since)
+        async with pool.acquire() as conn, conn.transaction(isolation='repeatable_read', readonly=True): return await read(conn, store_id, since, day)
 
     # Who may request, sign off and accept Bulk: backend/positions.py (Jeff 2026-10-30).
     @router.post('/{store_id}/bulk-requests/preview')

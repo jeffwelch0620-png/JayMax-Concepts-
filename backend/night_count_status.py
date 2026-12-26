@@ -20,6 +20,7 @@ FLOWS = ('bulk', 'daily', 'salad')
 # Not on the walk yet (Jeff 2026-12-23: Salad Bar waits for its item list and storage areas), so a night without its
 # count isn't missing one. Empty this together with NOT_COUNTED_YET in frontend lib/prepTracks.js.
 NOT_COUNTED_YET = ('salad',)
+ZONE = 'America/New_York'  # all three stores
 NAME_COLUMNS = ('display_name', 'full_name', 'name')
 
 
@@ -73,10 +74,27 @@ async def scope(conn, store):
     return {r['track']: r['n'] for r in rows}
 
 
+async def scope_then(conn, store, night):
+    """How many items were planned on each flow when that night ended, for a report on a day gone by: scope() is today's
+    plans, so a flow retired or set up since would read as never due or as missed. A retired item still being counted
+    down counts, as in scope(). None when prep planning is not set up."""
+    if not await conn.fetchval("SELECT to_regclass('prep_inventory.planning_versions') IS NOT NULL"): return None
+    import prep_observations
+    by_flow = await prep_observations.tracks(conn, store)
+    copies = await prep_observations.made_for_others(conn, store) if by_flow is not None else set()
+    rows = await conn.fetch('''SELECT DISTINCT ON (v.product_id) v.product_id::text AS product_id, v.track, v.active FROM prep_inventory.planning_versions v
+        JOIN prep_inventory.products p ON p.id=v.product_id WHERE p.store_id=$1 AND v.recorded_at < ($2::date + 1)::timestamp AT TIME ZONE $3
+        ORDER BY v.product_id, v.revision DESC''', store, night, ZONE)
+    out = {}
+    for r in rows:
+        if r['product_id'] not in copies and (r['active'] or by_flow is None or r['product_id'] in by_flow): out[r['track']] = out.get(r['track'], 0) + 1
+    return out
+
+
 async def read(conn, store, night):
     rows = await counts(conn, store, night)
     who = await names(conn, store, {str(r['recorded_by']) for r in rows})
-    planned = await scope(conn, store)
+    planned, then = await scope(conn, store), await scope_then(conn, store, night)
     out = []
     for flow in flows(store):
         row = next((r for r in rows if r['track'] in (None, flow)), None)
@@ -90,6 +108,7 @@ async def read(conn, store, night):
                          'counted_later': [{'name': n['name'], 'counted_at': n['counted_at']} for n in row['counted_later'] or []]}
         entry = {'track': flow, 'status': 'submitted' if row else 'missing', 'count': count}
         if planned is not None: entry['items_in_scope'] = planned.get(flow, 0)
+        if then is not None: entry['items_planned_then'] = then.get(flow, 0)
         out.append(entry)
     return serial({'store_id': store, 'night': night, 'flows': out,
                    'note': 'A nightly count is recorded as counted; there is no manager acceptance step for it.'})

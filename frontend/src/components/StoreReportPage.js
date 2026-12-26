@@ -34,7 +34,7 @@ function Items({ rows, columns, label }) {
 function Count({ s, day, over, link }) {
   const problem = s.problem("night"), rows = s.now.night?.data ? countRows(s.now.night.data, over) : [];
   return <section className={pad} aria-label="Closing count" data-testid="report-count"><h2 className={h2}>Closing count</h2>
-    {!s.now.night ? <p role="status">Loading…</p> : problem ? <p className={soft}>Couldn't be read.</p> : !rows.length ? <p className="text-base mt-2">Nothing is planned for the count here.</p>
+    {!s.now.night ? <p role="status">Loading…</p> : problem ? <p className={soft}>Couldn't be read.</p> : !rows.length ? <p className="text-base mt-2">{over ? "Nothing was planned for the count that night." : "Nothing is planned for the count here."}</p>
       : rows.map(r => <div key={r.track} className={`${row} flex justify-between gap-3 text-base`} data-testid={`report-count-${r.track}`}><span><b className="block text-lg text-jm-ink-strong">{r.name}</b>
         {r.saved ? `${r.by}, ${when(r.at, day)}. ${r.whole ? `${r.lines} counted in the whole store.` : `${r.lines}${r.planned != null && r.planned >= r.lines ? ` of ${r.planned}` : ""} counted.`}${r.corrected && !r.later.length ? " Corrected after it was saved." : ""}` : over ? "Nobody saved this part." : "Not in yet."}
         {r.missed.map(m => <span key={m.id} className="block">{m.name} {m.why}.</span>)}{!!r.later.length && <span className="block">Counted the next morning: {r.later.join(", ")}.</span>}</span>
@@ -42,13 +42,14 @@ function Count({ s, day, over, link }) {
     {link("stock", "See the latest numbers")}</section>;
 }
 
+const madeText = (met, wanted, unknown) => !unknown ? `${met} of ${wanted} made` : met ? `${met} of ${wanted} made, ${unknown} not confirmed` : "Not confirmed";
 const STATE = { met: "good", look: "warn", waiting: "warn", loose: "warn", short: "warn", none: "warn", unknown: "warn" };
 function Prep({ parts, s, over, older }) {
   return <section className={pad} aria-label="Prep made against need" data-testid="report-prep"><h2 className={h2}>Prep, made against need</h2>
     {parts.map(({ track, name, part }) => <div key={track} className={row} data-testid={`report-prep-${track}`}>
-      <div className="flex justify-between gap-3"><h3 className="text-lg font-bold text-jm-ink-strong">{name}</h3>{part && !!part.wanted && <b className={part.met === part.wanted ? "text-jm-ok" : over ? "text-jm-warn" : "text-jm-ink-2"}>{part.met} of {part.wanted} made</b>}</div>
+      <div className="flex justify-between gap-3"><h3 className="text-lg font-bold text-jm-ink-strong">{name}</h3>{part && !!part.wanted && <b className={part.met === part.wanted ? "text-jm-ok" : over || part.unknown.length ? "text-jm-warn" : "text-jm-ink-2"}>{madeText(part.met, part.wanted, part.unknown.length)}</b>}</div>
       {!part ? <p role={s.problem(`prep:${track}`) ? undefined : "status"} className={soft}>{s.problem(`prep:${track}`) ? "Couldn't be read." : "Loading…"}</p> : <>
-        {part.why && <p className={soft}>{part.why}</p>}{part.held && <p className={soft}>This list {over ? "was never" : "isn't"} released to the kitchen.</p>}
+        {part.why && <p className={soft}>{part.why}</p>}{part.unsure && <p className={soft}>{part.unsure}</p>}{part.held && <p className={soft}>This list {over ? "was never" : "isn't"} released to the kitchen.</p>}
         {!!part.rows.length && <Items label={`${name} prep`} rows={part.rows.map(r => ({ ...r, note: r.comments.join(" ") }))} columns={[{ name: "Needed", of: r => r.need || (r.state === "look" ? "Not worked out" : "None on record") }, { name: "Made", of: r => r.changed ? "Changed since" : r.state === "unknown" ? "Not confirmed" : r.made || "None saved" },
           { name: "Result", of: r => ({ text: r.words, [STATE[r.state] === "good" ? "good" : r.closed || !["none", "short"].includes(r.state) ? "warn" : "plain"]: true }) }]} />}
         {older && part.onRun && !part.blocked && <p className={`${soft} mt-1`}>Needs are worked out from today's pars and recipes, so they can differ from that day's sheet.</p>}
@@ -72,13 +73,13 @@ function Bulk({ s, day, today, kitchen, why, link }) {
 }
 
 export function StoreReportPage({ rid, onOpen, pages = [] }) {
-  const today = storeToday(), last = previousDay(today), [day, setDay] = useState(last), over = day < today, s = useStoreDay(rid, day, api, { night: day, kitchen: true, back: 28 });
+  const today = storeToday(), last = previousDay(today), [day, setDay] = useState(last), over = day < today, s = useStoreDay(rid, day, api, { night: day, kitchen: true, bulkSince: today });
   const { now, store, maker, tracks, failed, waiting } = s, kitchen = !maker && !!s.parts.supply, name = RESTAURANTS.find(r => r.id === rid)?.short || "Store";
   const progress = Object.fromEntries(tracks.filter(t => now[`prep:${t}`]?.data).map(t => [t, now[`prep:${t}`].data])), facts = { night: now.night?.data, supply: now.supply?.data, progress, store, day, today };
   // A store whose Bulk is made elsewhere preps none: its part of the run is under Bulk received, unless it made some itself.
   const parts = tracks.map(t => ({ track: t, name: partName(t), part: progress[t] ? prepPart(t, progress[t], over) : null })).filter(p => !(p.track === "bulk" && maker && (!p.part || (!p.part.rows.length && !p.part.loose.length))));
   const ready = !waiting.length, empty = ready && !failed.length && over && nothingDone(facts), flags = openFlags({ ...facts, over, recent: day >= last, quiet: empty });
-  const counts = countRows(facts.night, over), saved = counts.filter(r => r.saved).length, missing = missedItems(counts), all = parts.filter(p => p.part), wanted = all.reduce((t, p) => t + p.part.wanted, 0), met = all.reduce((t, p) => t + p.part.met, 0), loose = all.reduce((t, p) => t + p.part.loose.length, 0);
+  const counts = countRows(facts.night, over), saved = counts.filter(r => r.saved).length, missing = missedItems(counts), all = parts.filter(p => p.part), wanted = all.reduce((t, p) => t + p.part.wanted, 0), met = all.reduce((t, p) => t + p.part.met, 0), loose = all.reduce((t, p) => t + p.part.loose.length, 0), unknown = all.reduce((t, p) => t + p.part.unknown.length, 0), unsure = !!unknown || all.some(p => p.part.unsure);
   const moves = facts.supply ? bulkMoves(facts.supply, store, day) : [], open = moves.filter(m => m.status !== "accepted").length, bad = (...keys) => keys.some(k => k in s.parts && s.problem(k)), busy = (...keys) => keys.some(k => k in s.parts && !now[k]);
   // With no delivery on record, only the run itself says whether one was due.
   const bulkKeys = ["supply", ...(maker && !moves.length ? ["prep:bulk"] : [])];
@@ -92,7 +93,7 @@ export function StoreReportPage({ rid, onOpen, pages = [] }) {
     {empty && <p role="status" className={warn} data-testid="report-empty">No count, prep or Bulk work is saved for this day. If {name} was closed, that's right. If it was open, nobody saved any.</p>}
     <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
       <Tile label="Closing count" value={busy("night") ? "Loading…" : bad("night") ? "Not read" : !counts.length ? "None planned" : !saved ? over ? "Not counted" : "Not in yet" : saved < counts.length ? `${saved} of ${counts.length} parts` : missing ? `${n(missing, "item")} missed` : "All counted"} good={busy("night") || (!over && !saved && !bad("night")) || (!bad("night") && !counts.length) ? undefined : !bad("night") && saved === counts.length && !missing} />
-      <Tile label="Prep made" value={busy(...prepKeys) ? "Loading…" : bad(...prepKeys) ? "Not all read" : wanted ? `${met} of ${wanted}` : loose ? n(loose, "item") : "None on record"} good={busy(...prepKeys) || (!wanted && !bad(...prepKeys)) || (!over && met < wanted) ? undefined : !bad(...prepKeys) && met === wanted} />
+      <Tile label="Prep made" value={busy(...prepKeys) ? "Loading…" : bad(...prepKeys) ? "Not all read" : wanted ? unsure ? met ? `${met} of ${wanted}, not all confirmed` : "Not confirmed" : `${met} of ${wanted}` : loose ? n(loose, "item") : "None on record"} good={busy(...prepKeys) || (!wanted && !bad(...prepKeys)) || (!over && !unsure && met < wanted) ? undefined : !bad(...prepKeys) && !unsure && met === wanted} />
       {s.parts.supply && <Tile label={kitchen ? "Bulk sent out" : "Bulk received"} value={busy(...bulkKeys) ? "Loading…" : bad(...bulkKeys) ? "Not read" : !moves.length ? "None this day" : open ? kitchen && moves.every(m => m.sentAt) ? moves.some(m => m.moved) ? "Sent" : "None sent" : `${n(open, "delivery", "deliveries")} open` : "Checked in"} good={busy(...bulkKeys) || (!moves.length && !bad(...bulkKeys)) ? undefined : !bad(...bulkKeys) && (!open || (kitchen && moves.every(m => m.sentAt) && moves.some(m => m.moved)))} />}
       <Tile label="Worth a look" value={!ready ? "Checking…" : failed.length ? `${flags.length}, not all read` : flags.length ? n(flags.length, "thing") : empty ? "See above" : "Nothing"} good={!ready ? undefined : !flags.length && !failed.length && !empty} /></div>
     <section className={pad} aria-label="Worth a look" data-testid="report-flags"><h2 className={h2}>Worth a look</h2>
