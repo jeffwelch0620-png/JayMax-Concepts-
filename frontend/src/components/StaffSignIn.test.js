@@ -163,3 +163,14 @@ test("new lookup results clear a highlight left from the earlier list, so Enter 
   expect(q("staff-sign-in-name").textContent).toContain("Invented cook C");
   expect(q("staff-pin-entry")).not.toBeNull();
 });
+
+test("a refused name lookup says so instead of showing no names", async () => {
+  api.staffSignInNames.mockRejectedValue({ response: { status: 429, data: { detail: "Too many name lookups. Wait a minute and try again." } } });
+  await render(<StaffSignIn rid="berts" setRid={() => {}} onSignedIn={() => {}} />);
+  await type("staff-name-entry", "in"); await settle();
+  expect(q("staff-error").textContent).toBe("Too many name lookups. Wait a minute and try again.");
+  api.staffSignInNames.mockResolvedValue([{ id: "m-a", name: "Invented cook A" }]);   // the next lookup that works clears it
+  await type("staff-name-entry", "inv"); await settle();
+  expect(q("staff-error")).toBeNull();
+  expect(q("staff-name-m-a")).not.toBeNull();
+});
