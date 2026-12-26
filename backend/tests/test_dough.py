@@ -120,6 +120,31 @@ class DoughModelTests(unittest.IsolatedAsyncioTestCase):
         shut = dough.SettingsIn(closed_weekdays=[], days=[{'date': str(TODAY - timedelta(days=1)), 'closed': True}]).model_dump()
         self.assertEqual(dough.work_out('rudds', TODAY, {'days': rows, 'latest': None, 'rows': sold}, shut, None)['sales']['not_in'], [TODAY - timedelta(days=4)])
 
+    def test_a_doubtful_day_is_named_for_as_long_as_a_number_can_come_from_it(self):
+        old, gone = TODAY - timedelta(days=42), TODAY - timedelta(days=63)      # both Wednesdays: six weeks back, and nine
+        self.assertGreater(TODAY - old, dough.LOOK_BACK)
+        days = [{'business_date': TODAY - timedelta(days=n), 'orders': 30, 'status': 'needs review' if TODAY - timedelta(days=n) in (old, gone) else 'complete'} for n in range(1, 70)]
+        sale = lambda d, kind, name, quantity, amount: {'kind': kind, 'business_date': d, 'guid': CHEESE, 'name': name, 'quantity': D(quantity), 'amount': D(amount)}
+        sold = [sale(d['business_date'], 'item', '16" Cheese Pizza', 10, 1) for d in days]
+        for d in (old, gone): sold += [sale(d, 'modifier', '16"', 40, 800), sale(d, 'item', 'Invented Pizza', 45, 0)]
+        look = lambda *listed: dough.work_out('rudds', TODAY, {'days': days, 'latest': None, 'rows': sold}, dough.SettingsIn(**{**SETTINGS, 'days': list(listed)}).model_dump(), None)
+        r = look(); large = r['week'][0]['sizes']['large']
+        self.assertEqual((large['busiest'], large['busiest_day']), (50, old), 'it sets the busiest day')
+        self.assertEqual((r['sales']['both_ways'], r['sales']['no_size'], r['sales']['review']), ([{'day': old, 'pizzas': 10}], [old], [old]), 'so it is named, and one nothing uses is not')
+        # Said to be closed, it is used nowhere and named nowhere.
+        r = look({'date': str(old), 'closed': True})
+        self.assertEqual((r['week'][0]['sizes']['large']['busiest'], r['sales']['both_ways'], r['sales']['no_size'], r['sales']['quiet']), (10, [], [], []))
+
+    def test_a_special_opening_counts_and_a_confirmed_closure_does_not(self):
+        special, shut = TODAY - timedelta(days=8), TODAY - timedelta(days=7)     # a Tuesday, always closed, and last Wednesday
+        days = [{'business_date': TODAY - timedelta(days=n), 'orders': 30, 'status': 'complete'} for n in range(1, 60)]
+        sold = [{'kind': 'item', 'business_date': d['business_date'], 'guid': CHEESE, 'name': '16" Cheese Pizza', 'quantity': D({special: 70, shut: 2}.get(d['business_date'], 10)), 'amount': D(1)} for d in days]
+        def today(*listed):
+            r = dough.work_out('rudds', TODAY, {'days': days, 'latest': None, 'rows': sold}, dough.SettingsIn(**{**SETTINGS, 'days': list(listed)}).model_dump(), None)['week'][0]['sizes']['large']
+            return r['expected'], r['busiest']
+        self.assertEqual(today(), (8, 10), 'by weekday alone')
+        self.assertEqual(today({'date': str(special), 'closed': False}, {'date': str(shut), 'closed': True}), (10, 70), 'by what was said')
+
     def test_a_slow_day_is_named_and_counts_once_someone_says_the_store_was_open(self):
         slow, shut, tuesday = TODAY - timedelta(days=7), TODAY - timedelta(days=6), TODAY - timedelta(days=8)       # Wednesday, Thursday, Tuesday
         orders = lambda d: 0 if d in (shut, tuesday) else 6 if d == slow else 30

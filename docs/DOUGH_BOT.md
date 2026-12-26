@@ -74,6 +74,9 @@ otherwise from its own tables. Nothing new is needed for either. To switch it of
 - Catering orders and anything else that looks like dough but has no rule aren't counted. The page lists those names.
 - Toast gives a day's picked sizes without the item each was picked on. On a day that sold pizzas both with a size in the
   name and with a size picked, the page names the day and the most that could be counted twice.
+- A date under *Days that are different* goes by what it says there before its weekday: a special opening on a closed
+  weekday counts toward the averages and the busiest day, and a day listed as closed doesn't.
+- Days with a doubtful count are named for as long as any number can still come from them, up to 8 weeks or more back.
 - A usually open day with 10 orders or fewer is left out of the averages and named on the page. List it under *Days that
   are different*: as closed if it was, or without *Closed* if the store was open and slow, and then its sales count.
 - Dough age goes by the calendar day it was mixed, not the hour. It is a planning number, not a food safety release.

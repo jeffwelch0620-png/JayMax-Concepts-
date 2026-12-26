@@ -29,9 +29,9 @@ from purchase_parser import fingerprint
 PERMISSION = 'par'               # server.py reads it as set_pars
 STORES = ('rudds', 'papa')
 HISTORY = timedelta(days=70)     # 8 weeks of open days, with room for holidays; the Toast door gives 100
-LOOK_BACK = timedelta(days=28)   # the list of what was counted, and the earliest day that can be opened
+LOOK_BACK = timedelta(days=28)   # the lists of what was counted and what wasn't, and the earliest day that can be opened
 OPEN_ORDERS = 10                 # a handful of catering orders on a closed day isn't an open day, unless someone says it was
-QUIET_BACK = timedelta(days=56)  # days left out for having few orders are named this far back: all a par is worked out from
+PAR_BACK = timedelta(days=56)    # days missing or left out are named this far back, since a par looks at 8 weeks
 OLDEST_LOT = timedelta(days=14)
 SETTINGS, COUNTS = 'prep_inventory.dough_settings', 'prep_inventory.dough_counts'
 
@@ -154,7 +154,7 @@ def work_out(store, day, found, values, lots):
     closed = {d['date']: d['closed'] for d in values['days']}
     items = {r['business_date'] for r in found['rows'] if r['kind'] == 'item'}
     # A slow day counts once someone says the store was open, by listing it as a day that isn't closed.
-    opened = {d for d, n in orders.items() if n > OPEN_ORDERS or (n > 0 and closed.get(d) is False)}
+    opened = {d for d, n in orders.items() if closed.get(d) is not True and (n > OPEN_ORDERS or (n > 0 and closed.get(d) is False))}
     # A day with orders but not one item in yet isn't a day that sold no dough.
     have = items | (set(orders) - opened)
     history = {d: balls['days'].get(d, zero) for d in opened & items}
@@ -168,15 +168,16 @@ def work_out(store, day, found, values, lots):
             level = None if needs['par'] else s.level(d, size, values['buffer_percent'])
             row['sizes'][size] = level or s.expected(d, size)
         week.append(row)
-    recent = [d for d in (end - timedelta(days=n) for n in range(LOOK_BACK.days)) if s.is_open(d)]
+    recent = [d for d in (end - timedelta(days=n) for n in range(PAR_BACK.days)) if s.is_open(d)]
+    used = s.used()   # a day whose count is in doubt is named whenever a number here can come from it
     return dough_plan.shown({
         'missing': needs, 'week': week, 'plan': None if needs['plan'] else s.plan(day, lots),
         'lot_days': count_days(s, day, values, lots),
         'counted': balls['counted'], 'left_out': balls['left_out'],
         'sales': {'from': min(history, default=None), 'through': max(history, default=None), 'latest': found['latest'], 'open_days': len(history),
-                  'not_in': sorted(d for d in recent if d not in have), 'review': sorted(d['business_date'] for d in found['days'] if d['status'] != 'complete' and d['business_date'] >= day - LOOK_BACK),
-                  'quiet': sorted(d for d in set(orders) - opened if d >= day - QUIET_BACK and s.is_open(d)),
-                  'no_size': balls['no_size'], 'both_ways': balls['both_ways']}})
+                  'not_in': sorted(d for d in recent if d not in have), 'review': sorted(d['business_date'] for d in found['days'] if d['status'] != 'complete' and d['business_date'] in used),
+                  'quiet': sorted(d for d in set(orders) - opened if d >= day - PAR_BACK and s.is_open(d)),
+                  'no_size': [d for d in balls['no_size'] if d in used], 'both_ways': [b for b in balls['both_ways'] if b['day'] in used]}})
 
 
 async def read(conn, store, day, today, fetched):

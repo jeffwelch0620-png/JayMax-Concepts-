@@ -87,6 +87,18 @@ class DoughPlanTests(unittest.TestCase):
         h[DAY[FRI] - timedelta(weeks=9)] = h.pop(DAY[FRI] - timedelta(weeks=5))
         self.assertEqual(dough.Store(h, SET).level(DAY[SAT], 'large', 40)['balls'], 40, 'one from nine weeks ago does not')
 
+    def test_a_listed_date_goes_by_what_was_said_about_it_not_its_weekday(self):
+        h, tuesday, friday = history(), DAY[TUE] - timedelta(weeks=1), DAY[FRI] - timedelta(weeks=1)
+        h[tuesday] = {'small': Fraction(30), 'large': Fraction(60)}
+        day = lambda d, closed: {'date': d, 'closed': closed, 'small': None, 'large': None}
+        self.assertEqual(dough.Store(h, SET).level(DAY[SAT], 'large', 40)['busiest'], 40, 'a closed weekday nobody spoke for stays out')
+        special = dough.Store(h, {**SET, 'days': [day(tuesday, False)]})
+        self.assertEqual((special.level(DAY[SAT], 'large', 40)['busiest_day'], special.expected(tuesday + timedelta(weeks=2), 'large')['expected']), (tuesday, 60), 'a special opening counts')
+        h[friday] = {'small': Fraction(1), 'large': Fraction(1)}
+        self.assertEqual(dough.Store(h, SET).expected(DAY[FRI], 'large')['expected'], Fraction(61, 4))
+        shut = dough.Store(h, {**SET, 'days': [day(friday, True)]}).expected(DAY[FRI], 'large')
+        self.assertEqual((shut['expected'], friday in [d for d, _ in shut['same']]), (20, False), 'a confirmed closure does not')
+
     def test_a_typed_day_is_used_as_typed_and_not_held_to_the_busiest_day(self):
         s = store(days=[{'date': DAY[THU], 'closed': False, 'small': None, 'large': 90}, {'date': DAY[SUN], 'closed': True, 'small': None, 'large': None}])
         thursday = s.level(DAY[THU], 'large', 40)

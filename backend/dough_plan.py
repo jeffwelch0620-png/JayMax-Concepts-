@@ -79,7 +79,8 @@ def size_options(sold):
 
 
 def count_balls(store, rows, first):
-    """Balls used each day, and, from first on, what was counted and what looks like dough but wasn't."""
+    """Balls used each day, the days whose count is in doubt, and, from first on, what was counted and what looks like dough
+    but wasn't. The doubtful days go back as far as the rows do: an old one can still set a par (Store.used)."""
     by_day, counted, left_out, unsized, sized, named = {}, {}, {}, {}, {}, {}
     for r in rows:
         quantity, name, day = Fraction(r['quantity'] or 0), ' '.join((r['name'] or '').split()), r['business_date']
@@ -101,9 +102,9 @@ def count_balls(store, rows, first):
     # More pizzas with no size in their name than sizes picked: the menu changed and balls are being missed.
     # Toast gives a day's picked sizes without the item they were on, so a day that sold pizzas both ways can't be proved
     # not to count one twice. pizzas: the most there could be.
-    both = [{'day': d, 'pizzas': min(n, sized[d])} for d, n in sorted(named.items()) if d >= first and n > 0 and sized.get(d, 0) > 0]
+    both = [{'day': d, 'pizzas': min(n, sized[d])} for d, n in sorted(named.items()) if n > 0 and sized.get(d, 0) > 0]
     return {'days': by_day, 'counted': order(counted), 'left_out': order(left_out), 'both_ways': both,
-            'no_size': sorted(d for d, n in unsized.items() if d >= first and n > sized.get(d, 0))}
+            'no_size': sorted(d for d, n in unsized.items() if n > sized.get(d, 0))}
 
 
 def missing(settings, names): return [n for n in names if settings.get(n) is None]
@@ -116,13 +117,19 @@ class Store:
         self.settings = settings
         self.closed = set(settings.get('closed_weekdays') or ())
         self.typed = {d['date']: d for d in settings.get('days') or ()}
-        self.history = sorted((d, balls) for d, balls in history.items() if d.weekday() not in self.closed)
+        # A date someone listed goes by what they said, before its weekday: a special opening counts, and a closure doesn't.
+        self.history = sorted((d, balls) for d, balls in history.items() if self.is_open(d))
         self.week = 7 - len(self.closed)
 
     def is_open(self, day):
         typed = self.typed.get(day)
         if typed is not None: return not typed['closed']
         return day.weekday() not in self.closed
+
+    def used(self):
+        """Every past day a number here can come from: the busiest day's weeks, and each weekday's last same days."""
+        days = [d for d, _ in self.history]
+        return set(days[-CAP_WEEKS * self.week:]).union(*([d for d in days if d.weekday() == n][-SAME_WEEKDAYS:] for n in range(7)))
 
     def next_open(self, day, count=1, within=21):
         """The next open days after a day."""
