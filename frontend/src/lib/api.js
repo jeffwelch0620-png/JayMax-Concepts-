@@ -711,7 +711,9 @@ export function mongoItemToPgBody(item, rid) {
 
 async function pgFetchItemsAndPurchases(rid, options) {
   const storeId = pgStoreId(rid);
-  const [pgItems, pgInvoices] = await Promise.all([pgListItems(storeId, options), nativePurchasesEnabled ? Promise.resolve([]) : pgListInvoices(storeId, undefined, undefined, options)]);
+  // A staff login opens prep and counts only. The server keeps invoices from it, so its load asks for none.
+  const noInvoices = nativePurchasesEnabled || session()?.user?.role === "staff";
+  const [pgItems, pgInvoices] = await Promise.all([pgListItems(storeId, options), noInvoices ? Promise.resolve([]) : pgListInvoices(storeId, undefined, undefined, options)]);
   const items = pgItems.map((it) => pgItemToMongoItem(it, rid));
   const purchases = [];
   for (const inv of pgInvoices) {

@@ -11,3 +11,20 @@ test("PostgreSQL state merge retains archive capabilities and exact quantities",
 test("a failed shared-state read does not become an empty successful inventory load",async()=>{
   axios.get.mockRejectedValue(new Error("Shared state unavailable"));await expect(api.fetchState("berts")).rejects.toThrow("Shared state unavailable");expect(axios.get).toHaveBeenCalledTimes(1);
 });
+describe("which logins load invoices with the location", () => {
+  const signIn = role => api.storeSession({ user: { role, locations: ["berts"] } });
+  const serve = () => axios.get.mockImplementation(url => url.includes("/invoices/")
+    ? Promise.reject(Object.assign(new Error("refused"), { response: { status: 403 } }))
+    : Promise.resolve({ data: url.includes("/api/state/") ? { revision: 1 } : url.includes("/prep/") ? { prepStock: null, prepLogs: null } : [] }));
+  const askedForInvoices = () => axios.get.mock.calls.some(([url]) => url.includes("/invoices/"));
+  afterEach(() => api.authLogout());
+  test("a staff email login loads its items and recipes without asking for invoices", async () => {
+    signIn("staff"); serve();
+    const result = await api.fetchState("berts");
+    expect(result.items).toEqual([]); expect(result.purchases).toEqual([]); expect(askedForInvoices()).toBe(false);
+  });
+  test("a manager's load still asks for invoices", async () => {
+    signIn("manager"); serve();
+    await expect(api.fetchState("berts")).rejects.toThrow("refused"); expect(askedForInvoices()).toBe(true);
+  });
+});
