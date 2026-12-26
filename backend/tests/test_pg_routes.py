@@ -409,7 +409,10 @@ def test_legacy_mongo_route_families_are_refused_in_pg_mode(monkeypatch):
         assert asyncio.run(invoke(path)).status_code == 410, path
     # Postgres twins, and routes that are Postgres-aware themselves, pass through.
     assert asyncio.run(invoke("/api/pg/preplists/papa/generate")).status_code == 204
-    assert asyncio.run(invoke("/api/reports/papa_leonis/prep", "GET")).status_code == 204
+    # The prep report carries what was made at cost, so a manager reads it here (test_staff_login_reads).
+    manager = {"id": "km-1", "email": "km@example.test", "role": "manager", "locations": ["papa_leonis"]}
+    report = make_request("/api/reports/papa_leonis/prep", "GET", user=manager)
+    assert asyncio.run(server.collaboration_security(report, ok)).status_code == 204
     monkeypatch.setattr(server, "USE_PG", False)
     assert asyncio.run(invoke("/api/preplists/papa_leonis/generate")).status_code == 204
 

@@ -82,6 +82,9 @@ READ_ONLY_PATHS = ("/owner/summary", "/owner/prep-summary", "/owner/orders",
 STAFF_PATHS = ("/prepcount/", "/preplists/", "/prep/", "/staff/", "/prep-items/")
 OWNER_PATHS = ("/owner/",)
 STAFF_WRITE_PATHS = ("/prepcount/", "/preplists/", "/prep/")
+# A shared staff email login opens the prep and count screens only, so it reads what those load and nothing
+# else: any other read, and any read route added later, is refused unless it is listed here.
+STAFF_READ_PATHS = STAFF_PATHS + ("/prep-overrides/", "/items/", "/dishes/", "/state/", "/restaurants", "/auth/me")
 # A personal staff session (own name + PIN) reaches only the employee screens, for every method.
 PERSONAL_STAFF_ROUTE = re.compile(r'/staff/[^/]+/(?:sign-out|prepsheet(?:/complete)?|counts(?:/save)?|tasks(?:/[^/]+/complete)?'
     r'|push/(?:public-key|subscribe|unsubscribe)|count-drafts(?:/[^/]+/submit)?|prep-count-drafts(?:/[^/]+/submit)?'
@@ -291,6 +294,8 @@ async def collaboration_security(request: Request, call_next):
         return JSONResponse({"detail": "Signed-in staff can use the employee screens only"}, status_code=403)
     if route_path.startswith(OWNER_PATHS) and role != "owner":
         return JSONResponse({"detail": "Owner role required"}, status_code=403)
+    if request.method == "GET" and role == "staff" and not personal and not route_path.startswith(STAFF_READ_PATHS):
+        return JSONResponse({"detail": "Staff access is limited to prep workflow"}, status_code=403)
     if request.method != "GET":
         if role == "readonly":
             return JSONResponse({"detail": "Read-only access"}, status_code=403)
@@ -4031,14 +4036,26 @@ async def _pg_catalog_rows(conn, store_id):
             catalog_checked=True, shared_meta=row if shared else None) for row in rows]
 
 
+def _shared_staff_login(request: Request):
+    """A staff email login: not a manager, owner or auditor, and not a name + PIN session."""
+    token = (request.headers.get("authorization") or "").removeprefix("Bearer ").strip()
+    user = _decode_token(token) if token else None
+    return bool(user and user.get("role") == "staff" and user.get("kind") != "staff")
+
+def _without_supplier_prices(items):
+    return [{**item, "vendorSkus": [{**sku, "price": None, "priceUpdatedAt": None, "priceSource": None, "priceIssues": []}
+                                    for sku in item.get("vendorSkus", [])]} for item in items]
+
 @pg_router.get("/items/{store_id}")
-async def pg_list_items(store_id: str):
+async def pg_list_items(store_id: str, request: Request):
     check_store_id(store_id)
     conn = await db_pg.pool().acquire()
     try:
-        return await _pg_catalog_rows(conn, store_id)
+        items = await _pg_catalog_rows(conn, store_id)
     finally:
         await db_pg.pool().release(conn)
+    # The count screens need the item list; what each supplier charges stays with managers.
+    return _without_supplier_prices(items) if _shared_staff_login(request) else items
 
 @pg_router.get('/catalog/{store_id}')
 async def pg_shared_catalog(store_id: str, request: Request):
