@@ -31,6 +31,7 @@ export function StaffSignIn({ rid, setRid, onSignedIn, large = false, stores = R
   const [remember, setRemember] = useState(!!remembered);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [lookupErr, setLookupErr] = useState("");   // the name lookup was refused (too many in a minute)
   const lookups = useRef(0);
   const attempts = useRef(0), pinBox = useRef(null);   // a store change, "Not you?" or leaving abandons a pending sign-in
   useEffect(() => () => { attempts.current += 1; }, []);
@@ -45,12 +46,16 @@ export function StaffSignIn({ rid, setRid, onSignedIn, large = false, stores = R
   useEffect(() => {
     const sequence = ++lookups.current;
     setActive(-1); setOpen(true);
-    if (!rid || member || query.trim().length < 2) { setMatches([]); setLooked(""); return undefined; }
+    if (!rid || member || query.trim().length < 2) { setMatches([]); setLooked(""); setLookupErr(""); return undefined; }
     const typed = query.trim();
     const timer = setTimeout(() => {
       api.staffSignInNames(rid, typed)
-        .then(names => { if (sequence === lookups.current) { setMatches(names); setLooked(typed); setActive(-1); } })
-        .catch(() => { if (sequence === lookups.current) { setMatches([]); setLooked(""); } });
+        .then(names => { if (sequence === lookups.current) { setMatches(names); setLooked(typed); setActive(-1); setLookupErr(""); } })
+        .catch(e => {
+          if (sequence !== lookups.current) return;
+          setMatches([]); setLooked("");
+          setLookupErr([429, 503].includes(e?.response?.status) ? detail(e, "Names can't be looked up right now. Wait a minute and try again.") : "");
+        });
     }, 200);
     return () => clearTimeout(timer);
   }, [rid, member, query]);
@@ -160,7 +165,7 @@ export function StaffSignIn({ rid, setRid, onSignedIn, large = false, stores = R
         Remember my name on this device
       </label>
       <button className={`${btnAcc} w-full justify-center ${large ? "min-h-[72px] !text-xl" : ""}`} onClick={signIn} disabled={busy} data-testid="staff-sign-in-button">{busy ? "Signing in…" : "Sign in"}</button>
-      {err && <div className={`text-red-400 mt-3 ${large ? "text-base font-semibold" : "text-xs"}`} role="alert" data-testid="staff-error">{err}</div>}
+      {(err || lookupErr) && <div className={`text-red-400 mt-3 ${large ? "text-base font-semibold" : "text-xs"}`} role="alert" data-testid="staff-error">{err || lookupErr}</div>}
     </div>
   );
 }

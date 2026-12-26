@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 _pool = None
 _retry_task = None
 CONNECT_TIMEOUT = 20      # seconds per attempt: startup must never hang on the database
+COMMAND_TIMEOUT = 60      # seconds per command: a slow query gives its connection back (the database's own limit is 120)
 RETRY_INTERVAL = 30       # seconds between background retries after a failed start
 
 async def _init_connection(conn):
@@ -60,7 +61,7 @@ async def _try_connect(database_url, *, transition=None):
         return await asyncio.wait_for(
             asyncpg.create_pool(database_url, min_size=1, max_size=2, statement_cache_size=0,
                                 init=init, ssl=connection_tls(database_url),
-                                timeout=CONNECT_TIMEOUT),
+                                timeout=CONNECT_TIMEOUT, command_timeout=COMMAND_TIMEOUT),
             CONNECT_TIMEOUT + 5 + extra_timeout)
     except Exception as exc:
         # Driver errors can contain credentials; log only the exception class.

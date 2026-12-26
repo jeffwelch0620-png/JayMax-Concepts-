@@ -326,6 +326,7 @@ DATABASE_CASES += tuple(('reviewed_par_install', 'ParInstallDatabaseTests', name
 # Manager receiving journal: explicit local/CI selection, no hosted configuration.
 OFFLINE_CLASSES += ['manager_handoff::HandoffValidationTests','manager_handoff::HandoffActorTests']
 OFFLINE_CLASSES += ['manager_handoff_install::InstallGuards']
+OFFLINE_MODULES += ['db_pool_settings']
 OFFLINE_CLASSES += ['workflow_integrity::SelfAcceptanceTests']
 OFFLINE_MODULES += ['journal_backup_receipts','hosted_journal_backup']
 OFFLINE_MODULES += ['receiving_install_evidence','receiving_install_coordinator']
@@ -389,6 +390,7 @@ DATABASE_CASES += tuple(('prep_handoff','PrepHandoffTests',name) for name in (
 
 OFFLINE_CLASSES += ['bulk_forecast::ForecastModelTests']
 OFFLINE_CLASSES += ['menu_portions::PortionModelTests']
+OFFLINE_MODULES += ['sign_in_name_lookups']
 DATABASE_CASES += tuple(('menu_portions','PortionDatabaseTests',name) for name in (
  'test_made_wasted_and_counted_against_what_sales_imply',
  'test_changes_are_kept_replayed_and_refused_outside_the_store',
