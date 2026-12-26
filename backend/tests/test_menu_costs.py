@@ -211,9 +211,22 @@ class MenuCostDatabaseTests(menu.observations.PrepObservationTests):
         self.assertEqual((await self.set(menu.ITEM, items={'test_food': '1'}, everything=True)).status_code, 200)
         self.assertEqual((await self.set(menu.ITEM, items={'test_food': '2'}, everything=True, effective_from='2026-10-08')).status_code, 200)
         self.assertEqual(D((await self.button())['cost']), item_costs.shown(raw), 'tomorrow is not today')
+        shown = next(s for s in (await self.portions.get('/api/pg/menu-portions/berts')).json()['sold'] if s['name'] == 'Invented Plate')
+        self.assertEqual((shown['next_change'], shown['everything'], D(shown['items'][0]['base_quantity'])), ('2026-10-08', True, D(1)))
         async with self.pool.acquire() as c:
             items = await item_costs.costs(c, 'berts', date(2026, 9, 1), date(2026, 10, 7))
             self.assertEqual((await costs.button_costs(c, 'berts', date(2026, 10, 8), items, await costs.prep_costs(c, 'berts', items)))[0]['cost'], raw * 2)
+
+    async def test_a_page_left_open_while_somebody_else_saves_is_refused(self):
+        async def seen(): return next(s for s in (await self.portions.get('/api/pg/menu-portions/berts')).json()['sold'] if s['name'] == 'Invented Plate')['last_changed_at']
+        self.assertIsNone(await seen()); self.assertEqual((await self.set(menu.ITEM, ['1'], {})).status_code, 200)
+        first = await seen(); key = str(uuid4()); change = dict(key=key, everything=True, seen=first)
+        self.assertEqual((await self.set(menu.ITEM, ['1'], {'test_food': '1'}, **change)).status_code, 200)
+        self.assertTrue((await self.set(menu.ITEM, ['1'], {'test_food': '1'}, **change)).json()['replayed'], 'a retry of the same change is not somebody else')
+        late = await self.set(menu.ITEM, ['1.1'], {}, everything=True, seen=first)
+        self.assertEqual((late.status_code, 'open it again' in late.text), (409, True), late.text)
+        self.assertEqual([D(l['quantity']) for l in (await self.button())['lines']], [D(1), D(1)])
+        self.assertEqual((await self.set(menu.ITEM, ['1.1'], {}, everything=True, seen=await seen())).status_code, 200)
 
     async def test_only_the_general_manager_and_above_read_costs(self):
         self.assertEqual((await self.reader.get('/api/pg/menu-costs/berts', headers={'x-position': 'KM'})).status_code, 403)

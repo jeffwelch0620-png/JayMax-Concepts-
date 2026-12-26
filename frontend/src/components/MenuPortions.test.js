@@ -108,7 +108,7 @@ test("a server without items from the case is never sent any", async () => {
 
 test("everything on it is said about these lines: changing them takes it off, and an unfinished line is refused", async () => {
   const data = menu(true); data.purchased = [{ item_code: "cheese", name: "Invented cheese", base_unit: "lb" }];
-  data.sold[0] = { ...data.sold[0], status: "mapped", everything: true, lines: [{ product_id: FRIES, base_quantity: "0.5" }], items: [{ item_code: "cheese", base_quantity: "0.25" }] };
+  data.sold[0] = { ...data.sold[0], status: "mapped", everything: true, last_changed_at: "2026-12-25T10:00:00.123456+00:00", lines: [{ product_id: FRIES, base_quantity: "0.5" }], items: [{ item_code: "cheese", base_quantity: "0.25" }] };
   api.menuPortions.mockResolvedValue(data); api.menuPortionHistory.mockResolvedValue({ available: true, changes: [] }); api.saveMenuPortion.mockReset(); api.saveMenuPortion.mockResolvedValue({ saved: 3 });
   const { container, done } = await render(<MenuPortions rid="berts" />), at = id => container.querySelector(`[data-testid="${id}"]`), on = () => at("portion-everything").checked;
   const click = id => act(async () => at(id).click()), remove = () => act(async () => [...at("portion-items").querySelectorAll("button")].find(b => b.textContent === "Remove").click());
@@ -122,6 +122,9 @@ test("everything on it is said about these lines: changing them takes it off, an
     expect(container.querySelector('[role="alert"]').textContent).toContain("Choose the item on each line"); expect(api.saveMenuPortion).not.toHaveBeenCalled();
     await click("portion-everything"); await act(async () => change(at("portion-item-quantity-0"), "1")); await click("portion-save"); expect(api.saveMenuPortion).not.toHaveBeenCalled();
     await remove(); await click("portion-everything"); await click("portion-save");
-    expect(api.saveMenuPortion.mock.calls[0][1]).toMatchObject({ everything: true, items: [], lines: [{ product_id: FRIES, base_quantity: "0.6" }] });
+    expect(api.saveMenuPortion.mock.calls[0][1]).toMatchObject({ everything: true, items: [], lines: [{ product_id: FRIES, base_quantity: "0.6" }], seen: "2026-12-25T10:00:00.123456+00:00" });
+    // A change already set for later isn't on these lines, so it is said, and the mark starts off.
+    expect(at("portion-next")).toBeNull(); data.sold[0].next_change = "2027-01-01"; await click(`portion-edit-${PLATE}`);
+    expect(at("portion-next").textContent).toContain("from 2027-01-01"); expect(on()).toBe(false);
   } finally { await done(); }
 });

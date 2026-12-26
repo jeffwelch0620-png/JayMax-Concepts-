@@ -87,6 +87,7 @@ class PortionChange(BaseModel):
     lines: list[Line] = Field(default_factory=list, max_length=MAX_LINES)
     items: list[ItemLine] | None = Field(default=None, max_length=MAX_LINES)   # None: from an app that doesn't know them; they stay as they are
     everything: bool = False        # nothing that goes on it is left out, so its cost is the whole cost
+    seen: datetime | None = None    # when the button was last changed, as the page that sends this showed it
     reason: str = Field(default='', max_length=500)
 
     @field_validator('sold_name', 'reason')
@@ -135,6 +136,13 @@ def everything_on(prep, straight, day):
     if not said or not last: return False
     newest = max(said, key=lambda r: r['recorded_at'])
     return newest['base_quantity'] > 0 and newest['request_key'] == max(last, key=lambda r: r['recorded_at'])['request_key']
+
+
+def next_change(prep, straight, day):
+    """The first later date on which something else stands on it than on this one, or None."""
+    now = lines_on(prep, day), items_on(straight, day)
+    later = sorted({r['effective_from'] for r in (*prep, *straight) if r['effective_from'] is not None and r['effective_from'] > day})
+    return next((d for d in later if (lines_on(prep, d), items_on(straight, d)) != now), None)
 
 
 def with_portions(grouped, start, end):
@@ -212,6 +220,7 @@ async def menu(conn, store, today, source=None):
         out.append({**s, 'no_prep': no_prep, 'lines': [{'product_id': k, 'base_quantity': v} for k, v in lines.items()],
                     'items': [{'item_code': k, 'base_quantity': v} for k, v in items.items()],
                     'everything': bool(lines or items) and everything_on(rows, straight.get(key, []), today),
+                    'next_change': next_change(rows, straight.get(key, []), today),
                     'status': 'mapped' if lines or items else 'no_prep' if no_prep else 'missing',
                     'changes': len({r['request_key'] for r in rows}), 'last_changed_at': rows[-1]['recorded_at'] if rows else None})
     out.sort(key=lambda r: (r['kind'] != 'item', -(r['amount'] or 0), -(r['quantity'] or 0), r['name']))
@@ -223,7 +232,7 @@ async def save(pool, store, actor, body, key):
     toast = analytics.TOAST_STORE.get(store)
     fetched = await toast_sales.for_change(toast, body.sold_kind, body.sold_guid)
     # A change with no word on purchased items keeps the fingerprint it had before there were any, so a retry still matches.
-    digest = fingerprint(serial({'store': store, 'actor': actor, 'change': body.model_dump(mode='json', exclude=({'items'} if body.items is None else set()) | (set() if body.everything else {'everything'}))})).hex()
+    digest = fingerprint(serial({'store': store, 'actor': actor, 'change': body.model_dump(mode='json', exclude=({'items'} if body.items is None else set()) | ({f for f in ('everything', 'seen') if not getattr(body, f)}))})).hex()
     async with pool.acquire() as conn, conn.transaction():
         if not await installed(conn): raise HTTPException(503, 'Menu portions are awaiting their migration')
         if (body.items or body.everything) and not await items_installed(conn): raise HTTPException(503, 'Items used straight from the case are awaiting their migration')
@@ -243,6 +252,8 @@ async def save(pool, store, actor, body, key):
             'SELECT id, base_unit FROM prep_inventory.products WHERE store_id=$1 AND id=ANY($2::uuid[])', store, list(wanted))}
         if set(units) != set(wanted): raise HTTPException(422, "Choose this store's prep items")
         history = await portion_rows(conn, store, body.sold_kind, body.sold_guid)
+        if body.seen is not None and (not history or history[-1]['recorded_at'] != body.seen):
+            raise HTTPException(409, 'Somebody changed this menu item while it was open here. Close it, open it again and check what is on it')
         straight = await item_rows(conn, store, body.sold_kind, body.sold_guid)
         uses = {line.item_code: line.base_quantity for line in body.items or ()}
         bases = {r['item_code']: r['base_unit'] for r in await purchased(conn, store)} if uses else {}
