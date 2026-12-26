@@ -25,7 +25,8 @@ class Pool:
 def screen(monkeypatch, tmp_path):
     clock = Clock()
     monkeypatch.setattr(staff_login, 'name_limiter', staff_login.NameLookupLimiter(tmp_path / 'names.sqlite3', clock=clock))
-    async def names(conn, store, q): return [{'id': 'm-a', 'name': 'Invented cook A'}] if len(q.strip()) >= 2 else []
+    # The real rule for what counts as a lookup: two letters or more once the text is folded.
+    async def names(conn, store, q): return [{'id': 'm-a', 'name': 'Invented cook A'}] if len(staff_login.typed(q)) >= 2 else []
     monkeypatch.setattr(staff_login, 'names', names)
     app = FastAPI()
     app.include_router(staff_login.create_router(lambda: Pool(), lambda store: None, None, None, None))
@@ -59,3 +60,10 @@ def test_a_first_letter_spends_nothing(screen):
     for _ in range(staff_login.NAME_LOOKUPS_PER_MINUTE + 5):
         assert lookup(screen, q=' i ').json() == {'names': []}
     assert lookup(screen).status_code == 200
+
+
+def test_one_character_that_folds_to_two_letters_is_a_lookup_and_spends(screen):
+    assert lookup(screen, q='\ufb02').json() == {'names': [{'id': 'm-a', 'name': 'Invented cook A'}]}   # the "fl" ligature
+    for _ in range(staff_login.NAME_LOOKUPS_PER_MINUTE - 1):
+        assert lookup(screen).status_code == 200
+    assert lookup(screen, q='\ufb02').status_code == 429
