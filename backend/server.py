@@ -1,5 +1,5 @@
 from fastapi import FastAPI, APIRouter, HTTPException, Query, Request
-from fastapi.responses import StreamingResponse, JSONResponse
+from fastapi.responses import StreamingResponse, JSONResponse, Response
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -85,6 +85,30 @@ STAFF_WRITE_PATHS = ("/prepcount/", "/preplists/", "/prep/")
 # A shared staff email login opens the prep and count screens only, so it reads what those load and nothing
 # else: any other read, and any read route added later, is refused unless it is listed here.
 STAFF_READ_PATHS = STAFF_PATHS + ("/prep-overrides/", "/items/", "/dishes/", "/state/", "/restaurants", "/auth/me")
+# That login's screens show what to make and count, never money or sales. Whichever route answers it, values under
+# keys naming a price, a cost, a cost target or sales counts are emptied on the way out.
+STAFF_HIDDEN = re.compile(r'cost|price|pct|dishSales|usedBySales', re.I)
+STAFF_SHOWN = ('costingType',)   # how an item is costed (a label the count screens use), not a figure
+
+def _staff_view(payload):
+    if isinstance(payload, list):
+        return [_staff_view(part) for part in payload]
+    if not isinstance(payload, dict):
+        return payload
+    return {key: ({} if isinstance(value, dict) else [] if isinstance(value, list) else None)
+            if STAFF_HIDDEN.search(key) and key not in STAFF_SHOWN else _staff_view(value) for key, value in payload.items()}
+
+async def _without_figures(response):
+    """The answer a shared staff login is sent, with prices, costs and sales counts taken out."""
+    if not response.headers.get("content-type", "").startswith("application/json"):
+        return response
+    parts = getattr(response, "body_iterator", None)
+    body = b"".join([part async for part in parts]) if parts is not None else response.body
+    answer = Response(content=json.dumps(_staff_view(json.loads(body))).encode(), status_code=response.status_code)
+    answer.raw_headers = [pair for pair in response.raw_headers if pair[0].lower() != b"content-length"] \
+        + [(b"content-length", str(len(answer.body)).encode())]
+    return answer
+
 # A personal staff session (own name + PIN) reaches only the employee screens, for every method.
 PERSONAL_STAFF_ROUTE = re.compile(r'/staff/[^/]+/(?:sign-out|prepsheet(?:/complete)?|counts(?:/save)?|tasks(?:/[^/]+/complete)?'
     r'|push/(?:public-key|subscribe|unsubscribe)|count-drafts(?:/[^/]+/submit)?|prep-count-drafts(?:/[^/]+/submit)?'
@@ -307,6 +331,8 @@ async def collaboration_security(request: Request, call_next):
         if route_path.startswith(STAFF_PATHS) and role not in ("owner", "manager", "staff"):
             return JSONResponse({"detail": "Insufficient role"}, status_code=403)
     response = await call_next(request)
+    if role == "staff" and not personal:
+        response = await _without_figures(response)
     try:
         await _record_activity(request, user, response.status_code)
     except Exception:
@@ -4036,26 +4062,15 @@ async def _pg_catalog_rows(conn, store_id):
             catalog_checked=True, shared_meta=row if shared else None) for row in rows]
 
 
-def _shared_staff_login(request: Request):
-    """A staff email login: not a manager, owner or auditor, and not a name + PIN session."""
-    token = (request.headers.get("authorization") or "").removeprefix("Bearer ").strip()
-    user = _decode_token(token) if token else None
-    return bool(user and user.get("role") == "staff" and user.get("kind") != "staff")
-
-def _without_supplier_prices(items):
-    return [{**item, "vendorSkus": [{**sku, "price": None, "priceUpdatedAt": None, "priceSource": None, "priceIssues": []}
-                                    for sku in item.get("vendorSkus", [])]} for item in items]
-
 @pg_router.get("/items/{store_id}")
-async def pg_list_items(store_id: str, request: Request):
+async def pg_list_items(store_id: str):
     check_store_id(store_id)
     conn = await db_pg.pool().acquire()
     try:
         items = await _pg_catalog_rows(conn, store_id)
     finally:
         await db_pg.pool().release(conn)
-    # The count screens need the item list; what each supplier charges stays with managers.
-    return _without_supplier_prices(items) if _shared_staff_login(request) else items
+    return items
 
 @pg_router.get('/catalog/{store_id}')
 async def pg_shared_catalog(store_id: str, request: Request):

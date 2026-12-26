@@ -1,8 +1,10 @@
 """What a shared staff email login may read. It opens the prep and count screens, so it reads what those
 load and nothing else. A name + PIN session has its own, narrower list (PERSONAL_STAFF_ROUTE)."""
 import asyncio
+import json
 
 from fastapi import Response
+from fastapi.responses import JSONResponse
 from starlette.requests import Request
 
 import server
@@ -61,21 +63,49 @@ def test_manager_owner_and_read_only_logins_read_as_before(monkeypatch):
         assert {path: read(user, path) for path in paths} == {path: 204 for path in paths}, user['role']
 
 
-def test_a_staff_login_gets_the_item_list_without_supplier_prices(monkeypatch):
+SENT = {'items': [{'code': 'berts_0001', 'name': 'Invented flour', 'par': '2', 'costingType': 'weight', 'vendorSkus': [
+            {'id': 'sku-1', 'vendorName': 'Invented supplier', 'purchaseUnit': 'case', 'price': '41.50',
+             'priceUpdatedAt': '2026-12-01T00:00:00+00:00', 'priceSource': 'invoice', 'priceIssues': ['stale']}]}],
+        'dishes': [{'name': 'Invented plate', 'price': 9.5, 'targetPct': 30, 'yieldQty': 4}],
+        'salesPeriod': {'periodStart': '2027-03-01', 'dishSales': {'d1': 7}, 'itemCounts': {'berts_0001': 2}},
+        'prepLogs': [{'kind': 'batch', 'produced': 4, 'totalCost': 1.54, 'usage': [{'name': 'Invented flour', 'units': 0.125, 'cost': 1.54}]}]}
+
+
+def sent(user, path='/api/pg/prep/berts/state'):
+    async def route(_): return JSONResponse(SENT)
+    answer = asyncio.run(server.collaboration_security(request(user, path), route))
+    return json.loads(answer.body), int(answer.headers['content-length']) == len(answer.body)
+
+
+def test_a_staff_login_is_sent_no_price_cost_or_sales_whichever_route_answers(monkeypatch):
     setup(monkeypatch)
-    item = {'code': 'berts_0001', 'name': 'Invented flour', 'par': '2', 'vendorSkus': [
-        {'id': 'sku-1', 'vendorName': 'Invented supplier', 'purchaseUnit': 'case', 'price': '41.50',
-         'priceUpdatedAt': '2026-12-01T00:00:00+00:00', 'priceSource': 'invoice', 'priceIssues': ['stale']}]}
-
-    class Pool:
-        async def acquire(self): return object()
-        async def release(self, conn): pass
-    async def rows(conn, store_id): return [item]
-    monkeypatch.setattr(server.db_pg, 'pool', lambda: Pool())
-    monkeypatch.setattr(server, '_pg_catalog_rows', rows)
-
-    def listed(user): return asyncio.run(server.pg_list_items('berts', request(user, '/api/pg/items/berts')))[0]
-    sku = listed(STAFF)['vendorSkus'][0]
+    got, sized = sent(STAFF)
+    sku = got['items'][0]['vendorSkus'][0]
     assert (sku['price'], sku['priceUpdatedAt'], sku['priceSource'], sku['priceIssues']) == (None, None, None, [])
-    assert (listed(STAFF)['name'], listed(STAFF)['par'], sku['purchaseUnit']) == ('Invented flour', '2', 'case')
-    assert listed(KM) == item and listed(AUDITOR) == item and listed(OWNER) == item
+    assert (got['dishes'][0]['price'], got['dishes'][0]['targetPct']) == (None, None)
+    assert got['salesPeriod'] == {'periodStart': '2027-03-01', 'dishSales': {}, 'itemCounts': {'berts_0001': 2}}
+    assert got['prepLogs'] == [{'kind': 'batch', 'produced': 4, 'totalCost': None, 'usage': [{'name': 'Invented flour', 'units': 0.125, 'cost': None}]}]
+    # What the screens work with is untouched: names, pars, units, yields, and how an item is costed.
+    assert (got['items'][0]['name'], got['items'][0]['par'], got['items'][0]['costingType'], sku['purchaseUnit'], got['dishes'][0]['yieldQty']) \
+        == ('Invented flour', '2', 'weight', 'case', 4)
+    assert sized
+
+
+def test_other_logins_are_sent_every_answer_as_it_was(monkeypatch):
+    setup(monkeypatch)
+    for user in (KM, AUDITOR, OWNER):
+        assert sent(user) == (SENT, True), user['role']
+
+
+def test_a_name_and_pin_session_is_sent_its_own_screens_answers_as_they_were(monkeypatch):
+    setup(monkeypatch)
+    async def open_session(pool, user): return True
+    monkeypatch.setattr(server.staff_login, 'check_session', open_session)
+    monkeypatch.setattr(server.db_pg, 'pool', lambda: None)
+    token = server._sign({'sub': 'staff:m-1', 'kind': 'staff', 'role': 'staff', 'store': 'berts', 'locations': ['berts'], 'exp': 4102444800})
+    async def route(_): return JSONResponse(SENT)
+    call = Request({'type': 'http', 'method': 'POST', 'path': '/api/pg/staff/berts/prepsheet', 'query_string': b'',
+                    'headers': [(b'authorization', ('Bearer ' + token).encode())],
+                    'scheme': 'http', 'server': ('testserver', 80), 'client': ('127.0.0.1', 1)})
+    answer = asyncio.run(server.collaboration_security(call, route))
+    assert (answer.status_code, json.loads(answer.body)) == (200, SENT)

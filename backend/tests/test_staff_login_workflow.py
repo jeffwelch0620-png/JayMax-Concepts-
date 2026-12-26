@@ -2,6 +2,7 @@
 invented data: sign in with its password, load its store, count, build the prep list, finish a batch, and be kept
 out of everything else. A manager at the same store makes the same requests beside it."""
 import os
+import re
 import unittest
 from unittest.mock import patch
 import httpx
@@ -11,7 +12,10 @@ import test_native_order_receiving as fixtures
 PASSWORD = 'invented-password-for-tests-only'
 STAFF, MANAGER = 'line@example.invalid', 'km@example.invalid'
 DAY = '2027-03-06'
-PRICE = '12.34'   # what the invented supplier charges; no read a staff login can make may carry it
+PRICE = '12.34'   # what the invented supplier charges
+FIGURE = re.compile('cost|price|sales|pct', re.I)   # a key that names a price, a cost or sales
+# Not figures: how an item is costed, whether its sales are tracked, and the period's dates (its counts sit under dishSales).
+LABELS = {'costingType', 'salesTracked', 'salesPeriod'}
 # What the app's location load asks for (frontend fetchState), then what the prep and count screens read.
 STORE_LOAD = ('/api/state/berts', '/api/pg/items/berts', '/api/pg/dishes/berts', '/api/pg/prep/berts/state')
 SCREEN_READS = (f'/api/pg/prepcount/berts/session?date={DAY}', '/api/pg/prepcount/berts/history',
@@ -44,6 +48,11 @@ class StaffLoginWorkflowTests(unittest.IsolatedAsyncioTestCase):
             await conn.execute("UPDATE vendor_items SET price=$1::numeric, price_source='invoice', price_updated_at=now() WHERE item_code='test_food'", PRICE)
             self.sauce = str(await conn.fetchval("INSERT INTO dishes(store_id,name,recipe_type,yield_qty,yield_uom,prep_par) VALUES('berts','Invented sauce','prep',4,'lb',15) RETURNING id"))
             await conn.execute("INSERT INTO dish_lines(dish_id,source_type,item_code,qty) VALUES($1,'item','test_food',1)", self.sauce)
+            # Menu price, sales this week and a saved period's sales: there to be kept back.
+            await conn.execute("INSERT INTO dishes(store_id,name,recipe_type,price,target_pct) VALUES('berts','Invented plate','menu',9.5,30)")
+            sales = {'periodStart': '2027-03-01', 'periodEnd': '2027-03-07', 'dishSales': {self.sauce: 7}, 'itemCounts': {}}
+            await conn.execute("INSERT INTO store_state(store_id,revision,sales_period) VALUES('berts',1,$1::jsonb) ON CONFLICT (store_id) DO UPDATE SET sales_period=EXCLUDED.sales_period", sales)
+            await conn.execute("INSERT INTO reporting_periods(store_id,period_start,period_end,name,status,dish_sales,ref) VALUES('berts','2027-02-22','2027-02-28','Invented week','closed',$1::jsonb,'period_invented')", {self.sauce: 5})
         self.web = httpx.AsyncClient(transport=httpx.ASGITransport(app=server.app), base_url='http://test')
         self.addAsyncCleanup(self.web.aclose)
 
@@ -89,19 +98,30 @@ class StaffLoginWorkflowTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await conn.fetchval("SELECT status FROM count_sessions WHERE store_id='berts'"), 'submitted')
             self.assertEqual(await conn.fetchval('SELECT count(*) FROM prep_logs'), 1)
 
-    async def test_the_reads_a_staff_login_starts_its_shift_with_carry_no_supplier_price(self):
-        # Covers the price list. The ingredient cost a finished batch writes to the prep log is the old prep screen's own
-        # figure and is not checked here.
+    @staticmethod
+    def figures(payload):
+        """Every value sent under a key that names a price, a cost or sales."""
+        if isinstance(payload, list): return [found for part in payload for found in StaffLoginWorkflowTests.figures(part)]
+        if not isinstance(payload, dict): return []
+        return [(key, value) for key, value in payload.items() if FIGURE.search(key) and key not in LABELS and value not in (None, [], {}, '')] \
+            + [found for value in payload.values() for found in StaffLoginWorkflowTests.figures(value)]
+
+    async def test_nothing_a_staff_login_is_sent_in_its_shift_carries_a_price_a_cost_or_sales(self):
         staff, manager = await self.sign_in(STAFF), await self.sign_in(MANAGER)
-        await self.shift(staff, manager)
-        self.assertIn(PRICE, (await self.web.get('/api/pg/items/berts', headers=manager)).text)   # the price is there to be kept back
+        listing = await self.shift(staff, manager)
+        finish = f"/api/pg/preplists/berts/{listing['id']}/task/{listing['tasks'][0]['id']}/complete"
+        sent = [(finish, await self.web.post(finish, headers=staff, json={'batches': 1, 'doneBy': 'Invented cook'}))]
         for path in ('/api/auth/me', '/api/restaurants') + STORE_LOAD + SCREEN_READS:
-            answer = await self.web.get(path, headers=staff)
+            sent.append((path, await self.web.get(path, headers=staff)))
+        for path, answer in sent:
             self.assertEqual(answer.status_code, 200, path)
+            self.assertEqual(self.figures(answer.json()), [], path)
             self.assertNotIn(PRICE, answer.text, path)
+        # The same reads give a manager the figures, so they were there to be kept back.
+        kept = {key for path in STORE_LOAD for key, _ in self.figures((await self.web.get(path, headers=manager)).json())}
+        self.assertLessEqual({'price', 'targetPct', 'dishSales', 'totalCost', 'cost'}, kept)
         items = (await self.web.get('/api/pg/items/berts', headers=staff)).json()
         self.assertTrue(any(sku for item in items for sku in item['vendorSkus']))   # the suppliers' products are still listed
-        self.assertEqual({sku['price'] for item in items for sku in item['vendorSkus']}, {None})
 
     async def test_a_staff_login_is_refused_what_a_manager_at_the_same_store_may_read(self):
         staff, manager = await self.sign_in(STAFF), await self.sign_in(MANAGER)
