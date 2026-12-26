@@ -5,6 +5,8 @@
 --
 -- Append-only, read the same way as menu_portions: for a business date, a line's value is the most recently recorded
 -- row whose effective_from is on or before that date (NULL = from the start). 0 takes a line off.
+-- A row with no item is somebody saying "this is everything on it" (1) or taking that back (0). Until it is said, what
+-- is set up may leave something out (a bun), so its cost shows as so far and never as the whole cost.
 -- A button with only these lines also gets the "uses no tracked prep" marker in menu_portions, in the same save, so
 -- prep against sales reads exactly as before and an app version that doesn't know this table loses nothing.
 -- A planning reference: it never changes stock, food or accounting records.
@@ -19,8 +21,8 @@ CREATE TABLE prep_inventory.menu_item_portions (
  sold_kind text NOT NULL CHECK (sold_kind IN ('item','modifier')),
  sold_guid uuid NOT NULL,
  sold_name text NOT NULL CHECK (length(btrim(sold_name)) BETWEEN 1 AND 200),
- item_code text NOT NULL,
- base_unit text NOT NULL,
+ item_code text,
+ base_unit text,
  base_quantity numeric NOT NULL CHECK (base_quantity >= 0 AND base_quantity < 1000000
    AND base_quantity NOT IN ('NaN'::numeric,'Infinity'::numeric,'-Infinity'::numeric)),
  effective_from date,
@@ -29,9 +31,12 @@ CREATE TABLE prep_inventory.menu_item_portions (
  recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  request_key uuid NOT NULL,
  request_fingerprint text NOT NULL CHECK (request_fingerprint ~ '^[a-f0-9]{64}$'),
- UNIQUE (request_key, item_code),
- FOREIGN KEY (store_id,item_code,base_unit) REFERENCES purchasing.item_bases(store_id,item_code,base_unit)
+ FOREIGN KEY (store_id,item_code,base_unit) REFERENCES purchasing.item_bases(store_id,item_code,base_unit),
+ CHECK ((item_code IS NULL AND base_unit IS NULL AND base_quantity IN (0,1))
+     OR (item_code IS NOT NULL AND base_unit IS NOT NULL))
 );
+-- One row per line in each saved change; a retried change finds its rows by the key. No item has an empty code.
+CREATE UNIQUE INDEX menu_item_portions_request_line ON prep_inventory.menu_item_portions(request_key, coalesce(item_code,''));
 CREATE INDEX menu_item_portions_sold ON prep_inventory.menu_item_portions(store_id,sold_kind,sold_guid,recorded_at);
 
 CREATE OR REPLACE FUNCTION prep_inventory.refuse_menu_item_portion_change() RETURNS trigger LANGUAGE plpgsql
