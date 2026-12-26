@@ -40,6 +40,13 @@ class NewButtonModelTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(new_buttons.comparable([('modifier', n) for n in range(10)] + now[:10], set(now[:10])), 'add-ons are checked on their own')
         self.assertTrue(new_buttons.comparable(now[10:], set()), 'too few to judge by')
 
+    def test_only_a_complete_day_was_read_and_a_closed_day_is_one(self):
+        start, at = date(2026, 10, 1), lambda hour: datetime(2026, 10, 7, hour)
+        rows = [{'business_date': date(2026, 10, d), 'status': s} for d, s in ((1, 'complete'), (2, 'complete'), (3, 'needs review'), (5, 'complete'), (7, 'complete'))]
+        late = new_buttons.analytics.SALES_DUE_HOUR
+        self.assertEqual(new_buttons.not_read(rows, start, at(late)), [date(2026, 10, d) for d in (3, 4, 6)], 'today is never due')
+        self.assertEqual(new_buttons.not_read(rows, start, at(late - 1)), [date(2026, 10, d) for d in (3, 4)], "yesterday isn't due before the morning sync")
+
     async def test_it_is_off_with_analytics_and_only_for_those_who_see_it(self):
         def authorize(request, store, write, require=None):
             if request.headers['x-position'] not in positions.PERMISSIONS[require]: raise HTTPException(403, positions.DENIED[require])
@@ -70,6 +77,7 @@ class NewButtonDatabaseTests(menu.observations.PrepObservationTests):
             await c.executemany('INSERT INTO integrations.toast_modifier_sales VALUES($1,$2,$3,$4,$5,$6,$7,$8)', [
                 (here, date(2026, 10, 6), 'i5', 'm5', SIZE, 'Large', 40, 0)])
             await self.earlier(c, new_buttons.ENOUGH)
+            await self.lately(c)
         app = FastAPI()
         app.include_router(new_buttons.create_router(lambda: self.pool, lambda s: None, lambda *a, **k: 'usr_gm',
                                                      clock=lambda: datetime(2026, 10, 7, 14, tzinfo=timezone.utc)))
@@ -81,6 +89,12 @@ class NewButtonDatabaseTests(menu.observations.PrepObservationTests):
         await c.executemany("INSERT INTO integrations.toast_daily_sales VALUES('berts',$1,'complete')",
                             [(date(2026, 8, 1) + timedelta(days=n),) for n in range(days)])
 
+    async def lately(self, c, day=None, status=None):
+        """Every recent day in and complete, but for one day: another status, or no row at all."""
+        await c.execute("DELETE FROM integrations.toast_daily_sales WHERE business_date >= '2026-09-08'")
+        await c.executemany("INSERT INTO integrations.toast_daily_sales VALUES('berts',$1,$2)",
+                            [(d, status if d == day else 'complete') for d in (date(2026, 9, 8) + timedelta(days=n) for n in range(29)) if d != day or status])
+
     async def read(self, store='berts'):
         answer = await self.client.get(f'/api/pg/new-toast-buttons/{store}')
         self.assertEqual(answer.status_code, 200, answer.text)
@@ -90,7 +104,7 @@ class NewButtonDatabaseTests(menu.observations.PrepObservationTests):
 
     async def test_only_new_unmatched_buttons_show_and_matching_one_clears_it(self):
         first = await self.read()
-        self.assertEqual((first['available'], first['since'], first['days']), (True, '2026-09-08', 30))
+        self.assertEqual((first['available'], first['since'], first['days'], first['days_not_read']), (True, '2026-09-08', 30, []))
         # Most sold first; the size choice is a modifier. The burger is old, the voided item never really sold.
         self.assertEqual(self.names(first), [('modifier', 'Large'), ('item', 'Invented Tea'), ('item', 'Invented Plate'), ('modifier', 'Extra side'), ('item', 'Invented Special')])
         self.assertEqual((await menu.set_portion(self, menu.ITEM, ['1.5'], 'item', 'Invented Plate', None, 'OWN')).status_code, 200)
@@ -124,3 +138,34 @@ class NewButtonDatabaseTests(menu.observations.PrepObservationTests):
         self.assertEqual(await self.read(), {'available': False, 'reason': 'too_soon', 'store_id': 'berts'})
         async with self.pool.acquire() as c: await c.execute('DROP TABLE prep_inventory.menu_portions CASCADE')
         self.assertEqual((await self.read())['reason'], 'migration')
+
+    async def test_an_earlier_day_that_failed_or_needs_review_is_not_history(self):
+        for status in ('needs review', 'failed'):
+            async with self.pool.acquire() as c:
+                await self.earlier(c, new_buttons.ENOUGH)
+                await c.execute("UPDATE integrations.toast_daily_sales SET status=$1 WHERE business_date='2026-08-03'", status)
+            self.assertEqual((await self.read())['reason'], 'too_soon', status)
+
+    async def test_recent_days_not_read_are_named_and_never_read_as_none(self):
+        for status in (None, 'needs review', 'failed'):
+            async with self.pool.acquire() as c: await self.lately(c, date(2026, 10, 4), status)
+            answer = await self.read()
+            self.assertEqual((answer['available'], answer['days_not_read']), (True, ['2026-10-04']), status)
+            self.assertIn(('item', 'Invented Special'), self.names(answer), 'what was found is still new')
+        # The import stopped three weeks ago: the old button is all that sold since, and that isn't "no new buttons".
+        async with self.pool.acquire() as c:
+            await c.execute("DELETE FROM integrations.toast_daily_sales WHERE business_date > '2026-09-14'")
+            for table in ('toast_item_sales', 'toast_modifier_sales'): await c.execute(f"DELETE FROM integrations.{table} WHERE business_date > '2026-09-14'")
+            here = await c.fetchval("SELECT toast_restaurant_guid FROM integrations.toast_location_map WHERE store_id='berts'")
+            await c.execute("INSERT INTO integrations.toast_item_sales VALUES($1,'2026-09-10','i5',$2,'Invented Burger',9,90)", here, OLD)
+        answer = await self.read()
+        self.assertEqual((answer['buttons'], len(answer['days_not_read']), answer['days_not_read'][0]), ([], 22, '2026-09-15'))
+        async with self.pool.acquire() as c: await c.execute("UPDATE integrations.toast_daily_sales SET status='failed' WHERE business_date > '2026-09-07'")
+        answer = await self.read()
+        self.assertEqual((answer['available'], answer['reason'], len(answer['days_not_read'])), (False, 'behind', 29))
+
+    async def test_a_closed_day_is_a_day_read(self):
+        # Complete with nothing sold on it, which is how a closed day comes in: the list is whole.
+        async with self.pool.acquire() as c:
+            self.assertFalse(await c.fetchval("SELECT EXISTS(SELECT 1 FROM integrations.toast_item_sales WHERE business_date='2026-10-04')"))
+        self.assertEqual((await self.read())['days_not_read'], [])
