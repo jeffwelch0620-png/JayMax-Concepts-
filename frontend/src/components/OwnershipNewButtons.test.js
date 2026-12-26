@@ -30,3 +30,10 @@ test("new Toast buttons with no recipe show on that store's card, and a failed c
   expect(find("store-card-rudds").textContent).toContain("New Toast buttons1 with no recipe"); expect(find("store-card-berts").textContent).not.toContain("New Toast buttons");
   expect(find("store-card-papa_leonis").textContent).toContain("New Toast buttonsCouldn't read");
 });
+
+test("gaps in the sales are said beside the number, and a check that can't be made is said", async () => {
+  const says = { berts: { available: true, days_not_read: ["2026-12-20"], earlier_days_not_read: 5, buttons: [{ kind: "item", guid: "g", name: "Plate", quantity: "4" }] }, rudds: { available: true, days_not_read: ["2026-12-20", "2026-12-21"], buttons: [] }, papa_leonis: { available: false, reason: "too_soon" } };
+  api.newToastButtons.mockImplementation(rid => Promise.resolve({ store_id: pg(rid), ...says[rid] }));
+  await render();
+  for (const [id, text] of [["berts", "1 with no recipe, maybe more, may not all be new"], ["rudds", "Can't be sure, 2 days of sales missing"], ["papa_leonis", "Can't check, sales history missing"]]) expect(find(`store-card-${id}`).textContent).toContain(`New Toast buttons${text}`);
+});

@@ -34,22 +34,24 @@ function cantTell(data, unread) {
       : data.reason === "history" ? "Too much of the Toast sales history is missing to tell which buttons are new."
         : "There isn't enough earlier sales history here yet to tell which buttons are new.";
 }
+export const olderText = n => `Sales for ${n} of the 70 days before aren't in, so one could be older.`;
 export const howMany = n => `${n} new Toast ${n === 1 ? "button has" : "buttons have"} no recipe`;
 
 // The store card on the Ownership dashboard: one line, only when there is something to say.
 export function useNewButtonsText(rid, round) {
-  const { failed, cant, unread, buttons } = useNewButtons(rid, round, !!api.analyticsEnabled);
-  return failed ? "Couldn't read" : cant ? "Can't check, sales history missing" : buttons?.length ? `${buttons.length} with no recipe${unread ? ", maybe more" : ""}` : unread ? `Can't be sure, ${unread} ${unread === 1 ? "day" : "days"} of sales missing` : null;
+  const { failed, cant, unread, older, buttons } = useNewButtons(rid, round, !!api.analyticsEnabled);
+  return failed ? "Couldn't read" : cant ? "Can't check, sales history missing" : buttons?.length ? `${buttons.length} with no recipe${unread ? ", maybe more" : ""}${older ? ", may not all be new" : ""}` : unread ? `Can't be sure, ${unread} ${unread === 1 ? "day" : "days"} of sales missing` : null;
 }
 
 // The store's own dashboard: which ones, most sold first.
 export function NewToastButtons({ rid, user, round, className }) {
-  const on = !!api.analyticsEnabled && canSeeAnalytics(user), { failed, cant, unread, buttons } = useNewButtons(rid, round, on);
+  const on = !!api.analyticsEnabled && canSeeAnalytics(user), { failed, cant, unread, older, buttons } = useNewButtons(rid, round, on);
   if (!on || (!failed && !cant && !unread && !buttons?.length)) return null;
   return <section className={className} aria-label="New Toast buttons"><h2 className="font-display text-2xl font-bold text-jm-ink-strong mb-2">New Toast buttons</h2>
     {failed ? <p role="alert" className="text-base text-jm-warn">Couldn't check for new Toast buttons. Refresh to try again.</p> : cant ? <p className="text-base text-jm-warn">{cant}</p> : <>
       {!!unread && <p className="text-base text-jm-warn">{unreadText(unread)}</p>}
       {!!buttons?.length && <><p className="text-base text-jm-warn font-semibold">{howMany(buttons.length)}.</p>
+      {older > 0 && <p className="text-base text-jm-warn">{olderText(older)}</p>}
       <p className="text-base text-jm-ink-2">Food use reads too low until each one says what it uses. An owner or the Ops Lead sets that in Reports, Sales and prep, under Menu portions.</p>
       <ul className="mt-2">{buttons.slice(0, 8).map(b => <li key={`${b.kind}:${b.guid}`} className="border-t border-jm-line py-2 flex justify-between gap-3 text-base"><span><b className="text-jm-ink-strong">{b.name}</b>{b.kind === "modifier" ? " (add-on)" : ""}</span><span className="whitespace-nowrap">{times(b.quantity)} sold</span></li>)}</ul>
       {buttons.length > 8 && <p className="text-base text-jm-ink-2">and {buttons.length - 8} more</p>}</>}</>}</section>;
