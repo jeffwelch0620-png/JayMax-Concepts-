@@ -477,6 +477,19 @@ DATABASE_CASES += tuple(('food_cost','FoodCostDatabaseTests',name) for name in (
  'test_a_received_transfer_moves_cost_and_the_sales_can_be_missing',
  'test_one_weeks_lines_by_name_and_its_invoices'))
 
+# Manager workflow cases defined by this module (not inherited historical suites).
+# Historical cases keep their original test bodies and separately tracked fixture coverage.
+DATABASE_CASES += (
+ ('runtime_manager_workflows','ManagerMenuTests','test_manager_runtime_menu_definition_delete_preserves_accounting'),
+ ('runtime_manager_workflows','ManagerMenuTests','test_manager_runtime_menu_seven_retained_reference_types'),
+ ('runtime_manager_workflows','ManagerMenuTests','test_manager_runtime_menu_dependency_changes_and_atomic_rollback'),
+ ('runtime_manager_workflows','ManagerMenuTests','test_manager_runtime_menu_parallel_edits_and_role_store_boundaries'),
+ ('runtime_manager_workflows','ManagerMenuTests','test_manager_runtime_menu_late_delete_failure_rolls_back_prior_upsert'),
+ ('runtime_manager_workflows','ManagerCatalogTests','test_manager_runtime_catalog_store_price_provenance_and_retirement'),
+ ('runtime_manager_workflows','ManagerRosterTests','test_manager_runtime_roster_assignment_delete_race_cannot_orphan'),
+ ('runtime_manager_workflows','ManagerRosterTests','test_manager_runtime_roster_lifecycle_history_and_boundaries'),
+)
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('profile',choices=('offline','database'))
