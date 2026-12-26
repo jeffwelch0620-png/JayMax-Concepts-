@@ -242,6 +242,12 @@ async def for_report(toast, start, end, modifiers):
     return await _ask(REPORT, toast, start, end, days_from=start - (end - start) - timedelta(days=1), modifiers=modifiers)
 
 
+async def for_days(toast, start, end):
+    """One store's daily totals only."""
+    if not linked() or toast is None: return None
+    return await _ask(('days',), toast, start, end, days_from=start)
+
+
 async def for_menu(toast, start, end):
     if not linked() or toast is None: return None
     return await _ask(('sold',), toast, start, end)

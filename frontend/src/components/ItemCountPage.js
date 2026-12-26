@@ -54,7 +54,7 @@ export function ItemCountPage({ rid, drafts }) {
   const started = scope && typedFor("new").read(), versions = new Set(counts.map(c => c.scope_id)).size > 1, waiting = closed.filter(p => p.period_status === "reopened").length;
   return <div className="space-y-4" data-testid="item-count-page">{head}
     {said && <p role="status" className="rounded-xl bg-jm-ok-soft text-jm-ok font-semibold p-3 text-base">{said}</p>}{error && <p role="alert" className={bad}>{error}</p>}
-    {waiting > 0 && <p role="alert" className={note}>{waiting === 1 ? "A food cost period was" : `${waiting} food cost periods were`} reopened and {waiting === 1 ? "needs" : "need"} to be closed again. An owner does that under Reports, Food cost.</p>}
+    {waiting > 0 && <p role="alert" className={note}>{waiting === 1 ? "A food cost period was" : `${waiting} food cost periods were`} reopened and {waiting === 1 ? "needs" : "need"} to be closed again. An owner does that under Reports, Food cost from counts.</p>}
     {!scope ? <p className={note}>Pick what gets counted first, under Set up the count.</p> : <section className={card + " p-5 space-y-3"} aria-label="Count now"><h2 className={h2}>{started ? "You have a count started" : "Count now"}</h2>
       <p className="text-base">{started && started.date !== todayISO() ? `Started for ${started.date ? dayText(started.date) : "a day not picked yet"}. ` : ""}{scope.items.length} items{list ? `, on the older list from version ${scope.header.revision}` : ""}. Leave out anything prepped: the nightly count has that.</p>
       <button type="button" className={go} disabled={busy} onClick={() => { setSaid(null); setCounting({ scope, layout: setup.layout, recount: null }); }}>{started ? "Keep counting" : "Start the count"}</button></section>}
