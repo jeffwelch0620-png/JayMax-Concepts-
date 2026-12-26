@@ -20,9 +20,11 @@ const answer = more => ({ store_id: "rudds", day: TODAY, today: TODAY, can_save:
   missing: { par: [], plan: [], batches: [], trays: ["small_per_tray", "large_per_tray"] }, week: DAYS.map(day => day === "2026-05-19" ? { day, open: false, sizes: {} } : { day, open: true, sizes: { small: need(10, 20), large: need(20, 30, day === TODAY) } }),
   plan: { count_first: [], too_old_now: zero, days: [planDay(TODAY, MIX), planDay("2026-05-14", { ...MIX, for: "2026-05-16", next: "2026-05-15" }), planDay("2026-05-15", null)] }, lot_days: ["2026-05-11", "2026-05-10"],
   counted: [{ name: '16" Invented Pizza', small: 0, large: 1, sold: 80 }], left_out: [{ name: "Invented bread", why: "unknown", sold: 7 }, { name: "Gluten free invention", why: "gluten_free", sold: 3 }],
-  sales: { from: "2026-03-04", through: "2026-05-12", latest: "2026-05-12", open_days: 60, not_in: [], review: [], no_size: [] }, ...more });
+  sales: { from: "2026-03-04", through: "2026-05-12", latest: "2026-05-12", open_days: 60, not_in: [], review: [], no_size: [], both_ways: [], quiet: [] }, ...more });
 const bare = () => answer({ settings: { revision: 0, values: EMPTY, actor: null, recorded_at: null }, plan: null, missing: { par: ["closed_weekdays", "buffer_percent"], plan: ["closed_weekdays", "buffer_percent", "ahead_percent", "min_rest_hours", "best_until_hours", "toss_hours"], batches: ["small_oz", "large_oz", "batch_oz"], trays: ["small_per_tray", "large_per_tray"] },
   week: DAYS.map(day => ({ day, open: true, sizes: { small: { expected: 10, typed: false, same: same(10) }, large: { expected: 20, typed: false, same: same(20) } } })) });
+// What the server sends when Toast can't be read: what was saved, and no number.
+const down = more => { const { settings, count, can_save, lot_days } = answer(); return { store_id: "rudds", day: TODAY, today: TODAY, available: false, reason: "link", can_save, settings, count, lot_days, ...more }; };
 let p; beforeEach(() => { jest.resetAllMocks(); api.dough.mockResolvedValue(answer()); p = page(); }); afterEach(() => p.close());
 const show = (rid = "rudds") => p.show(<DoughPage rid={rid} />);
 
@@ -79,7 +81,7 @@ test("a server without the tables shows the numbers and saves nothing", async ()
 });
 test("Bert's says it is on hold, and sales that can't be read say why", async () => {
   api.dough.mockResolvedValue({ store_id: "berts", available: false, reason: "on_hold" }); await show("berts"); expect(p.text()).toContain("on hold while Rudd's and Papa's go first"); expect(p.all("provisional")).toHaveLength(0); await p.close();
-  p = page(); api.dough.mockResolvedValue({ store_id: "papa", available: false, reason: "link", day: TODAY, today: TODAY }); await show("papa_leonis"); expect(p.text()).toContain("Couldn't read Toast sales just now.");
+  p = page(); api.dough.mockResolvedValue(down({ store_id: "papa" })); await show("papa_leonis"); expect(p.text()).toContain("Couldn't read Toast sales just now.");
 });
 test("an answer for another store or an unfinished one is an error, and Try again reads it again", async () => {
   api.dough.mockResolvedValueOnce(answer({ store_id: "papa" })); await show(); expect(p.text()).toContain("Couldn't read the dough numbers"); expect(p.all("mix-today")).toHaveLength(0); await p.press("Try again"); expect(p.all("mix-today")).toHaveLength(1);
@@ -95,7 +97,7 @@ test("days Toast hasn't sent, dough past its time and a short day are all said o
 });
 test("what was typed stays through a refresh that can't reach Toast and while another page is open", async () => {
   const drafts = new Map(), open = () => p.show(<DoughPage rid="rudds" drafts={drafts} />); await open(); await p.press("Settings for this storeShow. Last saved May 12"); await p.type("Toss after", "120"); await p.type("Small mixed Mon, May 11", "12");
-  api.dough.mockResolvedValueOnce({ store_id: "rudds", available: false, reason: "link", day: TODAY, today: TODAY }); await p.press("Refresh");
+  api.dough.mockResolvedValueOnce(down()); await p.press("Refresh");
   expect(p.text()).toContain("Couldn't read Toast sales just now."); expect(p.text()).toContain("The numbers below are for Wednesday, May 13, from the last time it could be read"); expect(p.field("Toss after").value).toBe("120"); expect(p.field("Small mixed Mon, May 11").value).toBe("12");
   await p.show(<div />); await open(); expect(p.field("Toss after").value).toBe("120"); expect(p.field("Small mixed Mon, May 11").value).toBe("12");
   await p.press("Undo my changes"); expect(p.field("Toss after").value).toBe("100"); await p.show(<div />); await open(); expect(p.box.querySelector('[aria-label="Toss after"]')).toBeNull();
@@ -115,7 +117,7 @@ test("a count someone else saved first is refused, keeps what was typed, and can
 });
 test("a save that lands while Toast can't be read still shows as saved", async () => {
   await show(); await p.press("Settings for this storeShow. Last saved May 12"); await p.type("Toss after", "120"); api.saveDoughSettings.mockResolvedValue({ store_id: "rudds", revision: 2, replayed: false });
-  api.dough.mockResolvedValue({ store_id: "rudds", available: false, reason: "link", day: TODAY, today: TODAY, can_save: true, settings: { revision: 2, values: { ...SET, toss_hours: 120 }, actor: "usr_owner", recorded_at: null }, count: answer().count });
+  api.dough.mockResolvedValue(down({ settings: { revision: 2, values: { ...SET, toss_hours: 120 }, actor: "usr_owner", recorded_at: null } }));
   await p.press("Save the settings"); expect(p.field("Toss after").value).toBe("120"); expect(p.button("Save the settings").disabled).toBe(true); expect(p.text()).toContain("so they leave out anything saved since"); expect(p.text()).not.toContain("Nobody has counted this morning"); expect(p.all("mix-large")).toHaveLength(1);
 });
 test("a closed store still says what is wrong with the dough it has, and a weekday pressed twice is unset again", async () => {
@@ -126,4 +128,17 @@ test("a closed store still says what is wrong with the dough it has, and a weekd
 test("with no count, a holiday or big order near today asks for one before anything is mixed", async () => {
   api.dough.mockResolvedValue(answer({ plan: { ...answer().plan, count_first: ["2026-05-15"] } })); await show();
   expect(p.all("mix-today")[0].textContent).toContain("Friday, May 15 has its own number or is closed. Dough already mixed with that in mind isn't in these numbers, so count the dough before you mix.");
+});
+test("a page first opened while Toast can't be read still takes a count and settings, and shows no dough numbers", async () => {
+  api.dough.mockResolvedValue(down()); await show(); expect(p.text()).toContain("Couldn't read Toast sales just now."); expect(p.text()).toContain("You can still count the dough and change the settings.");
+  expect(p.all("mix-today")).toHaveLength(0); expect(p.all("week-ahead")).toHaveLength(0); expect(p.text()).not.toContain("What to mix"); expect(p.text()).not.toContain("What was counted");
+  for (const l of ["Small mixed Mon, May 11", "Large mixed Mon, May 11", "Small mixed Sun, May 10", "Large mixed Sun, May 10"]) await p.type(l, "3");
+  api.saveDoughCount.mockResolvedValue({ store_id: "rudds", revision: 1, replayed: false }); await p.press("Save the count"); expect(api.saveDoughCount.mock.calls[0][1]).toMatchObject({ expected_revision: 0, day: TODAY });
+  await p.press("Settings for this storeShow. Last saved May 12"); await p.type("Toss after", "90"); api.saveDoughSettings.mockResolvedValue({ store_id: "rudds", revision: 2, replayed: false });
+  api.dough.mockResolvedValue(answer()); await p.press("Save the settings"); expect(api.saveDoughSettings.mock.calls[0][1].settings.toss_hours).toBe(90); expect(p.all("mix-large")).toHaveLength(1);
+});
+test("quiet days left out of the averages and pizzas that may be counted twice are named", async () => {
+  api.dough.mockResolvedValue(answer({ sales: { ...answer().sales, quiet: ["2026-04-30"], both_ways: [{ day: "2026-05-08", pizzas: 2 }] } })); await show();
+  expect(p.text()).toContain("Few or no orders came in on Thu, Apr 30, so those days are left out of the averages."); expect(p.text()).toContain("with a size picked on Fri, May 8 (2). If any of those were one pizza, it's counted twice.");
+  expect(p.all("mix-math")[0].textContent).toContain("Friday is sized here with the 10% buffer, because dough can still be added the day before. Thursday gets the full 40%.");
 });

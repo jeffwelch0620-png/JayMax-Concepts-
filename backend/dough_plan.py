@@ -57,6 +57,8 @@ SIZE_OPTIONS = {'12"': Uses(1, 0), '16"': Uses(0, 1), '18"': Uses(0, 1)}
 PIZZA_PRICE = 8
 # A pizza with no size in its name: its size option is what counts it.
 NO_SIZE = re.compile(r'^(?!\d+\s*("|in)).*pizza(?!.*\b(rolls?|slices?|sauce|fries|dip|bites?|kit)\b)', re.I)
+# An item already sized by its name. One of these with a size picked on it too would be counted twice.
+SIZED = re.compile(r'^(12|16|18)\s*("|in)', re.I)
 # Names worth a second look when no rule counts them.
 LOOKS_LIKE_DOUGH = re.compile(r'pizza|dough|crust|bread|calzone|stromboli|\bmegas?\b|\brolls?\b|\bfeast\b|cinnamon sticks?|^(12|16|18|28)\s*("|in)', re.I)
 
@@ -78,7 +80,7 @@ def size_options(sold):
 
 def count_balls(store, rows, first):
     """Balls used each day, and, from first on, what was counted and what looks like dough but wasn't."""
-    by_day, counted, left_out, unsized, sized = {}, {}, {}, {}, {}
+    by_day, counted, left_out, unsized, sized, named = {}, {}, {}, {}, {}, {}
     for r in rows:
         quantity, name, day = Fraction(r['quantity'] or 0), ' '.join((r['name'] or '').split()), r['business_date']
         balls = uses(store, r['kind'], name, r['quantity'], r['amount'])
@@ -86,6 +88,7 @@ def count_balls(store, rows, first):
             mine = by_day.setdefault(day, dict.fromkeys(SIZES, Fraction(0)))
             for size, each in zip(SIZES, balls): mine[size] += quantity * each
             if r['kind'] == 'modifier': sized[day] = sized.get(day, 0) + quantity
+            elif SIZED.search(name): named[day] = named.get(day, 0) + quantity
         why = None if balls or r['kind'] != 'item' else 'gluten_free' if NO_DOUGH.search(name) else 'size_option' if NO_SIZE.search(name) else 'unknown' if LOOKS_LIKE_DOUGH.search(name) else None
         if why == 'size_option': unsized[day] = unsized.get(day, 0) + quantity
         if day < first or not quantity: continue
@@ -96,7 +99,11 @@ def count_balls(store, rows, first):
             row = left_out.setdefault(name, {'name': name, 'why': why, 'sold': Fraction(0)}); row['sold'] += quantity
     order = lambda rows: sorted(rows.values(), key=lambda r: (-r['sold'], r['name']))
     # More pizzas with no size in their name than sizes picked: the menu changed and balls are being missed.
-    return {'days': by_day, 'counted': order(counted), 'left_out': order(left_out), 'no_size': sorted(d for d, n in unsized.items() if d >= first and n > sized.get(d, 0))}
+    # Toast gives a day's picked sizes without the item they were on, so a day that sold pizzas both ways can't be proved
+    # not to count one twice. pizzas: the most there could be.
+    both = [{'day': d, 'pizzas': min(n, sized[d])} for d, n in sorted(named.items()) if d >= first and n > 0 and sized.get(d, 0) > 0]
+    return {'days': by_day, 'counted': order(counted), 'left_out': order(left_out), 'both_ways': both,
+            'no_size': sorted(d for d, n in unsized.items() if d >= first and n > sized.get(d, 0))}
 
 
 def missing(settings, names): return [n for n in names if settings.get(n) is None]

@@ -35,12 +35,16 @@ CREATE TABLE prep_inventory.dough_counts (
  UNIQUE (store_id, count_date, revision)
 );
 
+-- Written out, not made in a loop, so deployment_readiness.py can check each one is there.
+CREATE TRIGGER immutable_fact BEFORE UPDATE OR DELETE ON prep_inventory.dough_settings FOR EACH ROW EXECUTE FUNCTION purchasing.reject_fact_change();
+CREATE TRIGGER immutable_fact BEFORE UPDATE OR DELETE ON prep_inventory.dough_counts FOR EACH ROW EXECUTE FUNCTION purchasing.reject_fact_change();
+CREATE TRIGGER no_truncate BEFORE TRUNCATE ON prep_inventory.dough_settings FOR EACH STATEMENT EXECUTE FUNCTION purchasing.reject_fact_change();
+CREATE TRIGGER no_truncate BEFORE TRUNCATE ON prep_inventory.dough_counts FOR EACH STATEMENT EXECUTE FUNCTION purchasing.reject_fact_change();
+
 DO $tables$
 DECLARE t text; client_role text;
 BEGIN
  FOREACH t IN ARRAY ARRAY['dough_settings', 'dough_counts'] LOOP
-  EXECUTE format('CREATE TRIGGER immutable_fact BEFORE UPDATE OR DELETE ON prep_inventory.%I FOR EACH ROW EXECUTE FUNCTION purchasing.reject_fact_change()', t);
-  EXECUTE format('CREATE TRIGGER no_truncate BEFORE TRUNCATE ON prep_inventory.%I FOR EACH STATEMENT EXECUTE FUNCTION purchasing.reject_fact_change()', t);
   EXECUTE format('ALTER TABLE prep_inventory.%I ENABLE ROW LEVEL SECURITY', t);
   EXECUTE format('REVOKE ALL ON prep_inventory.%I FROM PUBLIC', t);
   FOR client_role IN SELECT rolname FROM pg_catalog.pg_roles WHERE rolname IN ('anon', 'authenticated', 'service_role') LOOP

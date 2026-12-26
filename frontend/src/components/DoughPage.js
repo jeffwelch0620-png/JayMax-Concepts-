@@ -32,7 +32,7 @@ function useKept(drafts, key, empty) {
   return [value, next => { if (drafts) { if (next === empty) drafts.delete(key); else drafts.set(key, next); } setValue(next); }];
 }
 
-const whole = (d, rid) => d?.store_id === canonicalStoreId(rid) && (d.available === false || (Array.isArray(d.week) && d.missing && d.sales && d.settings?.values && d.count));
+const whole = (d, rid) => d?.store_id === canonicalStoreId(rid) && (d.reason === "on_hold" || (d.settings?.values && d.count && Array.isArray(d.lot_days) && (d.available === false || (Array.isArray(d.week) && d.missing && d.sales))));
 const Alert = ({ text }) => text ? <p role="alert" className={bad}>{text}</p> : null;
 
 // One size's sum, the way a person would do it by hand. Balls are whole, so a part of one rounds up.
@@ -66,7 +66,8 @@ function MixToday({ d, onSettings }) {
     <p className="text-base text-jm-ink">{row.batches != null ? `About ${row.batches} batches by weight.` : `Batches need: ${names(d.missing.batches)}.`} {trays.length ? `Trays: ${and(trays)}.` : ""}{d.missing.trays.length ? ` Trays need: ${names(d.missing.trays)}.` : ""}</p>
     <p className={soft}>{basis}</p>
     <DoughNow row={row} plan={d.plan} />
-    <div data-testid="mix-math"><h3 className={strong}>The math</h3>{SIZES.map(s => <div key={s} className="border-t border-jm-line mt-2 pt-2"><b className="text-base text-jm-ink-strong">{NAME[s]}: {row.on_hand[s]} on hand this morning, about {row.expected[s]} sell today</b>
+    <div data-testid="mix-math"><h3 className={strong}>The math</h3>
+      {mix.for !== mix.next && d.settings.values.ahead_percent != null && <p className={soft}>{weekday(mix.for)} is sized here with the {Number(d.settings.values.ahead_percent)}% buffer, because dough can still be added the day before. {weekday(mix.next)} gets the full {Number(d.settings.values.buffer_percent)}%.</p>}{SIZES.map(s => <div key={s} className="border-t border-jm-line mt-2 pt-2"><b className="text-base text-jm-ink-strong">{NAME[s]}: {row.on_hand[s]} on hand this morning, about {row.expected[s]} sell today</b>
       {sums(s, mix.sizes[s]).map(x => <p key={x.key} className={`text-base ${x.decided ? "text-jm-ink-strong font-semibold" : "text-jm-ink-2"}`}>{x.text} <span className="whitespace-nowrap">{x.math}</span>{x.decided && mix.sizes[s].checks.length > 1 ? " (this one decides)" : ""}</p>)}</div>)}</div>
   </section>;
 }
@@ -166,20 +167,26 @@ export function DoughPage({ rid, drafts }) {
   const [data, setData] = useState(null), [error, setError] = useState(""), [day, setDay] = useState(null), [epoch, setEpoch] = useState(0), [open, setOpen] = useState(() => !!drafts?.get(`dough-settings:${rid}`)), reads = useRef(0), settings = useRef(null);
   useEffect(() => {
     const mine = ++reads.current; setError("");
-    Promise.resolve().then(() => api.dough(rid, day)).then(d => { if (!whole(d, rid)) throw new Error("The answer wasn't complete."); if (mine !== reads.current) return; const why = !d.available && noSalesReason(d); if (why) setError(why); setData(old => !why || !old?.available ? d : { ...old, stale: true, ...(d.day === old.day && d.settings && d.count ? { settings: d.settings, count: d.count, can_save: d.can_save } : {}) });   // what was saved still shows; only the numbers are older
+    Promise.resolve().then(() => api.dough(rid, day)).then(d => { if (!whole(d, rid)) throw new Error("The answer wasn't complete."); if (mine !== reads.current) return; const why = !d.available && noSalesReason(d); if (why) setError(why); setData(old => !why || !old?.available ? d : { ...old, stale: true, ...(d.day === old.day ? { settings: d.settings, count: d.count, can_save: d.can_save } : {}) });   // what was saved still shows; only the numbers are older
        }).catch(e => { if (mine === reads.current) setError(`Couldn't read the dough numbers: ${errorText(e)}.`.replace(/\.\.$/, ".")); });
     return () => { reads.current += 1; };
   }, [rid, day, epoch]);
   const again = () => setEpoch(n => n + 1), d = data?.available ? data : null, s = d?.sales;
+  const forms = data?.reason !== "on_hold";   // without sales the dough can still be counted and the settings changed
   const back = n => { const x = new Date(`${data.today}T12:00:00Z`); x.setUTCDate(x.getUTCDate() - n); return x.toISOString().slice(0, 10); };
   return <div className="space-y-4" data-testid="dough-page">
     <div className="flex flex-wrap justify-between items-end gap-3"><div><h1 className={h1}>Dough Bot</h1><p className={soft}>Dough balls needed, and what to mix for which day, from Toast sales.</p></div>
       <div className="flex flex-wrap items-end gap-3">{data?.today && <label className="text-base font-semibold text-jm-ink-strong">Day<input type="date" aria-label="Day to show" className={field} value={day || data.today} min={back(28)} max={data.today} onChange={e => { if (e.target.value) setDay(e.target.value === data.today ? null : e.target.value); }} /></label>}<button type="button" className={alt} onClick={again}>Refresh</button></div></div>
     {!(data && !data.available && data.reason === "on_hold") && <p className={warn} data-testid="provisional">Provisional. These numbers aren't approved yet. Nothing here changes a par, a prep list or stock.</p>}
     {error && <div role="alert" className={`${bad} flex flex-wrap justify-between items-center gap-3`}><span>{error}{d ? ` The numbers below are for ${dayText(d.day)}, from the last time it could be read, so they leave out anything saved since.` : ""}</span><button type="button" className={alt} onClick={again}>Try again</button></div>}
-    {!data ? !error && <p role="status" className="text-base">Loading…</p> : !d ? !error && <p role="status" className="text-lg text-jm-ink">{data.reason === "on_hold" ? "Dough at this store is on hold while Rudd's and Papa's go first." : "Toast sales aren't set up for this store yet."}</p> : <>
+    {!data ? !error && <p role="status" className="text-base">Loading…</p> : !d && !forms ? <p role="status" className="text-lg text-jm-ink">Dough at this store is on hold while Rudd's and Papa's go first.</p> : !d ? <>
+      <p role="status" className={`${card} p-5 text-lg text-jm-ink`}>{error ? "" : "Toast sales aren't set up for this store yet. "}No dough numbers can be worked out without sales. You can still count the dough and change the settings.</p>
+      <Count key={`${rid}:${data.day}`} d={data} rid={rid} drafts={drafts} onSaved={again} />
+      <Settings key={rid} d={data} rid={rid} drafts={drafts} onSaved={again} open={open} setOpen={setOpen} /></> : <>
       {!!s.not_in.length && <p className={warn}>No Toast sales are in for {and(s.not_in.map(short))}. The averages use the days that are in.</p>}
       {!!s.no_size.length && <p className={warn}>More pizzas sold than sizes picked on {and(s.no_size.map(short))}, so some balls are missed. The Toast menu may have changed.</p>}
+      {!!s.both_ways.length && <p className={warn}>Pizzas sold both with a size in the name and with a size picked on {and(s.both_ways.map(x => `${short(x.day)} (${x.pizzas})`))}. If any of those were one pizza, it's counted twice.</p>}
+      {!!s.quiet.length && <p className={warn}>Few or no orders came in on {and(s.quiet.map(short))}, so those days are left out of the averages. If the store was closed, add the day as closed under Days that are different. If it was open and just slow, add it there without Closed, and its sales count.</p>}
       {!!s.review.length && <p className={soft}>Toast marked {and(s.review.map(short))} for a check. {s.review.length === 1 ? "Its" : "Their"} sales still count.</p>}
       <MixToday d={d} onSettings={() => { setOpen(true); settings.current?.scrollIntoView?.({ behavior: "smooth" }); }} />
       <Count key={`${rid}:${d.day}`} d={d} rid={rid} drafts={drafts} onSaved={again} />

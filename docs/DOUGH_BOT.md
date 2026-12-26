@@ -58,7 +58,11 @@ This repository is public: keep real weights, buffers, pars and sales out of it.
    `prep_inventory.dough_counts`, puts nothing in them and touches no other table. Before it is applied the page still
    shows what sales say and saves nothing. To undo it: `DROP TABLE prep_inventory.dough_counts, prep_inventory.dough_settings;`
 2. Set `DOUGH_BOT_ENABLED=true` on the API and `REACT_APP_DOUGH_BOT=true` on the site, which has to be rebuilt.
+   `backend/deployment_readiness.py` holds when only one is on, or when it is on without its two tables. It never
+   applies the migration.
 3. Open **Prep > Dough Bot** as an owner and type the store's settings.
+
+While Toast sales can't be read the page shows no dough numbers, and the count and settings can still be saved.
 
 Sales come through the read-only door in [TOAST_SALES_DOOR.md](TOAST_SALES_DOOR.md) when a server is linked to it, and
 otherwise from its own tables. Nothing new is needed for either. To switch it off, set both back to `false`.
@@ -68,5 +72,10 @@ otherwise from its own tables. Nothing new is needed for either. To switch it of
 - Items typed in by hand on the register reach the app without an ID, so their dough isn't counted and the page can't
   list them.
 - Catering orders and anything else that looks like dough but has no rule aren't counted. The page lists those names.
+- Toast gives a day's picked sizes without the item each was picked on. On a day that sold pizzas both with a size in the
+  name and with a size picked, the page names the day and the most that could be counted twice.
+- A usually open day with 10 orders or fewer is left out of the averages and named on the page. List it under *Days that
+  are different*: as closed if it was, or without *Closed* if the store was open and slow, and then its sales count.
+- Dough age goes by the calendar day it was mixed, not the hour. It is a planning number, not a food safety release.
 - Dough that is tossed, dropped or given away isn't in sales. The buffer covers it.
 - Numbers move a little each day as new sales come in.

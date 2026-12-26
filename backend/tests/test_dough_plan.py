@@ -59,6 +59,16 @@ class DoughPlanTests(unittest.TestCase):
         found = {r['name']: r['why'] for r in dough.count_balls('rudds', rows, day)['left_out']}
         self.assertEqual(found, {'Invented Pizza': 'size_option', 'Side of Pizza Sauce': 'unknown', 'Pizza Slice': 'unknown', 'Pizza Fries': 'unknown', '14" Pizza': 'unknown'})
 
+    def test_a_size_picked_on_a_pizza_already_sized_by_name_is_told_not_hidden(self):
+        sale = lambda day, kind, name, quantity, amount=0: {'business_date': day, 'kind': kind, 'guid': name, 'name': name, 'quantity': D(quantity), 'amount': D(amount)}
+        one, two, three = date(2026, 3, 6), date(2026, 3, 7), date(2026, 3, 8)
+        r = dough.count_balls('rudds', [
+            sale(one, 'item', '16" Cheese Pizza', 1), sale(one, 'modifier', '16"', 1, 18),                                    # perhaps one pizza, perhaps two
+            sale(two, 'item', '16" Cheese Pizza', 4), sale(two, 'modifier', '16"', 4, 6),                                    # sizes at a topping's price
+            sale(three, 'item', 'Invented Supreme', 2, 36), sale(three, 'modifier', '16"', 2, 36), sale(three, 'item', '28" Mega Pie', 1)], one)
+        self.assertEqual(r['days'][one], {'small': 0, 'large': 2}, 'both are counted')
+        self.assertEqual(r['both_ways'], [{'day': one, 'pizzas': 1}], 'and the day is named, with the most that could be counted twice')
+
     def test_a_par_is_the_average_plus_the_buffer_up_to_the_busiest_day(self):
         s = store()
         friday = s.level(DAY[FRI], 'large', 40)

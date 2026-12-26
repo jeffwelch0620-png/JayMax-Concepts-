@@ -417,6 +417,7 @@ DATABASE_CASES += tuple(('dough','DoughDatabaseTests',name) for name in (
  'test_the_page_reads_the_same_through_the_door',
  'test_a_repeat_saves_once_and_a_stale_page_is_refused',
  'test_the_database_keeps_every_revision_and_opens_to_nobody_else'))
+DATABASE_CASES += (('deployment_readiness','DeploymentReadinessTests','test_readiness_requires_dough_bots_tables_only_once_it_is_switched_on'),)
 # Nightly staging prep export (2026-12-21).
 OFFLINE_CLASSES += ['staging_prep_export::ExportGuardTests']
 DATABASE_CASES += tuple(('staging_prep_export','StagingPrepExportDatabaseTests',name) for name in (

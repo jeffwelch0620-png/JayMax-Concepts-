@@ -68,6 +68,10 @@ FEATURES={
  'STAFF_PREP_TASKS':('STAFF_PREP_TASKS',('PREP_EXECUTION',)),
  'STAFF_PREP_PRODUCTION':('STAFF_PREP_PRODUCTION',('STAFF_PREP_TASKS',))}
 
+# A feature outside the native installers: its own switch pair and its own tables, checked beside them and never installed
+# by them. Switched on without its tables is held; switched off, what is missing is only reported.
+EXTENSIONS={'DOUGH_BOT':('DOUGH_BOT','20261226_dough_bot.sql')}
+
 def configuration(backend,frontend):
     problems=[];values={};pairs=[]
     def boolean(data,key,default=None):
@@ -93,22 +97,32 @@ def configuration(backend,frontend):
     # M6 analytics is a read only: off in one place and on in the other just shows a tab that answers 503.
     insight=boolean(backend,'ANALYTICS_ENABLED','false');insight_view=boolean(frontend,'REACT_APP_ANALYTICS','false')
     if insight!=insight_view:problems.append({'key':'ANALYTICS','reason':'Backend and built frontend feature flags differ'})
+    extensions=[]
+    for name,(browser,file) in EXTENSIONS.items():
+        on=boolean(backend,name+'_ENABLED','false');view=boolean(frontend,'REACT_APP_'+browser,'false')
+        extensions.append({'feature':name,'backend':on,'frontend':view,'migration':file})
+        if on!=view:problems.append({'key':name,'reason':'Backend and built frontend feature flags differ'})
+        if on and not pg:problems.append({'key':name,'reason':'Requires PostgreSQL'})
     # Open manager sessions follow login changes (server.ACCOUNT_RECHECK); only the test harness turns that off.
     if str(backend.get('ACCOUNT_RECHECK','true')).lower() in ('0','false','no'):
         problems.append({'key':'ACCOUNT_RECHECK','reason':'Open sessions must follow store, position and login changes'})
     return {'status':'held' if problems else 'passed','problems':problems,'features':pairs,
-        'staffPersonalLogin':{'backend':login,'frontend':login_view},'analytics':{'backend':insight,'frontend':insight_view},
+        'staffPersonalLogin':{'backend':login,'frontend':login_view},'analytics':{'backend':insight,'frontend':insight_view},'extensions':extensions,
         'allNativeFeaturesHeld':not any(values.values()),'secretValuesIncluded':False}
 
-def migration_plan():
+def migration_entries(names):
     entries=[]
-    for name in MIGRATIONS:
+    for name in names:
         raw=(ROOT/'migrations'/name).read_bytes();text=raw.decode('utf-8-sig')
         tables=sorted(set(re.findall(r'CREATE\s+TABLE\s+([a-z_]+\.[a-z_]+)',text,re.I)))
         functions=sorted(set(re.findall(r'CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+([a-z_]+\.[a-z_]+)',text,re.I)))
         triggers=sorted(set(re.findall(r'CREATE\s+(?:CONSTRAINT\s+)?TRIGGER\s+([a-z_]+)\s+[^;]*?\s+ON\s+([a-z_]+\.[a-z_]+)\b',text,re.I|re.S)))
         indexes=sorted(set(re.findall(r'CREATE\s+(?:UNIQUE\s+)?INDEX\s+([a-z_]+)\s+ON\s+([a-z_]+\.[a-z_]+)\b',text,re.I)))
         entries.append({'file':name,'sha256':hashlib.sha256(raw).hexdigest(),'tables':tables,'functions':functions,'triggers':triggers,'indexes':indexes})
+    return entries
+
+def migration_plan():
+    entries=migration_entries(MIGRATIONS)
     return {'base':'Existing reviewed application public schema; reference snapshot is not a live migration',
         'alreadyInBase':'20260930_recurring_prep_items.sql','applyAutomatically':False,'migrations':entries,
         'limit':'Catalog presence is not proof of an applied file checksum. Retain hosted migration history and review partially installed objects before any DDL.'}
@@ -173,8 +187,16 @@ async def inspect_index_contracts(conn):
             if differences:issues.append({'kind':'index_contract','object':name,'reason':'definition_or_state','fields':differences})
     return issues
 
-async def inspect(conn,client_roles=('anon','authenticated'),stores=(),*,migration_baseline='current'):
-    plan=migration_plan();issues=[];warnings=[];installed=[]
+def missing_objects(entry,present):
+    return ([table for table in entry['tables'] if table not in present['tables']]
+        +[name+'()' for name in entry['functions'] if name not in present['functions']]
+        +[table+':'+name for name,table in entry['triggers'] if (name,table) not in present['triggers']]
+        +[table+':'+name for name,table in entry['indexes'] if (name,table) not in present['indexes']])
+
+async def inspect(conn,client_roles=('anon','authenticated'),stores=(),*,migration_baseline='current',extensions=()):
+    """extensions: the EXTENSIONS that are switched on, so their tables are required and not only reported."""
+    if set(extensions)-set(EXTENSIONS):raise ValueError('Unknown feature extension')
+    plan=migration_plan();issues=[];warnings=[];installed=[];added=[]
     if migration_baseline == 'source_index_v1':
         # The index-only installer verifies its historical 30-file contract.
         # Permission/trigger/constraint checks below still inspect every object.
@@ -187,18 +209,16 @@ async def inspect(conn,client_roles=('anon','authenticated'),stores=(),*,migrati
         role=await conn.fetchrow('SELECT current_user AS name,rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user')
         present=await migration_object_presence(conn,plan['migrations'])
         for entry in plan['migrations']:
-            missing=[]
-            for table in entry['tables']:
-                if table not in present['tables']:missing.append(table)
-            for name in entry['functions']:
-                if name not in present['functions']:missing.append(name+'()')
-            for name,table in entry['triggers']:
-                if (name,table) not in present['triggers']:missing.append(table+':'+name)
-            for name,table in entry['indexes']:
-                if (name,table) not in present['indexes']:
-                    missing.append(table+':'+name)
+            missing=missing_objects(entry,present)
             installed.append({'file':entry['file'],'missingObjects':missing,'status':'missing_or_partial' if missing else 'objects_present_not_checksum_proof'})
             if missing:issues.append({'kind':'schema','file':entry['file'],'missingObjects':missing})
+        if migration_baseline=='current':
+            names=sorted(EXTENSIONS);entries=migration_entries([EXTENSIONS[n][1] for n in names])
+            here=await migration_object_presence(conn,entries)
+            for name,entry in zip(names,entries):
+                missing=missing_objects(entry,here);on=name in extensions
+                added.append({'feature':name,'file':entry['file'],'switchedOn':on,'missingObjects':missing,'status':'missing_or_partial' if missing else 'objects_present_not_checksum_proof'})
+                if missing and on:issues.append({'kind':'extension_schema','feature':name,'file':entry['file'],'missingObjects':missing})
         issues.extend(await inspect_index_contracts(conn))
         for table in ('public.app_users','public.store_state','public.stores'):
             if not await conn.fetchval('SELECT to_regclass($1) IS NOT NULL',table):issues.append({'kind':'base_schema','object':table})
@@ -251,7 +271,7 @@ async def inspect(conn,client_roles=('anon','authenticated'),stores=(),*,migrati
             'reason':'Later DDL can reintroduce access. Inspect again after each migration; defaults belong to their creating role.'})
         foreign=await conn.fetch('SELECT n.nspname,c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=ANY($1::text[]) AND c.relowner<>(SELECT oid FROM pg_roles WHERE rolname=current_user)',list(PRIVATE))
         if foreign and not role['rolsuper']:issues.append({'kind':'backend_owner_access_not_proven','reason':'Configured backend must own the native objects or have an explicitly reviewed role grant model'})
-    return {'status':'held' if issues else 'passed','issues':issues,'warnings':warnings,'migrations':installed,'readOnly':True,
+    return {'status':'held' if issues else 'passed','issues':issues,'warnings':warnings,'migrations':installed,'extensions':added,'readOnly':True,
         'migrationBaseline':migration_baseline,
         'operationalReleaseApproved':False,'externalChecksPending':['Hosted Data API exposed schemas/configuration','Reviewed applied migration checksums','Operational backup and isolated hosted restore','Application connection recycle and browser walkthrough'],
         'limits':'Catalog/ACL checks only; no business rows, credentials, migration or restore performed.'}
@@ -270,7 +290,7 @@ async def main(args):
             try:
                 conn=await asyncpg.connect(dsn,timeout=20,statement_cache_size=0,ssl='require',server_settings={'default_transaction_read_only':'on'})
                 async with preserve_cleanup_failure(conn.close, 'connectionCloseErrorType'):
-                    report['database']=await inspect(conn,stores=args.store)
+                    report['database']=await inspect(conn,stores=args.store,extensions=[e['feature'] for e in report['configuration']['extensions'] if e['backend']])
             except Exception as e:
                 # Driver errors can contain connection material. Never echo the DSN/error text.
                 report['database']={'status':'held','reason':'Read-only inspection failed',**error_details(e)}

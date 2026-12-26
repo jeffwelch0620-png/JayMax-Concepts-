@@ -30,7 +30,8 @@ PERMISSION = 'par'               # server.py reads it as set_pars
 STORES = ('rudds', 'papa')
 HISTORY = timedelta(days=70)     # 8 weeks of open days, with room for holidays; the Toast door gives 100
 LOOK_BACK = timedelta(days=28)   # the list of what was counted, and the earliest day that can be opened
-OPEN_ORDERS = 10                 # a handful of catering orders on a closed day isn't an open day
+OPEN_ORDERS = 10                 # a handful of catering orders on a closed day isn't an open day, unless someone says it was
+QUIET_BACK = timedelta(days=56)  # days left out for having few orders are named this far back: all a par is worked out from
 OLDEST_LOT = timedelta(days=14)
 SETTINGS, COUNTS = 'prep_inventory.dough_settings', 'prep_inventory.dough_counts'
 
@@ -139,14 +140,24 @@ def lot_days(s, day, toss_hours):
     return days[:sum((day - d).days * 24 <= toss_hours for d in days) + 1]
 
 
+def count_days(s, day, values, lots):
+    """What the count asks for, with any mixing day already counted."""
+    return sorted({*lot_days(s, day, values['toss_hours']), *(lots or ())}, reverse=True)
+
+
 def work_out(store, day, found, values, lots):
     """Everything the page shows, from a store's sales rows, its settings and this morning's count."""
     end = day - timedelta(days=1)
     balls = dough_plan.count_balls(store, found['rows'], day - LOOK_BACK)
     zero = dict.fromkeys(dough_plan.SIZES, 0)
+    orders = {d['business_date']: d['orders'] or 0 for d in found['days']}
+    closed = {d['date']: d['closed'] for d in values['days']}
+    items = {r['business_date'] for r in found['rows'] if r['kind'] == 'item'}
+    # A slow day counts once someone says the store was open, by listing it as a day that isn't closed.
+    opened = {d for d, n in orders.items() if n > OPEN_ORDERS or (n > 0 and closed.get(d) is False)}
     # A day with orders but not one item in yet isn't a day that sold no dough.
-    have = {r['business_date'] for r in found['rows'] if r['kind'] == 'item'} | {d['business_date'] for d in found['days'] if (d['orders'] or 0) <= OPEN_ORDERS}
-    history = {d['business_date']: balls['days'].get(d['business_date'], zero) for d in found['days'] if (d['orders'] or 0) > OPEN_ORDERS and d['business_date'] in have}
+    have = items | (set(orders) - opened)
+    history = {d: balls['days'].get(d, zero) for d in opened & items}
     s = dough_plan.Store(history, values)
     needs = {'par': dough_plan.missing(values, dough_plan.FOR_PAR), 'plan': dough_plan.missing(values, dough_plan.FOR_PLAN),
              'batches': dough_plan.missing(values, dough_plan.FOR_BATCHES), 'trays': dough_plan.missing(values, dough_plan.FOR_TRAYS)}
@@ -160,11 +171,12 @@ def work_out(store, day, found, values, lots):
     recent = [d for d in (end - timedelta(days=n) for n in range(LOOK_BACK.days)) if s.is_open(d)]
     return dough_plan.shown({
         'missing': needs, 'week': week, 'plan': None if needs['plan'] else s.plan(day, lots),
-        'lot_days': sorted({*lot_days(s, day, values['toss_hours']), *(lots or ())}, reverse=True),   # with any already counted
+        'lot_days': count_days(s, day, values, lots),
         'counted': balls['counted'], 'left_out': balls['left_out'],
         'sales': {'from': min(history, default=None), 'through': max(history, default=None), 'latest': found['latest'], 'open_days': len(history),
                   'not_in': sorted(d for d in recent if d not in have), 'review': sorted(d['business_date'] for d in found['days'] if d['status'] != 'complete' and d['business_date'] >= day - LOOK_BACK),
-                  'no_size': balls['no_size']}})
+                  'quiet': sorted(d for d in set(orders) - opened if d >= day - QUIET_BACK and s.is_open(d)),
+                  'no_size': balls['no_size'], 'both_ways': balls['both_ways']}})
 
 
 async def read(conn, store, day, today, fetched):
@@ -174,9 +186,10 @@ async def read(conn, store, day, today, fetched):
     out = {'store_id': store, 'day': day, 'today': today, 'can_save': here,
            'settings': {'revision': row['revision'] if row else 0, 'values': values, 'actor': row['actor'] if row else None, 'recorded_at': row['recorded_at'] if row else None},
            'count': {'revision': count['revision'] if count else 0, 'lots': count['lots'] if count else None, 'actor': count['actor'] if count else None, 'recorded_at': count['recorded_at'] if count else None}}
-    found, problem = await sales(conn, store, day - HISTORY, day - timedelta(days=1), fetched)
-    if problem: return serial({**out, 'available': False, 'reason': problem})
     lots = {date.fromisoformat(lot['mixed_on']): lot for lot in count['lots']} if count else None
+    found, problem = await sales(conn, store, day - HISTORY, day - timedelta(days=1), fetched)
+    # Without sales the dough can still be counted and the settings changed; no number is worked out.
+    if problem: return serial({**out, 'available': False, 'reason': problem, 'lot_days': count_days(dough_plan.Store({}, values), day, values, lots)})
     return serial({**out, 'available': True, **work_out(store, day, found, values, lots)})
 
 

@@ -120,6 +120,21 @@ class DoughModelTests(unittest.IsolatedAsyncioTestCase):
         shut = dough.SettingsIn(closed_weekdays=[], days=[{'date': str(TODAY - timedelta(days=1)), 'closed': True}]).model_dump()
         self.assertEqual(dough.work_out('rudds', TODAY, {'days': rows, 'latest': None, 'rows': sold}, shut, None)['sales']['not_in'], [TODAY - timedelta(days=4)])
 
+    def test_a_slow_day_is_named_and_counts_once_someone_says_the_store_was_open(self):
+        slow, shut, tuesday = TODAY - timedelta(days=7), TODAY - timedelta(days=6), TODAY - timedelta(days=8)       # Wednesday, Thursday, Tuesday
+        orders = lambda d: 0 if d in (shut, tuesday) else 6 if d == slow else 30
+        rows = [{'business_date': TODAY - timedelta(days=n), 'orders': orders(TODAY - timedelta(days=n)), 'status': 'complete'} for n in range(1, 60)]
+        sold = [{'kind': 'item', 'business_date': r['business_date'], 'guid': CHEESE, 'name': '16" Cheese Pizza', 'quantity': D(2 if r['business_date'] == slow else 10), 'amount': D(1)} for r in rows if r['orders']]
+        look = lambda *days: dough.work_out('rudds', TODAY, {'days': rows, 'latest': None, 'rows': sold}, dough.SettingsIn(**{**SETTINGS, 'days': list(days)}).model_dump(), None)
+        today = lambda r: r['week'][0]['sizes']['large']['expected']
+        r = look()
+        self.assertEqual((r['sales']['quiet'], r['sales']['not_in'], today(r)), ([slow, shut], [], 10), 'the closed weekday is not named')
+        r = look({'date': str(slow), 'closed': False}, {'date': str(shut), 'closed': True})
+        self.assertEqual((r['sales']['quiet'], today(r)), ([], 8), '10, 10, 10 and the slow 2')
+        # A day with its own numbers typed ahead of time that then had no orders at all is never a day that sold nothing.
+        r = look({'date': str(shut), 'closed': False, 'large': 40})
+        self.assertEqual((r['sales']['quiet'], r['week'][1]['sizes']['large']['expected']), ([slow, shut], 10))
+
     def test_the_count_asks_for_dough_inside_the_toss_time_and_one_day_older(self):
         s = lambda **more: dough.dough_plan.Store({}, dough.SettingsIn(**{**SETTINGS, **more}).model_dump())
         back = lambda *days: [TODAY - timedelta(days=n) for n in days]
@@ -208,6 +223,8 @@ class DoughDatabaseTests(door.ToastDoorDatabaseTests):
             async def refused(request): return httpx.Response(403)
             with patch.object(toast_sales, '_client', lambda: httpx.AsyncClient(transport=httpx.MockTransport(refused))): down = await self.page()
         self.assertEqual((down['available'], down['reason'], 'week' in down), (False, 'link', False))
+        # What was saved, and the days to count, still come, so the count and the settings can be done without sales.
+        self.assertEqual({k: down[k] for k in ('settings', 'count', 'can_save', 'lot_days')}, {k: own[k] for k in ('settings', 'count', 'can_save', 'lot_days')})
 
     async def test_a_repeat_saves_once_and_a_stale_page_is_refused(self):
         await self.migrate()
