@@ -70,3 +70,61 @@ test("a dated change needs its date, and a General Manager only reads", async ()
     expect(view.container.querySelector(`[data-testid="portion-edit-${PLATE}"]`)).toBeNull();
   } finally { await view.done(); }
 });
+
+test("cheese straight from the case is typed in ounces and saved exactly in pounds, with no prep item needed", async () => {
+  const data = menu(true); data.purchased = [{ item_code: "cheese", name: "Invented cheese", base_unit: "lb" }];
+  data.sold[1] = { ...data.sold[1], status: "mapped", no_prep: true, items: [{ item_code: "cheese", base_quantity: "0.5" }] };
+  api.menuPortions.mockResolvedValue(data); api.menuPortionHistory.mockResolvedValue({ available: true, changes: [{ id: "h", item_code: "cheese", item_name: "Invented cheese", base_unit: "lb", base_quantity: "0.5", recorded_at: "2026-12-25T10:00:00", recorded_by: "x" }] });
+  api.saveMenuPortion.mockReset(); api.saveMenuPortion.mockResolvedValue({ saved: 2, replayed: false });
+  const { container, done } = await render(<MenuPortions rid="berts" />), at = id => container.querySelector(`[data-testid="${id}"]`);
+  try {
+    await act(async () => at(`portion-edit-${PLATE}`).click());
+    await act(async () => at("portion-add-item").click());
+    await act(async () => change(at("portion-item-0"), "cheese")); await act(async () => at("portion-save").click());
+    expect(container.querySelector('[role="alert"]').textContent).toContain("needs an amount above zero"); expect(api.saveMenuPortion).not.toHaveBeenCalled();
+    await act(async () => at("portion-everything").click()); expect(at("portion-everything").checked).toBe(true);
+    await act(async () => change(at("portion-item-quantity-0"), "4.2")); await act(async () => change(at("portion-item-unit-0"), "oz"));
+    await act(async () => at("portion-save").click());
+    expect(api.saveMenuPortion.mock.calls[0][1]).toMatchObject({ lines: [], no_prep: false, items: [{ item_code: "cheese", base_quantity: "0.2625" }], everything: true, seen: null });
+    await act(async () => change(at("portion-filter"), "mapped"));
+    expect(at("portion-list").textContent).toContain("Invented cheese 0.5 lb");
+    await act(async () => at(`portion-edit-${TEA}`).click()); expect(at("portion-editor").textContent).toContain("Invented cheese: 0.5 lb");
+    expect(at("portion-item-quantity-0").value).toBe("0.5");
+    api.saveMenuPortion.mockClear(); expect(at("portion-no-prep").checked).toBe(false);
+    await act(async () => [...at("portion-items").querySelectorAll("button")].find(b => b.textContent === "Remove").click()); await act(async () => at("portion-save").click());
+    expect(api.saveMenuPortion.mock.calls[0][1]).toMatchObject({ no_prep: false, lines: [], items: [], everything: false });   // missing again, not "uses no prep"
+  } finally { await done(); }
+});
+
+test("a server without items from the case is never sent any", async () => {
+  api.menuPortions.mockResolvedValue(menu(true)); api.menuPortionHistory.mockResolvedValue({ available: true, changes: [] }); api.saveMenuPortion.mockReset(); api.saveMenuPortion.mockResolvedValue({ saved: 1 });
+  const { container, done } = await render(<MenuPortions rid="berts" />), at = id => container.querySelector(`[data-testid="${id}"]`);
+  try {
+    await act(async () => at(`portion-edit-${PLATE}`).click()); expect(at("portion-items")).toBeNull(); expect(at("portion-everything")).toBeNull();
+    await act(async () => at("portion-no-prep").click()); await act(async () => at("portion-save").click());
+    expect(api.saveMenuPortion.mock.calls[0][1]).not.toHaveProperty("items"); expect(api.saveMenuPortion.mock.calls[0][1]).not.toHaveProperty("everything");
+  } finally { await done(); }
+});
+
+test("everything on it is said about these lines: changing them takes it off, and an unfinished line is refused", async () => {
+  const data = menu(true); data.purchased = [{ item_code: "cheese", name: "Invented cheese", base_unit: "lb" }];
+  data.sold[0] = { ...data.sold[0], status: "mapped", everything: true, last_changed_at: "2026-12-25T10:00:00.123456+00:00", lines: [{ product_id: FRIES, base_quantity: "0.5" }], items: [{ item_code: "cheese", base_quantity: "0.25" }] };
+  api.menuPortions.mockResolvedValue(data); api.menuPortionHistory.mockResolvedValue({ available: true, changes: [] }); api.saveMenuPortion.mockReset(); api.saveMenuPortion.mockResolvedValue({ saved: 3 });
+  const { container, done } = await render(<MenuPortions rid="berts" />), at = id => container.querySelector(`[data-testid="${id}"]`), on = () => at("portion-everything").checked;
+  const click = id => act(async () => at(id).click()), remove = () => act(async () => [...at("portion-items").querySelectorAll("button")].find(b => b.textContent === "Remove").click());
+  try {
+    await act(async () => change(at("portion-filter"), "mapped")); await click(`portion-edit-${PLATE}`); expect(on()).toBe(true);
+    await act(async () => change(at("portion-quantity-0"), "0.6")); expect(on()).toBe(true);
+    await click("portion-no-prep"); expect(on()).toBe(false); await click("portion-no-prep"); expect(on()).toBe(false);
+    await click("portion-everything"); await remove(); expect(on()).toBe(false);
+    // The bun isn't on the list: its line is left unchosen, and that is never saved as everything.
+    await click("portion-add-item"); await click("portion-everything"); await click("portion-save");
+    expect(container.querySelector('[role="alert"]').textContent).toContain("Choose the item on each line"); expect(api.saveMenuPortion).not.toHaveBeenCalled();
+    await click("portion-everything"); await act(async () => change(at("portion-item-quantity-0"), "1")); await click("portion-save"); expect(api.saveMenuPortion).not.toHaveBeenCalled();
+    await remove(); await click("portion-everything"); await click("portion-save");
+    expect(api.saveMenuPortion.mock.calls[0][1]).toMatchObject({ everything: true, items: [], lines: [{ product_id: FRIES, base_quantity: "0.6" }], seen: "2026-12-25T10:00:00.123456+00:00" });
+    // A change already set for later isn't on these lines, so it is said, and the mark starts off.
+    expect(at("portion-next")).toBeNull(); data.sold[0].next_change = "2027-01-01"; await click(`portion-edit-${PLATE}`);
+    expect(at("portion-next").textContent).toContain("from 2027-01-01"); expect(on()).toBe(false);
+  } finally { await done(); }
+});

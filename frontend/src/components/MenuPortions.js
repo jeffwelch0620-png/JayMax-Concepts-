@@ -3,9 +3,12 @@ import * as api from "../lib/api";
 import { prepTrackLabel } from "../lib/prepTracks";
 import { cardCls, inpCls, btnAcc, btnGhost, EmptyState, Field, Pill } from "./common";
 import { noSalesReason } from "../lib/noSales";
+import { errorText } from "../lib/useSave";
+import { MEASURES, isMoreThanZero, times, unitName } from "../lib/prepSetup";
 
 // M6 menu portions (Jeff 2026-11-13): which prep items one sold Toast item or modifier uses, and how much,
 // in the prep item's own unit. Owners and the Ops Lead set them; the General Manager sees them.
+// Items used with no prep recipe in between (cheese on a pizza, a bun) are named too, for what the button costs (2026-12-25).
 // A portion is a planning reference: it never changes stock or food records.
 const num = v => v === null || v === undefined ? "–" : Number(v).toLocaleString(undefined, { maximumFractionDigits: 3 });
 const money = v => `$${Number(v || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -16,9 +19,17 @@ const STATUS = {
 };
 const FILTERS = [["missing", "Missing"], ["mapped", "Has portions"], ["no_prep", "No tracked prep"], ["all", "All"]];
 
-function Editor({ rid, item, products, onSaved, onClose }) {
+function Editor({ rid, item, products, purchased, onSaved, onClose }) {
   const [lines, setLines] = useState(item.lines.map(l => ({ product_id: l.product_id, base_quantity: String(Number(l.base_quantity)) })));
-  const [noPrep, setNoPrep] = useState(item.no_prep);
+  // Typed in any size of the item's own unit (oz or lb) and sent exactly, in the unit the item is kept in.
+  const [straight, setStraight] = useState((item.items || []).map(l => ({ item_code: l.item_code, quantity: String(Number(l.base_quantity)), unit: "" })));
+  const base = code => purchased?.find(p => p.item_code === code)?.base_unit || "", sizes = code => Object.keys(MEASURES[base(code)] || { [base(code)]: "1" });
+  const inBase = l => { const q = l.quantity.trim(); return isMoreThanZero(q) ? times(q, MEASURES[base(l.item_code)]?.[l.unit || base(l.item_code)] || "1").replace(/(\.\d{12})\d+$/, "$1") : q; };
+  // The server marks a button with only such items as using no prep. Shown as nobody's choice, so taking the items off leaves it missing.
+  const [noPrep, setNoPrep] = useState(item.no_prep && !item.items?.length);
+  // Said about these lines. Changing what is on it takes the mark off, to be said again; changing an amount keeps it.
+  const [everything, setEverything] = useState(!!item.everything && !item.next_change), other = set => v => { set(v); setEverything(false); };
+  const changeLines = other(setLines), changeStraight = other(setStraight), changeNoPrep = other(setNoPrep);
   const [fromStart, setFromStart] = useState(true);
   const [from, setFrom] = useState("");
   const [reason, setReason] = useState("");
@@ -28,18 +39,24 @@ function Editor({ rid, item, products, onSaved, onClose }) {
   const attempt = useRef(null);
   const unit = id => products.find(p => p.product_id === id)?.base_unit || "";
   const body = { sold_kind: item.kind, sold_guid: item.guid, sold_name: item.name, no_prep: noPrep, reason: reason.trim(),
-    effective_from: fromStart ? null : from || null, lines: noPrep ? [] : lines.filter(l => l.product_id).map(l => ({ product_id: l.product_id, base_quantity: l.base_quantity.trim() })) };
+    effective_from: fromStart ? null : from || null, lines: noPrep ? [] : lines.filter(l => l.product_id).map(l => ({ product_id: l.product_id, base_quantity: l.base_quantity.trim() })),
+    ...(purchased ? { items: straight.filter(l => l.item_code).map(l => ({ item_code: l.item_code, base_quantity: inBase(l) })) } : {}) };
+  // Said about what is being saved. A server that can't keep it yet (no purchased list) is never sent it.
+  const some = body.lines.length + (body.items?.length || 0) > 0; if (purchased) { body.everything = everything && some; body.seen = item.last_changed_at || null; }
   const signature = JSON.stringify(body);
   useEffect(() => { api.menuPortionHistory(rid, item.kind, item.guid).then(h => setHistory(h.changes || [])).catch(() => setHistory([])); }, [rid, item.kind, item.guid]);
   const save = () => {
     if (!fromStart && !from) { setError("Choose the date the portions start, or apply them from the start"); return; }
     if (body.lines.some(l => !(Number(l.base_quantity) > 0))) { setError("Each prep item needs an amount above zero"); return; }
+    const left = [...(noPrep ? [] : lines.filter(l => !l.product_id).map(l => l.base_quantity)), ...straight.filter(l => !l.item_code).map(l => l.quantity)];
+    if (left.some(q => body.everything || q.trim())) { setError("Choose the item on each line, or remove the line. An item that isn't on the list needs its unit set up first"); return; }
+    if (straight.some(l => l.item_code && !isMoreThanZero(l.quantity))) { setError("Each item used straight from the case needs an amount above zero"); return; }
     // The same key for a retry of the same change, a new one when the change is edited.
     if (!attempt.current || attempt.current.signature !== signature) attempt.current = { signature, key: crypto.randomUUID() };
     setSaving(true); setError("");
     api.saveMenuPortion(rid, body, attempt.current.key)
       .then(() => { attempt.current = null; onSaved(); })
-      .catch(e => setError(e?.response?.data?.detail?.toString?.() || "The portions could not be saved"))
+      .catch(e => setError(e?.response ? errorText(e) : e?.message || "The portions could not be saved"))
       .finally(() => setSaving(false));
   };
   const name = id => products.find(p => p.product_id === id)?.name || "Removed prep item";
@@ -48,14 +65,15 @@ function Editor({ rid, item, products, onSaved, onClose }) {
       <p className="text-sm font-semibold text-slate-200 mb-1">{item.name} <span className="text-slate-500 font-normal">· {item.kind === "item" ? "menu item" : "modifier"}, one sold</span></p>
       <p className="text-xs text-slate-500 mb-3">Each amount is how much of the prep item one {item.kind === "item" ? "of these" : "of this add-on"} uses, in the prep item's own unit.</p>
       <label className="flex items-center gap-2 text-sm text-slate-300 mb-3">
-        <input type="checkbox" checked={noPrep} onChange={e => setNoPrep(e.target.checked)} data-testid="portion-no-prep" />
+        <input type="checkbox" checked={noPrep} onChange={e => changeNoPrep(e.target.checked)} data-testid="portion-no-prep" />
         Uses no tracked prep (drinks, bought-in items)
       </label>
+      {item.next_change && <p className="text-sm text-jm-warn mb-3" data-testid="portion-next">Something else is already set to be on it from {item.next_change}. These lines are today's, and saving them from the start replaces that too.</p>}
       {!noPrep && <>
         {lines.map((l, i) => (
           <div key={i} className="flex flex-wrap items-end gap-2 mb-2">
             <Field label={i === 0 ? "Prep item" : ""}>
-              <select className={inpCls} value={l.product_id} onChange={e => setLines(lines.map((x, j) => j === i ? { ...x, product_id: e.target.value } : x))} data-testid={`portion-product-${i}`}>
+              <select className={inpCls} value={l.product_id} onChange={e => changeLines(lines.map((x, j) => j === i ? { ...x, product_id: e.target.value } : x))} data-testid={`portion-product-${i}`}>
                 <option value="">Choose…</option>
                 {products.map(p => <option key={p.product_id} value={p.product_id}>{p.name}{p.track ? ` (${prepTrackLabel(p.track)})` : ""}</option>)}
               </select>
@@ -66,11 +84,39 @@ function Editor({ rid, item, products, onSaved, onClose }) {
                 <span className="text-xs text-slate-500">{unit(l.product_id)}</span>
               </div>
             </Field>
-            <button className={btnGhost} onClick={() => setLines(lines.filter((_, j) => j !== i))}>Remove</button>
+            <button className={btnGhost} onClick={() => changeLines(lines.filter((_, j) => j !== i))}>Remove</button>
           </div>
         ))}
-        <button className={`${btnGhost} mb-3`} onClick={() => setLines([...lines, { product_id: "", base_quantity: "" }])} data-testid="portion-add-line">Add a prep item</button>
+        <button className={`${btnGhost} mb-3`} onClick={() => changeLines([...lines, { product_id: "", base_quantity: "" }])} data-testid="portion-add-line">Add a prep item</button>
       </>}
+      {purchased && <div className="mb-3" data-testid="portion-items">
+        <p className="text-xs text-slate-500 mb-2">Items used straight from the case, with no prep recipe in between: cheese on a pizza, a bun. These are for what it costs.</p>
+        {straight.map((l, i) => (
+          <div key={i} className="flex flex-wrap items-end gap-2 mb-2">
+            <Field label={i === 0 ? "Item" : ""}>
+              <select className={inpCls} value={l.item_code} aria-label={`Item ${i + 1} from the case`} onChange={e => changeStraight(straight.map((x, j) => j === i ? { ...x, item_code: e.target.value, unit: "" } : x))} data-testid={`portion-item-${i}`}>
+                <option value="">Choose…</option>
+                {l.item_code && !base(l.item_code) && <option value={l.item_code}>{l.item_code} (not on the list any more)</option>}
+                {purchased.map(p => <option key={p.item_code} value={p.item_code}>{p.name}</option>)}
+              </select>
+            </Field>
+            <Field label={i === 0 ? "Amount" : ""}>
+              <div className="flex items-center gap-2">
+                <input className={`${inpCls} w-24`} inputMode="decimal" value={l.quantity} aria-label={`Amount of item ${i + 1}`} onChange={e => setStraight(straight.map((x, j) => j === i ? { ...x, quantity: e.target.value } : x))} data-testid={`portion-item-quantity-${i}`} />
+                <select className={inpCls} value={l.unit || base(l.item_code)} aria-label={`Unit for item ${i + 1}`} disabled={!base(l.item_code)} onChange={e => setStraight(straight.map((x, j) => j === i ? { ...x, unit: e.target.value } : x))} data-testid={`portion-item-unit-${i}`}>
+                  {sizes(l.item_code).map(u => <option key={u} value={u}>{unitName(u)}</option>)}
+                </select>
+              </div>
+            </Field>
+            <button className={btnGhost} onClick={() => changeStraight(straight.filter((_, j) => j !== i))}>Remove</button>
+          </div>
+        ))}
+        <button className={btnGhost} onClick={() => changeStraight([...straight, { item_code: "", quantity: "", unit: "" }])} data-testid="portion-add-item">Add an item from the case</button>
+        <label className="flex items-center gap-2 text-sm text-slate-300 mt-3">
+          <input type="checkbox" checked={everything} disabled={!some} onChange={e => setEverything(e.target.checked)} data-testid="portion-everything" />
+          This is everything on it, so what it costs is the whole cost
+        </label>
+      </div>}
       <div className="flex flex-wrap gap-3 items-end mb-3">
         <Field label="Applies">
           <select className={inpCls} value={fromStart ? "start" : "date"} onChange={e => setFromStart(e.target.value === "start")} data-testid="portion-applies">
@@ -90,7 +136,7 @@ function Editor({ rid, item, products, onSaved, onClose }) {
         <details className="mt-3 text-xs text-slate-500">
           <summary className="cursor-pointer">Earlier changes ({history.length} lines)</summary>
           <ul className="mt-1 space-y-0.5">
-            {history.map(h => <li key={h.id}>{h.recorded_at?.slice(0, 16).replace("T", " ")} · {h.product_id ? `${name(h.product_id)}: ${num(h.base_quantity)} ${h.base_unit}` : Number(h.base_quantity) ? "uses no tracked prep" : "tracked prep again"}
+            {history.map(h => <li key={h.id}>{h.recorded_at?.slice(0, 16).replace("T", " ")} · {h.everything ? (Number(h.base_quantity) ? "this is everything on it" : "no longer said to be everything on it") : h.item_code ? `${h.item_name || h.item_code}: ${num(h.base_quantity)} ${h.base_unit}` : h.product_id ? `${name(h.product_id)}: ${num(h.base_quantity)} ${h.base_unit}` : Number(h.base_quantity) ? "uses no tracked prep" : "tracked prep again"}
               {h.effective_from ? ` from ${h.effective_from}` : " from the start"} · {h.recorded_by}{h.reason ? ` · ${h.reason}` : ""}</li>)}
           </ul>
         </details>
@@ -136,7 +182,7 @@ export function MenuPortions({ rid, onChanged }) {
         </Field>
         <Field label="Search"><input className={inpCls} value={search} onChange={e => setSearch(e.target.value)} placeholder="Item name" data-testid="portion-search" /></Field>
       </div>
-      {editing && <Editor key={`${editing.kind}:${editing.guid}`} rid={rid} item={editing} products={data.products}
+      {editing && <Editor key={`${editing.kind}:${editing.guid}`} rid={rid} item={editing} products={data.products} purchased={data.purchased}
         onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load(); onChanged && onChanged(); }} />}
       {!shown.length ? <p className="text-sm text-slate-500">Nothing to show for this choice.</p> : (
         <div className={`${cardCls} overflow-x-auto`} data-testid="portion-list">
@@ -148,7 +194,8 @@ export function MenuPortions({ rid, onChanged }) {
                 <td className="px-3 py-2">{s.name}</td>
                 <td className="px-3 py-2 whitespace-nowrap">{num(s.quantity)}</td>
                 <td className="px-3 py-2 whitespace-nowrap">{money(s.amount)}</td>
-                <td className="px-3 py-2">{s.lines.map(l => `${names[l.product_id]?.name || "?"} ${num(l.base_quantity)} ${names[l.product_id]?.base_unit || ""}`).join(" · ") || "–"}</td>
+                <td className="px-3 py-2">{[...s.lines.map(l => `${names[l.product_id]?.name || "?"} ${num(l.base_quantity)} ${names[l.product_id]?.base_unit || ""}`),
+                  ...(s.items || []).map(l => { const p = (data.purchased || []).find(x => x.item_code === l.item_code); return `${p?.name || l.item_code} ${num(l.base_quantity)} ${p?.base_unit || ""}`; })].join(" · ") || "–"}</td>
                 <td className="px-3 py-2"><Pill color={STATUS[s.status][1]} bg={STATUS[s.status][2]}>{STATUS[s.status][0]}</Pill></td>
                 <td className="px-3 py-2 text-right">{data.can_edit && <button className={btnGhost} onClick={() => setEditing(s)} data-testid={`portion-edit-${s.guid}`}>Edit</button>}</td>
               </tr>))}</tbody>

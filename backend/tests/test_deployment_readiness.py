@@ -87,10 +87,22 @@ class ReadinessConfigurationTests(unittest.TestCase):
         backend['PREP_BATCHES_ENABLED']='yes';self.assertIn('explicit true/false',str(readiness.configuration(backend,frontend)['problems']))
         backend['PREP_BATCHES_ENABLED']=' true ';self.assertIn('explicit true/false',str(readiness.configuration(backend,frontend)['problems']))
 
+    def test_a_later_extension_is_outside_every_installer_and_says_how_it_comes_and_goes(self):
+        guide=(readiness.ROOT/'migrations/APPLY_ORDER.md').read_text(encoding='utf-8')
+        for name,known in readiness.EXTENSIONS.items():
+            for sealed in (readiness.MIGRATIONS,readiness.ORIGINAL_NATIVE_MIGRATIONS,readiness.RUNTIME_CANDIDATE_MIGRATIONS):self.assertNotIn(name,sealed)
+            self.assertTrue((readiness.ROOT/known['undo']).is_file() and (readiness.ROOT/'migrations'/known['after']).is_file())
+            for said in (name,known['after'],known['undo']):self.assertIn(said,guide)
+            entry=readiness.migration_entry(name);tables=set(entry['tables']);self.assertTrue(tables and entry['functions'] and entry['triggers'] and entry['indexes'])
+            whole={'tables':tables,'functions':set(entry['functions']),'triggers':set(entry['triggers']),'indexes':set(entry['indexes'])}
+            state=lambda **gone:readiness.extension_state(entry,{**whole,**{k:set() for k in gone}})['status']
+            self.assertEqual((state(),state(triggers=1),state(tables=1,triggers=1,indexes=1)),('objects_present_not_checksum_proof','partial','not_applied'))
+
     def test_plan_covers_native_files_once_and_excludes_already_applied_recurring_file(self):
         expected={p.name for p in (readiness.ROOT/'migrations').glob('*.sql')} - {'20260930_recurring_prep_items.sql','20261025_manager_handoff_notes.sql','20261029_salad_manager_notes.sql',
             '20261111_prep_task_handoffs.sql','20261113_menu_portions.sql','20261119_auditor_position.sql','20261221_staff_roster_roles.sql',
-            '20261203_agent_issues_par_proposals.sql','20261203_public_api_lockdown.sql','20261222_waste_reports.sql'}
+            '20261203_agent_issues_par_proposals.sql','20261203_public_api_lockdown.sql','20261222_waste_reports.sql',
+            '20261225_menu_item_portions.sql'}
         plan=readiness.migration_plan();self.assertEqual({e['file'] for e in plan['migrations']},expected)
         self.assertEqual(len(readiness.MIGRATIONS),len(expected));self.assertEqual(len(set(readiness.MIGRATIONS)),len(expected))
         self.assertEqual(readiness.MIGRATIONS[-1],'20261225_usf_pickup_invoice_posting.sql')
@@ -182,6 +194,16 @@ class DeploymentReadinessTests(fixtures.NativeBackupTests):
         report=await self.probe();self.assertEqual(report['status'],'passed',report['issues'])
         self.assertTrue(report['readOnly']);self.assertFalse(report['operationalReleaseApproved'])
         self.assertEqual(len(report['migrations']),57)
+        # A later extension may be absent or whole. Half there is held, and its undo puts everything back.
+        self.assertEqual([e['status'] for e in report['extensions']],['not_applied']*len(readiness.EXTENSIONS))
+        for name,known in readiness.EXTENSIONS.items():
+            async with self.pool.acquire() as conn:await conn.execute((readiness.ROOT/'migrations'/name).read_text())
+            whole=await self.probe();self.assertEqual((whole['status'],{e['file']:e['status'] for e in whole['extensions']}[name]),('passed','objects_present_not_checksum_proof'),whole['issues'])
+            trigger,table=readiness.migration_entry(name)['triggers'][0]
+            async with self.pool.acquire() as conn:await conn.execute(f'DROP TRIGGER {trigger} ON {table}')
+            half=await self.probe();self.assertEqual((half['status'],[i['missingObjects'] for i in half['issues'] if i.get('file')==name]),('held',[[table+':'+trigger]]))
+            async with self.pool.acquire() as conn:await conn.execute((readiness.ROOT/known['undo']).read_text())
+            self.assertEqual(await self.probe(),report)
         # The inspector itself cannot write, and captures no operational row data.
         async with self.pool.acquire() as conn:
             before=await conn.fetchval('SELECT count(*) FROM purchasing.posting_batches')

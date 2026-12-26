@@ -397,6 +397,21 @@ DATABASE_CASES += tuple(('item_costs','CostDatabaseTests',name) for name in (
  'test_a_case_that_never_came_and_an_item_of_another_kind_are_said_right',
  'test_reading_writes_nothing',
  'test_before_corrections_are_set_up_it_says_so'))
+# Prep and menu cost, from those item costs (2026-12-25).
+OFFLINE_CLASSES += ['menu_costs::CostModelTests']
+DATABASE_CASES += tuple(('menu_costs','MenuCostDatabaseTests',name) for name in (
+ 'test_trim_makes_the_usable_pound_cost_more_all_the_way_to_the_button',
+ 'test_a_prep_item_inside_another_carries_its_cost_and_the_newest_recipe_counts',
+ 'test_a_cost_is_the_whole_cost_only_once_somebody_says_that_is_everything_on_it',
+ 'test_a_price_nobody_knows_leaves_no_cost_and_no_so_far',
+ 'test_a_page_left_open_while_somebody_else_saves_is_refused',
+ 'test_one_key_for_two_buttons_at_once_is_one_change_and_one_refusal',
+ 'test_what_is_missing_is_named_and_never_free',
+ 'test_a_button_with_only_purchased_items_leaves_prep_against_sales_as_it_was',
+ 'test_changes_replay_replace_and_are_refused_as_one',
+ 'test_a_change_from_a_date_is_the_cost_from_that_date',
+ 'test_only_the_general_manager_and_above_read_costs',
+ 'test_before_the_migration_and_after_its_undo_portions_work_as_before'))
 OFFLINE_CLASSES += ['menu_portions::PortionModelTests']
 DATABASE_CASES += tuple(('menu_portions','PortionDatabaseTests',name) for name in (
  'test_made_wasted_and_counted_against_what_sales_imply',
