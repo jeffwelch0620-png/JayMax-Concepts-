@@ -359,7 +359,12 @@ async def copies_uncounted(conn):
         JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='prep_inventory' AND p.proname='guard_day_task'"""))
 
 
-async def made_for_others(conn, store):
+def by_night(column, night, value):
+    """SQL limiting a read to what was saved by the end of that night's day at the stores; nothing without a night."""
+    return f" AND {column} < ({value}::date + 1)::timestamp AT TIME ZONE 'America/New_York'" if night else ''
+
+
+async def made_for_others(conn, store, night=None):
     """A Bulk maker's copies of the stores it makes for, by product id: the maker's active to-par Bulk items
     (the plans bulk_supply.maker_products routes requests to) with the same identity as a requesting store's
     Bulk item and no par of their own (every par 0), also after that store retires it, or its stock would land on
@@ -369,17 +374,17 @@ async def made_for_others(conn, store):
     and leave on delivery, so the maker's nightly Bulk count leaves them out (Jeff 2026-12-21: Rudd's Bulk is
     Rudd's own eleven items). With no par the count never changes the run, which makes exactly what was
     requested (prep_day_tasks.batch_plan). Empty at a store that makes for no one, and until the day task
-    guard plans a no-par item without a count (copies_uncounted)."""
+    guard plans a no-par item without a count (copies_uncounted). night: by both stores' plans as they stood that night."""
     import bulk_supply  # bulk_supply builds on prep_day_tasks, which builds on this module
     requesters = sorted(s for s, m in bulk_supply.MAKERS.items() if m == store)
     if not requesters or not await copies_uncounted(conn): return set()
-    rows = await conn.fetch('''SELECT p.id::text AS id FROM prep_inventory.products p
-        JOIN LATERAL (SELECT * FROM prep_inventory.planning_versions v WHERE v.product_id=p.id ORDER BY v.revision DESC LIMIT 1) v ON true
+    rows = await conn.fetch(f'''SELECT p.id::text AS id FROM prep_inventory.products p
+        JOIN LATERAL (SELECT * FROM prep_inventory.planning_versions v WHERE v.product_id=p.id{by_night('v.recorded_at', night, '$3')} ORDER BY v.revision DESC LIMIT 1) v ON true
         WHERE p.store_id=$1 AND v.active AND v.track='bulk' AND v.schedule='daily' AND coalesce(v.weekday_par,0)=0 AND coalesce(v.weekend_par,0)=0
           AND (v.daily_pars IS NULL OR 0=ALL(v.daily_pars))
           AND p.identity_key IN (SELECT o.identity_key FROM prep_inventory.products o
-            JOIN LATERAL (SELECT * FROM prep_inventory.planning_versions w WHERE w.product_id=o.id ORDER BY w.revision DESC LIMIT 1) w ON true
-            WHERE o.store_id=ANY($2::text[]) AND w.track='bulk')''', store, requesters)
+            JOIN LATERAL (SELECT * FROM prep_inventory.planning_versions w WHERE w.product_id=o.id{by_night('w.recorded_at', night, '$3')} ORDER BY w.revision DESC LIMIT 1) w ON true
+            WHERE o.store_id=ANY($2::text[]) AND w.track='bulk')''', store, requesters, *([night] if night else []))
     return {r['id'] for r in rows}
 
 
@@ -395,7 +400,7 @@ async def retired_cleared(conn, store, night=None):
     the end of that day at the stores (night_count_status.scope_then)."""
     if not await conn.fetchval("SELECT to_regclass('prep_inventory.planning_versions') IS NOT NULL"): return set()
     since = '(c.performed_at IS NULL OR {at}>c.performed_at)'
-    def then(at): return f" AND {at} < ($2::date + 1)::timestamp AT TIME ZONE 'America/New_York'" if night else ''
+    def then(at): return by_night(at, night, '$2')
     arrivals = [f'''EXISTS(SELECT 1 FROM prep_inventory.batch_events b WHERE b.store_id=p.store_id AND b.product_id=p.id AND b.kind<>'void'
         AND {since.format(at='b.performed_at')}{then('b.performed_at')} AND NOT EXISTS(SELECT 1 FROM prep_inventory.batch_events n WHERE n.predecessor_id=b.id))''']
     if await conn.fetchval("SELECT to_regclass('prep_inventory.bulk_event_lines') IS NOT NULL"):

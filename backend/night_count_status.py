@@ -77,11 +77,14 @@ async def scope(conn, store):
 async def scope_then(conn, store, night):
     """How many items were planned on each flow when that night ended, for a report on a day gone by: scope() is today's
     plans, so a flow retired or set up since would read as never due or as missed. A retired item that still
-    had stock to count down that night counts, as in scope(). None when prep planning is not set up."""
+    had stock to count down that night counts, and a maker's copy of another store's item doesn't, as in scope().
+    One rule for the dates: what was due goes by what was saved by the end of that day, since nobody could count what
+    wasn't asked for yet; what was found is each count as it stands now, with any correction made since (counts()).
+    None when prep planning is not set up."""
     if not await conn.fetchval("SELECT to_regclass('prep_inventory.planning_versions') IS NOT NULL"): return None
     import prep_observations
     by_flow = await prep_observations.flows_installed(conn)
-    left_out = await prep_observations.retired_cleared(conn, store, night) | await prep_observations.made_for_others(conn, store) if by_flow else set()
+    left_out = await prep_observations.retired_cleared(conn, store, night) | await prep_observations.made_for_others(conn, store, night) if by_flow else set()
     rows = await conn.fetch('''SELECT DISTINCT ON (v.product_id) v.product_id::text AS product_id, v.track FROM prep_inventory.planning_versions v
         JOIN prep_inventory.products p ON p.id=v.product_id WHERE p.store_id=$1 AND v.recorded_at < ($2::date + 1)::timestamp AT TIME ZONE $3
         ORDER BY v.product_id, v.revision DESC''', store, night, ZONE)

@@ -29,14 +29,16 @@ export function lineText(l, base) {
 }
 
 // How many items were planned on a part of the count that night. Today's plans say less of a day gone by: a part retired
-// since was still due then, and one set up since wasn't.
+// since was still due then, and one set up since wasn't. The count itself is shown as it stands now, corrections included.
 const plannedThen = f => f.items_planned_then ?? f.items_in_scope;
+// A saved count is set against itself, not against any plan: it can't be saved without a number or a reason for every item
+// it covered (prep_observations.py), so what it covered is its lines and the ones marked as not counted.
 // The closing count, one row for each part of the walk. over: the night is behind us, so a part nobody saved was missed.
 export function countRows(night, over) {
   return (night?.flows || []).filter(f => f.status === "submitted" || plannedThen(f) !== 0).map(f => {
     const c = f.count, missed = c?.not_counted || [];
     return { track: f.track, name: partName(f.track), event: c?.event_id || f.track, saved: f.status === "submitted", over, whole: !!c?.whole_store, by: c?.counted_by || null, at: c?.performed_at || null, lines: c?.lines ?? null, corrected: !!c?.corrected,
-      planned: f.items_in_scope ?? null, missed: missed.map(m => ({ id: m.product_id || m.name, name: m.name, why: REASON_TEXT[m.reason] || "wasn't counted" })), later: (c?.counted_later || []).map(i => i.name) };
+      missed: missed.map(m => ({ id: m.product_id || m.name, name: m.name, why: REASON_TEXT[m.reason] || "wasn't counted" })), later: (c?.counted_later || []).map(i => i.name) };
   });
 }
 // A count of the whole store is on every part, so its missed items are only counted once.

@@ -943,6 +943,27 @@ class MakerCopyCountTests(BulkFlowCountTests):
         review, _ = await self.save_count(self.flow_body(stamp='2026-10-08T23:00:00-04:00'))
         self.assertEqual(review['scope'], [self.p['product_id']])
 
+    async def test_an_older_night_goes_by_who_the_item_was_made_for_then(self):
+        """Codex on #233: this store's own item until Oct 6, Rudd's copy from then, and its own again from Oct 8."""
+        r = await self.edit(self.payload(track='bulk', weekday_par='5', weekend_par='5'), version=3); self.assertEqual(r.status_code, 200, r.text)
+        async def dated(rudds, *mine):
+            async with self.pool.acquire() as c, c.transaction():
+                await c.execute('SET LOCAL session_replication_role = replica')
+                for revision, day in enumerate(mine, 1):
+                    await c.execute("UPDATE prep_inventory.planning_versions SET recorded_at=($3::text || ' 09:00-04')::timestamptz WHERE product_id=$1 AND revision=$2", UUID(self.p['product_id']), revision, day)
+                await c.execute("UPDATE prep_inventory.planning_versions SET recorded_at=($1::text || ' 09:00-04')::timestamptz WHERE store_id='rudds'", rudds)
+        async def due(day):
+            r = await self.catalog.get(f'/api/pg/purchases/berts/night-count-status/{day}'); self.assertEqual(r.status_code, 200, r.text)
+            return next((f['items_in_scope'], f['items_planned_then']) for f in r.json()['flows'] if f['track'] == 'bulk')
+        await dated('2026-10-01', '2026-10-01', '2026-10-01', '2026-10-06', '2026-10-08')
+        self.assertEqual([await due(f'2026-10-0{d}') for d in (5, 6, 7, 8)], [(1, 1), (1, 0), (1, 0), (1, 1)])
+        # Rudd's only set its item up on Oct 7, so before that there was no store to make it for.
+        await dated('2026-10-07', '2026-10-01', '2026-10-01', '2026-10-06', '2026-10-08')
+        self.assertEqual([await due(f'2026-10-0{d}') for d in (6, 7)], [(1, 1), (1, 0)])
+        # A copy today that was this store's own then was still due then.
+        r = await self.edit(self.payload(track='bulk', weekday_par='0', weekend_par='0'), version=4); self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(await due('2026-10-08'), (0, 1))
+
     async def test_a_bulk_count_saved_before_its_items_left_can_still_be_corrected(self):
         r = await self.edit(self.payload(track='bulk', weekday_par='5', weekend_par='5'), version=3); self.assertEqual(r.status_code, 200, r.text)
         _, saved = await self.save_count(self.flow_body())
