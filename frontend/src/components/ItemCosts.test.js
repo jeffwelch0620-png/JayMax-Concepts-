@@ -51,6 +51,7 @@ const costed = over => ({ available: true, store_id: "berts", start: "2026-09-26
     { product_id: "x", name: "Sample sauce", unit: "fl_oz", makes: "320", batch_cost: null, cost: null, missing: [{ kind: "item", key: "spice", name: "Sample spice", why: "not_bought" }], lines: [{ kind: "item", key: "spice", name: "Sample spice", quantity: "2", unit: "oz", cost: null, known: false }] },
     { product_id: "y", name: "Sample slaw", unit: "lb", makes: null, batch_cost: null, cost: null, missing: [{ kind: "prep", key: "y", name: "Sample slaw", why: "no_recipe" }], lines: [] }],
   buttons: [{ kind: "item", guid: PLATE, name: "Sample plate", cost: "5.122235", missing: [], lines: [{ kind: "prep", key: PREP, name: "Sample steak", quantity: "0.5", unit: "lb", cost: "5.122235", known: true }] },
+    { kind: "item", guid: "half", name: "Sample half", cost: null, so_far: "2.500000", missing: [{ kind: "button", key: "half", name: "Sample half", why: "not_all" }], lines: [{ kind: "prep", key: PREP, name: "Sample sauce", quantity: "0.25", unit: "lb", cost: "2.500000", known: true }] },
     { kind: "item", guid: TEA, name: "Sample tea", cost: null, missing: [{ kind: "button", key: TEA, name: "Sample tea", why: "no_portions" }], lines: [] }], ...over });
 const cost = id => p.box.querySelector(`[data-testid="cost-${id}"]`).textContent;
 
@@ -61,7 +62,9 @@ test("prep items and menu items are costed over the same dates, and each names w
   expect(cost(PREP)).toContain("$10.24 a lb"); expect(cost(PREP)).toContain("$88.00 goes in, 8.59 lb can be used."); expect(cost(PREP)).toContain("10 lb Sample butt$88.00");
   expect(cost("x")).toContain("No cost"); expect(cost("x")).toContain("Sample spice wasn't bought in these dates."); expect(cost("y")).toContain("It has no approved recipe.");
   await p.press("Menu items"); expect(cost(PLATE)).toContain("$5.12"); expect(cost(PLATE)).toContain("0.5 lb Sample steak"); expect(cost(TEA)).toContain("No cost"); expect(cost(TEA)).toContain("only that it uses no tracked prep");
-  expect(p.text()).not.toContain("$0.00"); expect(p.text()).toContain("1 of 2 menu items have a cost");
+  expect(cost("half")).toContain("$2.50 so far"); expect(cost("half")).toContain("Nobody has said this is everything on it");
+  await p.type("Which items to show", "known"); expect(p.text()).not.toContain("Sample half"); await p.type("Which items to show", "all");
+  expect(p.text()).not.toContain("$0.00"); expect(p.text()).toContain("1 of 3 menu items have a full cost");
   await p.type("Find an item cost", "steak"); expect(p.text()).toContain("Sample plate"); expect(p.text()).not.toContain("Sample tea");
 });
 test("a store with no menu portions table or no buttons set up says which", async () => {

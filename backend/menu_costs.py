@@ -10,7 +10,9 @@ one item (steaks and tips from a sirloin) share its cost by weight. A prep item 
 along. The newest approved recipe is the one that counts, also where a recipe further up was approved on an older one.
 
 A read only: nothing is written, and no batch, stock or food cost record is touched. A cost is shown only when every
-part of it is known. A missing part is named; it is never taken as free.
+part of it is known. A missing part is named; it is never taken as free. For a button that also takes somebody saying
+that what is set up is everything on it (menu_portions.py): the app can't see a bun nobody entered. Until then, and
+always where that can't be saved yet, what is set up comes back as so_far and the cost stays unknown.
 """
 from datetime import date, datetime
 from decimal import Decimal, localcontext
@@ -24,7 +26,7 @@ import prep_observations
 from item_costs import shown
 from purchase_api import serial
 
-NO_RECIPE, CIRCLE, NO_PORTIONS = 'no_recipe', 'circle', 'no_portions'
+NO_RECIPE, CIRCLE, NO_PORTIONS, NOT_ALL = 'no_recipe', 'circle', 'no_portions', 'not_all'
 TABLES = ('prep_inventory.products', 'prep_inventory.product_versions', 'prep_inventory.recipe_versions', 'prep_inventory.recipe_lines')
 
 
@@ -107,7 +109,8 @@ async def left_out(conn, store):
 
 
 async def button_costs(conn, store, day, items, preps):
-    """Every Toast item and add-on somebody has set up, with what one sold costs on that day's portions."""
+    """Every Toast item and add-on somebody has set up, with what one sold costs on that day's portions. cost is the whole
+    cost or None; so_far is what the lines on it add up to while nobody has said they are everything."""
     if not await menu_portions.installed(conn): return None
     prep_rows, item_rows, names = {}, {}, {}
     for rows, out in ((await menu_portions.portion_rows(conn, store), prep_rows), (await menu_portions.item_rows(conn, store), item_rows)):
@@ -116,18 +119,20 @@ async def button_costs(conn, store, day, items, preps):
             out.setdefault(key, []).append(r)
             if key not in names or r['recorded_at'] > names[key][0]: names[key] = (r['recorded_at'], r['sold_name'])
     called = {r['code']: r['name'] for r in await conn.fetch('SELECT code, name FROM public.items WHERE code=ANY($1::text[])',
-                                                              sorted({r['item_code'] for rows in item_rows.values() for r in rows}))}
+                                                              sorted({r['item_code'] for rows in item_rows.values() for r in rows if r['item_code'] is not None}))}
     out = []
     for key, (_, name) in names.items():
         prepared, no_prep = menu_portions.lines_on(prep_rows.get(key, []), day)
-        straight = menu_portions.items_on(item_rows.get(key, []), day)
+        straight, everything = menu_portions.items_on(item_rows.get(key, []), day)
+        units = {r['item_code']: r['base_unit'] for r in item_rows.get(key, [])}
         if not prepared and not straight and not no_prep: continue          # cleared: it is missing on the portions page
         lines = ([prep_line(preps, p, q, preps[p]['unit']) for p, q in prepared.items()]
-                 + [item_line(items, c, called.get(c, c), q, items[c]['unit'] if c in items else item_rows[key][-1]['base_unit']) for c, q in straight.items()])
+                 + [item_line(items, c, called.get(c, c), q, items[c]['unit'] if c in items else units[c]) for c, q in straight.items()])
         total, missing = add_up(lines)
         # "Uses no tracked prep" with no item on it (a tea) has a cost nobody has told the app about.
-        if not lines: missing = [{'kind': 'button', 'key': str(key[1]), 'name': name, 'why': NO_PORTIONS}]
-        out.append({'kind': key[0], 'guid': key[1], 'name': name, 'cost': total, 'lines': lines, 'missing': missing})
+        if not lines or not everything: missing = missing + [{'kind': 'button', 'key': str(key[1]), 'name': name, 'why': NOT_ALL if lines else NO_PORTIONS}]
+        out.append({'kind': key[0], 'guid': key[1], 'name': name, 'cost': total if everything else None, 'so_far': None if everything else total,
+                    'lines': lines, 'missing': missing})
     return sorted(out, key=lambda b: (b['kind'] != 'item', b['name'].lower()))
 
 
@@ -151,6 +156,6 @@ def create_router(pool_factory, store_check, manager_authorize, clock=lambda: da
             return serial({'available': True, 'store_id': store, 'start': start, 'end': end, 'waiting_invoices': await item_costs.waiting(conn, store, start, end),
                            'preps': [{**p, 'cost': shown(p['cost']), 'batch_cost': shown(p['batch_cost']), 'lines': present_lines(p['lines'])}
                                      for p in sorted(preps.values(), key=lambda p: p['name'].lower()) if str(p['product_id']) not in hidden],
-                           'buttons': None if buttons is None else [{**b, 'cost': shown(b['cost']), 'lines': present_lines(b['lines'])} for b in buttons]})
+                           'buttons': None if buttons is None else [{**b, 'cost': shown(b['cost']), 'so_far': shown(b['so_far']), 'lines': present_lines(b['lines'])} for b in buttons]})
 
     return router

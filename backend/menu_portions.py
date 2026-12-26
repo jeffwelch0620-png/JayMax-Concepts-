@@ -16,7 +16,8 @@ made before the range). Menu items with no portions show as missing, never as ze
 
 Some food reaches the plate with no prep recipe in between (cheese on a pizza, a bun). Those lines name the purchased
 item instead (menu_item_portions, Jeff 2026-12-25). They are for what a menu item costs (menu_costs.py) and are never
-part of the comparison above: a menu item with only such lines is saved as using no tracked prep.
+part of the comparison above: a menu item with only such lines is saved as using no tracked prep. The same table holds
+whether somebody said that what is set up is everything on it. Each change says it anew: one that doesn't takes it back.
 
 Read only on food records: portions are a planning reference. Nothing here changes stock, food or
 accounting records and nothing is deducted automatically (Inventory stays the only writer).
@@ -85,6 +86,7 @@ class PortionChange(BaseModel):
     no_prep: bool = False
     lines: list[Line] = Field(default_factory=list, max_length=MAX_LINES)
     items: list[ItemLine] | None = Field(default=None, max_length=MAX_LINES)   # None: from an app that doesn't know them; they stay as they are
+    everything: bool = False        # nothing that goes on it is left out, so its cost is the whole cost
     reason: str = Field(default='', max_length=500)
 
     @field_validator('sold_name', 'reason')
@@ -100,6 +102,7 @@ class PortionChange(BaseModel):
         if self.no_prep and self.lines: raise ValueError('An item that uses no tracked prep has no portions')
         if len({line.product_id for line in self.lines}) != len(self.lines): raise ValueError('List each prep item once')
         if len({line.item_code for line in self.items or ()}) != len(self.items or ()): raise ValueError('List each purchased item once')
+        if self.everything and not (self.lines or self.items): raise ValueError('Add what goes on it before saying that is everything')
         return self
 
 
@@ -117,8 +120,9 @@ def lines_on(rows, day):
 
 
 def items_on(rows, day):
-    """The purchased items that stand on a business date, by the same rule: {item_code: quantity > 0}."""
-    return lines_on([{**r, 'product_id': r['item_code']} for r in rows], day)[0]
+    """The purchased items that stand on a business date, by the same rule, and whether somebody said that is
+    everything on it: ({item_code: quantity > 0}, everything)."""
+    return lines_on([{**r, 'product_id': r['item_code']} for r in rows], day)
 
 
 def with_portions(grouped, start, end):
@@ -192,9 +196,10 @@ async def menu(conn, store, today, source=None):
         s = sold.get(key) or {'kind': key[0], 'guid': key[1], 'name': grouped[key][-1]['sold_name'], 'quantity': Decimal(0), 'amount': Decimal(0)}
         lines, no_prep = lines_on(grouped.get(key, []), today)
         rows = grouped.get(key, [])
-        items = items_on(straight.get(key, []), today)
+        items, everything = items_on(straight.get(key, []), today)
         out.append({**s, 'no_prep': no_prep, 'lines': [{'product_id': k, 'base_quantity': v} for k, v in lines.items()],
                     'items': [{'item_code': k, 'base_quantity': v} for k, v in items.items()],
+                    'everything': everything and bool(lines or items),
                     'status': 'mapped' if lines or items else 'no_prep' if no_prep else 'missing',
                     'changes': len({r['request_key'] for r in rows}), 'last_changed_at': rows[-1]['recorded_at'] if rows else None})
     out.sort(key=lambda r: (r['kind'] != 'item', -(r['amount'] or 0), -(r['quantity'] or 0), r['name']))
@@ -206,10 +211,10 @@ async def save(pool, store, actor, body, key):
     toast = analytics.TOAST_STORE.get(store)
     fetched = await toast_sales.for_change(toast, body.sold_kind, body.sold_guid)
     # A change with no word on purchased items keeps the fingerprint it had before there were any, so a retry still matches.
-    digest = fingerprint(serial({'store': store, 'actor': actor, 'change': body.model_dump(mode='json', exclude={'items'} if body.items is None else None)})).hex()
+    digest = fingerprint(serial({'store': store, 'actor': actor, 'change': body.model_dump(mode='json', exclude=({'items'} if body.items is None else set()) | (set() if body.everything else {'everything'}))})).hex()
     async with pool.acquire() as conn, conn.transaction():
         if not await installed(conn): raise HTTPException(503, 'Menu portions are awaiting their migration')
-        if body.items and not await items_installed(conn): raise HTTPException(503, 'Items used straight from the case are awaiting their migration')
+        if (body.items or body.everything) and not await items_installed(conn): raise HTTPException(503, 'Items used straight from the case are awaiting their migration')
         source = fetched or toast_sales.Local(conn)
         if toast is None or await source.problem(): raise HTTPException(503, 'Toast sales are not available to this server')
         await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended('menu-portions:'||$1||':'||$2,0))", store, str(body.sold_guid))
@@ -231,7 +236,7 @@ async def save(pool, store, actor, body, key):
         bases = {r['item_code']: r['base_unit'] for r in await purchased(conn, store)} if uses else {}
         if set(uses) - set(bases): raise HTTPException(422, "Choose this store's purchased items, with their unit set up")
         # What stands once this is saved. An older app sends no items, so those saved before stay.
-        stays = {k for k, v in items_on(straight, body.effective_from).items()} if body.items is None else set(uses)
+        stays = {k for k, v in items_on(straight, body.effective_from)[0].items()} if body.items is None else set(uses)
         no_prep = body.no_prep or (not wanted and bool(stays))
         # Lines used before but left out now are set to zero from the same date; the marker is written once used.
         earlier = {r['product_id']: r['base_unit'] for r in history if r['product_id'] is not None}
@@ -240,8 +245,9 @@ async def save(pool, store, actor, body, key):
         if no_prep or any(r['product_id'] is None for r in history):
             rows.append((None, None, Decimal(1 if no_prep else 0)))
         if not rows: raise HTTPException(422, 'Add a prep item or mark the item as using no tracked prep')
-        used = {r['item_code']: r['base_unit'] for r in straight} if body.items is not None else {}
+        used = {r['item_code']: r['base_unit'] for r in straight if r['item_code'] is not None} if body.items is not None else {}
         item_lines = [(c, bases[c], q) for c, q in uses.items()] + [(c, used[c], Decimal(0)) for c in sorted(set(used) - set(uses))]
+        if body.everything or any(r['item_code'] is None for r in straight): item_lines.append((None, None, Decimal(1 if body.everything else 0)))
         for product, unit, quantity in rows:
             await conn.execute(f'''INSERT INTO {TABLE}(id,store_id,sold_kind,sold_guid,sold_name,product_id,base_unit,base_quantity,
                 effective_from,reason,recorded_by,request_key,request_fingerprint) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)''',
@@ -260,8 +266,8 @@ async def history(conn, store, kind, guid):
     names = {r['product_id']: r['name'] for r in await products(conn, store)}
     changes = [{**dict(r), 'product_name': names.get(r['product_id'])} for r in await portion_rows(conn, store, kind, guid)]
     straight = await item_rows(conn, store, kind, guid)
-    called = {r['code']: r['name'] for r in await conn.fetch('SELECT code, name FROM public.items WHERE code=ANY($1::text[])', [r['item_code'] for r in straight])} if straight else {}
-    changes += [{**dict(r), 'item_name': called.get(r['item_code'])} for r in straight]
+    called = {r['code']: r['name'] for r in await conn.fetch('SELECT code, name FROM public.items WHERE code=ANY($1::text[])', [r['item_code'] for r in straight if r['item_code'] is not None])} if straight else {}
+    changes += [{**dict(r), 'item_name': called.get(r['item_code']), 'everything': r['item_code'] is None} for r in straight]
     return {'available': True, 'changes': sorted(changes, key=lambda r: r['recorded_at'], reverse=True)}
 
 

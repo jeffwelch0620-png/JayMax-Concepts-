@@ -27,6 +27,7 @@ function Editor({ rid, item, products, purchased, onSaved, onClose }) {
   const inBase = l => { const q = l.quantity.trim(); return isMoreThanZero(q) ? times(q, MEASURES[base(l.item_code)]?.[l.unit || base(l.item_code)] || "1").replace(/(\.\d{12})\d+$/, "$1") : q; };
   // The server marks a button with only such items as using no prep. Shown as nobody's choice, so taking the items off leaves it missing.
   const [noPrep, setNoPrep] = useState(item.no_prep && !item.items?.length);
+  const [everything, setEverything] = useState(!!item.everything);
   const [fromStart, setFromStart] = useState(true);
   const [from, setFrom] = useState("");
   const [reason, setReason] = useState("");
@@ -38,6 +39,8 @@ function Editor({ rid, item, products, purchased, onSaved, onClose }) {
   const body = { sold_kind: item.kind, sold_guid: item.guid, sold_name: item.name, no_prep: noPrep, reason: reason.trim(),
     effective_from: fromStart ? null : from || null, lines: noPrep ? [] : lines.filter(l => l.product_id).map(l => ({ product_id: l.product_id, base_quantity: l.base_quantity.trim() })),
     ...(purchased ? { items: straight.filter(l => l.item_code).map(l => ({ item_code: l.item_code, base_quantity: inBase(l) })) } : {}) };
+  // Said about what is being saved. A server that can't keep it yet (no purchased list) is never sent it.
+  const some = body.lines.length + (body.items?.length || 0) > 0; if (purchased) body.everything = everything && some;
   const signature = JSON.stringify(body);
   useEffect(() => { api.menuPortionHistory(rid, item.kind, item.guid).then(h => setHistory(h.changes || [])).catch(() => setHistory([])); }, [rid, item.kind, item.guid]);
   const save = () => {
@@ -104,6 +107,10 @@ function Editor({ rid, item, products, purchased, onSaved, onClose }) {
           </div>
         ))}
         <button className={btnGhost} onClick={() => setStraight([...straight, { item_code: "", quantity: "", unit: "" }])} data-testid="portion-add-item">Add an item from the case</button>
+        <label className="flex items-center gap-2 text-sm text-slate-300 mt-3">
+          <input type="checkbox" checked={everything && some} disabled={!some} onChange={e => setEverything(e.target.checked)} data-testid="portion-everything" />
+          This is everything on it, so what it costs is the whole cost
+        </label>
       </div>}
       <div className="flex flex-wrap gap-3 items-end mb-3">
         <Field label="Applies">
@@ -124,7 +131,7 @@ function Editor({ rid, item, products, purchased, onSaved, onClose }) {
         <details className="mt-3 text-xs text-slate-500">
           <summary className="cursor-pointer">Earlier changes ({history.length} lines)</summary>
           <ul className="mt-1 space-y-0.5">
-            {history.map(h => <li key={h.id}>{h.recorded_at?.slice(0, 16).replace("T", " ")} · {h.item_code ? `${h.item_name || h.item_code}: ${num(h.base_quantity)} ${h.base_unit}` : h.product_id ? `${name(h.product_id)}: ${num(h.base_quantity)} ${h.base_unit}` : Number(h.base_quantity) ? "uses no tracked prep" : "tracked prep again"}
+            {history.map(h => <li key={h.id}>{h.recorded_at?.slice(0, 16).replace("T", " ")} · {h.everything ? (Number(h.base_quantity) ? "this is everything on it" : "no longer said to be everything on it") : h.item_code ? `${h.item_name || h.item_code}: ${num(h.base_quantity)} ${h.base_unit}` : h.product_id ? `${name(h.product_id)}: ${num(h.base_quantity)} ${h.base_unit}` : Number(h.base_quantity) ? "uses no tracked prep" : "tracked prep again"}
               {h.effective_from ? ` from ${h.effective_from}` : " from the start"} · {h.recorded_by}{h.reason ? ` · ${h.reason}` : ""}</li>)}
           </ul>
         </details>

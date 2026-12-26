@@ -87,6 +87,17 @@ class ReadinessConfigurationTests(unittest.TestCase):
         backend['PREP_BATCHES_ENABLED']='yes';self.assertIn('explicit true/false',str(readiness.configuration(backend,frontend)['problems']))
         backend['PREP_BATCHES_ENABLED']=' true ';self.assertIn('explicit true/false',str(readiness.configuration(backend,frontend)['problems']))
 
+    def test_a_later_extension_is_outside_every_installer_and_says_how_it_comes_and_goes(self):
+        guide=(readiness.ROOT/'migrations/APPLY_ORDER.md').read_text(encoding='utf-8')
+        for name,known in readiness.EXTENSIONS.items():
+            for sealed in (readiness.MIGRATIONS,readiness.ORIGINAL_NATIVE_MIGRATIONS,readiness.RUNTIME_CANDIDATE_MIGRATIONS):self.assertNotIn(name,sealed)
+            self.assertTrue((readiness.ROOT/known['undo']).is_file() and (readiness.ROOT/'migrations'/known['after']).is_file())
+            for said in (name,known['after'],known['undo']):self.assertIn(said,guide)
+            entry=readiness.migration_entry(name);tables=set(entry['tables']);self.assertTrue(tables and entry['functions'] and entry['triggers'] and entry['indexes'])
+            whole={'tables':tables,'functions':set(entry['functions']),'triggers':set(entry['triggers']),'indexes':set(entry['indexes'])}
+            state=lambda **gone:readiness.extension_state(entry,{**whole,**{k:set() for k in gone}})['status']
+            self.assertEqual((state(),state(triggers=1),state(tables=1,triggers=1,indexes=1)),('objects_present_not_checksum_proof','partial','not_applied'))
+
     def test_plan_covers_native_files_once_and_excludes_already_applied_recurring_file(self):
         expected={p.name for p in (readiness.ROOT/'migrations').glob('*.sql')} - {'20260930_recurring_prep_items.sql','20261025_manager_handoff_notes.sql','20261029_salad_manager_notes.sql',
             '20261111_prep_task_handoffs.sql','20261113_menu_portions.sql','20261119_auditor_position.sql','20261221_staff_roster_roles.sql',

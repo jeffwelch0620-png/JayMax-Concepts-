@@ -402,6 +402,8 @@ OFFLINE_CLASSES += ['menu_costs::CostModelTests']
 DATABASE_CASES += tuple(('menu_costs','MenuCostDatabaseTests',name) for name in (
  'test_trim_makes_the_usable_pound_cost_more_all_the_way_to_the_button',
  'test_a_prep_item_inside_another_carries_its_cost_and_the_newest_recipe_counts',
+ 'test_a_cost_is_the_whole_cost_only_once_somebody_says_that_is_everything_on_it',
+ 'test_a_price_nobody_knows_leaves_no_cost_and_no_so_far',
  'test_what_is_missing_is_named_and_never_free',
  'test_a_button_with_only_purchased_items_leaves_prep_against_sales_as_it_was',
  'test_changes_replay_replace_and_are_refused_as_one',

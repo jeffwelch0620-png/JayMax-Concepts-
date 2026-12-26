@@ -10,6 +10,7 @@ BEGIN
  LOCK TABLE prep_inventory.menu_item_portions IN ACCESS EXCLUSIVE MODE;
  IF EXISTS (SELECT 1 FROM prep_inventory.menu_item_portions) THEN
   EXECUTE format('ALTER INDEX prep_inventory.menu_item_portions_sold RENAME TO %I', kept || '_sold');
+  EXECUTE format('ALTER INDEX prep_inventory.menu_item_portions_request_line RENAME TO %I', kept || '_line');
   EXECUTE format('ALTER TABLE prep_inventory.menu_item_portions RENAME TO %I', kept);
   RAISE NOTICE 'Kept as prep_inventory.%', kept;
  ELSE

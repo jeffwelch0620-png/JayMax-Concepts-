@@ -50,6 +50,10 @@ MIGRATIONS=(
     '20261221_count_zone_units.sql', '20261221_count_flows.sql', '20261222_maker_copies_uncounted.sql', '20261223_count_missed_items.sql',
     '20261224_bulk_sheet_entries.sql', '20261224_usf_unlisted_store_cost.sql',
     '20261224_made_not_received.sql', '20261225_usf_pickup_invoice_posting.sql')
+# Later tables outside the native list: each is applied by itself, on its own yes, and the app runs with or without it.
+# migration_plan() and the installers never include them. inspect() says whether each is there; half there is an issue.
+EXTENSIONS={'20261225_menu_item_portions.sql':{'after':'20261113_menu_portions.sql','undo':'tools/ops/undo_20261225_menu_item_portions.sql',
+    'without':'Menu portions works as before; no menu item shows a full cost'}}
 # Historical installation receipts and the unapproved runtime candidate retain
 # their reviewed baselines. Later feature DDL never becomes part of those receipts.
 ORIGINAL_NATIVE_MIGRATIONS=MIGRATIONS[:MIGRATIONS.index('20261013_purchase_source_lookup_index.sql')]
@@ -100,15 +104,16 @@ def configuration(backend,frontend):
         'staffPersonalLogin':{'backend':login,'frontend':login_view},'analytics':{'backend':insight,'frontend':insight_view},
         'allNativeFeaturesHeld':not any(values.values()),'secretValuesIncluded':False}
 
+def migration_entry(name):
+    raw=(ROOT/'migrations'/name).read_bytes();text=raw.decode('utf-8-sig')
+    tables=sorted(set(re.findall(r'CREATE\s+TABLE\s+([a-z_]+\.[a-z_]+)',text,re.I)))
+    functions=sorted(set(re.findall(r'CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+([a-z_]+\.[a-z_]+)',text,re.I)))
+    triggers=sorted(set(re.findall(r'CREATE\s+(?:CONSTRAINT\s+)?TRIGGER\s+([a-z_]+)\s+[^;]*?\s+ON\s+([a-z_]+\.[a-z_]+)\b',text,re.I|re.S)))
+    indexes=sorted(set(re.findall(r'CREATE\s+(?:UNIQUE\s+)?INDEX\s+([a-z_]+)\s+ON\s+([a-z_]+\.[a-z_]+)\b',text,re.I)))
+    return {'file':name,'sha256':hashlib.sha256(raw).hexdigest(),'tables':tables,'functions':functions,'triggers':triggers,'indexes':indexes}
+
 def migration_plan():
-    entries=[]
-    for name in MIGRATIONS:
-        raw=(ROOT/'migrations'/name).read_bytes();text=raw.decode('utf-8-sig')
-        tables=sorted(set(re.findall(r'CREATE\s+TABLE\s+([a-z_]+\.[a-z_]+)',text,re.I)))
-        functions=sorted(set(re.findall(r'CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+([a-z_]+\.[a-z_]+)',text,re.I)))
-        triggers=sorted(set(re.findall(r'CREATE\s+(?:CONSTRAINT\s+)?TRIGGER\s+([a-z_]+)\s+[^;]*?\s+ON\s+([a-z_]+\.[a-z_]+)\b',text,re.I|re.S)))
-        indexes=sorted(set(re.findall(r'CREATE\s+(?:UNIQUE\s+)?INDEX\s+([a-z_]+)\s+ON\s+([a-z_]+\.[a-z_]+)\b',text,re.I)))
-        entries.append({'file':name,'sha256':hashlib.sha256(raw).hexdigest(),'tables':tables,'functions':functions,'triggers':triggers,'indexes':indexes})
+    entries=[migration_entry(name) for name in MIGRATIONS]
     return {'base':'Existing reviewed application public schema; reference snapshot is not a live migration',
         'alreadyInBase':'20260930_recurring_prep_items.sql','applyAutomatically':False,'migrations':entries,
         'limit':'Catalog presence is not proof of an applied file checksum. Retain hosted migration history and review partially installed objects before any DDL.'}
@@ -173,6 +178,18 @@ async def inspect_index_contracts(conn):
             if differences:issues.append({'kind':'index_contract','object':name,'reason':'definition_or_state','fields':differences})
     return issues
 
+def missing_objects(entry,present):
+    return ([table for table in entry['tables'] if table not in present['tables']]
+        +[name+'()' for name in entry['functions'] if name not in present['functions']]
+        +[table+':'+name for name,table in entry['triggers'] if (name,table) not in present['triggers']]
+        +[table+':'+name for name,table in entry['indexes'] if (name,table) not in present['indexes']])
+
+def extension_state(entry,present):
+    """not_applied: its tables aren't there (a kept copy from an undo still uses its guard function), which is allowed."""
+    missing=missing_objects(entry,present)
+    status='objects_present_not_checksum_proof' if not missing else 'partial' if set(entry['tables'])&set(present['tables']) else 'not_applied'
+    return {'file':entry['file'],'status':status,'missingObjects':missing,**EXTENSIONS[entry['file']]}
+
 async def inspect(conn,client_roles=('anon','authenticated'),stores=(),*,migration_baseline='current'):
     plan=migration_plan();issues=[];warnings=[];installed=[]
     if migration_baseline == 'source_index_v1':
@@ -185,20 +202,14 @@ async def inspect(conn,client_roles=('anon','authenticated'),stores=(),*,migrati
         await conn.execute("SET LOCAL statement_timeout='20s'")
         await conn.execute("SET LOCAL search_path=pg_catalog")
         role=await conn.fetchrow('SELECT current_user AS name,rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user')
-        present=await migration_object_presence(conn,plan['migrations'])
+        later=[migration_entry(name) for name in EXTENSIONS]
+        present=await migration_object_presence(conn,plan['migrations']+later)
         for entry in plan['migrations']:
-            missing=[]
-            for table in entry['tables']:
-                if table not in present['tables']:missing.append(table)
-            for name in entry['functions']:
-                if name not in present['functions']:missing.append(name+'()')
-            for name,table in entry['triggers']:
-                if (name,table) not in present['triggers']:missing.append(table+':'+name)
-            for name,table in entry['indexes']:
-                if (name,table) not in present['indexes']:
-                    missing.append(table+':'+name)
+            missing=missing_objects(entry,present)
             installed.append({'file':entry['file'],'missingObjects':missing,'status':'missing_or_partial' if missing else 'objects_present_not_checksum_proof'})
             if missing:issues.append({'kind':'schema','file':entry['file'],'missingObjects':missing})
+        extensions=[extension_state(entry,present) for entry in later]
+        issues.extend({'kind':'schema','file':e['file'],'missingObjects':e['missingObjects']} for e in extensions if e['status']=='partial')
         issues.extend(await inspect_index_contracts(conn))
         for table in ('public.app_users','public.store_state','public.stores'):
             if not await conn.fetchval('SELECT to_regclass($1) IS NOT NULL',table):issues.append({'kind':'base_schema','object':table})
@@ -251,7 +262,7 @@ async def inspect(conn,client_roles=('anon','authenticated'),stores=(),*,migrati
             'reason':'Later DDL can reintroduce access. Inspect again after each migration; defaults belong to their creating role.'})
         foreign=await conn.fetch('SELECT n.nspname,c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=ANY($1::text[]) AND c.relowner<>(SELECT oid FROM pg_roles WHERE rolname=current_user)',list(PRIVATE))
         if foreign and not role['rolsuper']:issues.append({'kind':'backend_owner_access_not_proven','reason':'Configured backend must own the native objects or have an explicitly reviewed role grant model'})
-    return {'status':'held' if issues else 'passed','issues':issues,'warnings':warnings,'migrations':installed,'readOnly':True,
+    return {'status':'held' if issues else 'passed','issues':issues,'warnings':warnings,'migrations':installed,'extensions':extensions,'readOnly':True,
         'migrationBaseline':migration_baseline,
         'operationalReleaseApproved':False,'externalChecksPending':['Hosted Data API exposed schemas/configuration','Reviewed applied migration checksums','Operational backup and isolated hosted restore','Application connection recycle and browser walkthrough'],
         'limits':'Catalog/ACL checks only; no business rows, credentials, migration or restore performed.'}

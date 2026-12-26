@@ -50,7 +50,7 @@ def guides():
               '[20261225_menu_item_portions.sql](20261225_menu_item_portions.sql) (purchased items used straight on a menu button) '
               'adds one append-only table, `prep_inventory.menu_item_portions`; apply it after `20261113_menu_portions.sql`. It '
               'seeds nothing, changes no stock or food records and is outside the native installers. Until it is applied, Menu '
-              'portions works as before and menu costs count prep items only. Where the backend role is not the table owner, grant '
+              'portions works as before and no menu item shows a full cost, only its prep so far. Where the backend role is not the table owner, grant '
               'it SELECT and INSERT on `prep_inventory.menu_item_portions`. Undo with '
               '`tools/ops/undo_20261225_menu_item_portions.sql`, which keeps any rows under a dated name.\n\n'
               '[20261203_agent_issues_par_proposals.sql](20261203_agent_issues_par_proposals.sql) (Bulk Prep agent records) adds '

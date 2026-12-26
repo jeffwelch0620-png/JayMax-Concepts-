@@ -11,6 +11,7 @@ import httpx
 from fastapi import FastAPI, HTTPException
 from pydantic import ValidationError
 
+import deployment_readiness as readiness
 import item_costs
 import menu_costs as costs
 import menu_portions as portions
@@ -41,6 +42,9 @@ class CostModelTests(unittest.TestCase):
         line = {'item_code': 'cheese', 'base_quantity': '1'}
         for bad in ([line, line], [line | {'base_quantity': '0'}], [line | {'base_quantity': '0.1234567890123'}], [line | {'item_code': ''}], [line | {'price': '1'}]):
             with self.assertRaises(ValidationError): portions.PortionChange(**base, items=bad)
+        for empty in ({}, {'items': []}, {'no_prep': True}):
+            with self.assertRaises(ValidationError): portions.PortionChange(**base, **empty, everything=True)
+        self.assertTrue(portions.PortionChange(**base, items=[line], everything=True).everything)
 
     def test_the_migration_is_append_only_and_seeds_nothing(self):
         sql = (ROOT / MIGRATION).read_text(encoding='utf-8')
@@ -102,9 +106,9 @@ class MenuCostDatabaseTests(menu.observations.PrepObservationTests):
         prep = await self.prep()
         self.assertEqual((D(prep['makes']), D(prep['batch_cost']), D(prep['cost']), prep['missing']), (D(48), item_costs.shown(raw * 60), item_costs.shown(usable), []))
         # One plate: 0.5 lb of the prep item, and 0.25 lb of the item straight from the case.
-        saved = await self.set(menu.ITEM, ['0.5'], {'test_food': '0.25'}); self.assertEqual((saved.status_code, saved.json()['saved']), (200, 2), saved.text)
+        saved = await self.set(menu.ITEM, ['0.5'], {'test_food': '0.25'}, everything=True); self.assertEqual((saved.status_code, saved.json()['saved']), (200, 3), saved.text)
         plate = await self.button()
-        self.assertEqual(D(plate['cost']), item_costs.shown(usable / 2 + raw / 4))
+        self.assertEqual((D(plate['cost']), plate['so_far'], plate['missing']), (item_costs.shown(usable / 2 + raw / 4), None, []))
         self.assertEqual([(l['kind'], D(l['quantity'])) for l in plate['lines']], [('prep', D('0.5')), ('item', D('0.25'))])
 
     async def test_a_prep_item_inside_another_carries_its_cost_and_the_newest_recipe_counts(self):
@@ -117,11 +121,44 @@ class MenuCostDatabaseTests(menu.observations.PrepObservationTests):
         better = item_costs.shown(await self.unit_cost() * 60 / 50)
         self.assertEqual([D((await self.prep(n))['cost']) for n in ('Prepared protein', 'Invented marinated protein')], [better, better])
 
+    async def test_a_cost_is_the_whole_cost_only_once_somebody_says_that_is_everything_on_it(self):
+        await self.purchase()
+        raw = await self.unit_cost(); half = item_costs.shown(raw * 60 / 48 / 2)
+        # Prep only, as the portions already set up are: a bun nobody entered can't be seen, so it isn't the plate's cost.
+        self.assertEqual((await self.set(menu.ITEM, ['0.5'])).status_code, 200)
+        plate = await self.button()
+        self.assertEqual((plate['cost'], D(plate['so_far']), [m['why'] for m in plate['missing']]), (None, half, [costs.NOT_ALL]))
+        # Prep and an item from the case, still not said to be all. Then said, and taken back by a change that doesn't say it.
+        both = item_costs.shown(raw * 60 / 48 / 2 + raw / 4)
+        for everything, items in ((False, {'test_food': '0.25'}), (True, {'test_food': '0.25'}), (None, None)):
+            more = {} if everything is None else {'everything': everything}
+            self.assertEqual((await self.set(menu.ITEM, ['0.5'], items, **more)).status_code, 200)
+            plate = await self.button()
+            self.assertEqual((D(plate['cost'] or 0), D(plate['so_far'] or 0)), (both, 0) if everything else (0, both), everything)
+            sold = {s['name']: s for s in (await self.portions.get('/api/pg/menu-portions/berts')).json()['sold']}
+            self.assertEqual(sold['Invented Plate']['everything'], bool(everything))
+        history = (await self.portions.get('/api/pg/menu-portions/berts/history', params={'kind': 'item', 'guid': str(menu.ITEM)})).json()['changes']
+        self.assertEqual([D(h['base_quantity']) for h in history if h.get('everything')], [D(0), D(1)])
+
+    async def test_a_price_nobody_knows_leaves_no_cost_and_no_so_far(self):
+        # An item with no invoice beside a prep item that has one, whether or not it is said to be everything.
+        await self.purchase()
+        async with self.pool.acquire() as c:
+            await c.execute("INSERT INTO public.items(code,name,base_unit,item_type,active) SELECT 'bun','Invented bun','each',item_type,true FROM public.items WHERE code='test_food'")
+            await c.execute("INSERT INTO public.store_items SELECT (jsonb_populate_record(s, '{\"item_code\":\"bun\"}')).* FROM public.store_items s WHERE s.store_id='berts' AND s.item_code='test_food'")
+            await c.execute("INSERT INTO purchasing.item_bases SELECT (jsonb_populate_record(b, '{\"item_code\":\"bun\",\"base_unit\":\"each\"}')).* FROM purchasing.item_bases b WHERE b.store_id='berts' AND b.item_code='test_food'")
+        for everything in (True, False):
+            saved = await self.set(menu.ITEM, ['0.5'], {'bun': '1'}, everything=everything); self.assertEqual(saved.status_code, 200, saved.text)
+            plate = await self.button()
+            self.assertEqual((plate['cost'], plate['so_far']), (None, None))
+            self.assertEqual([(m['key'], m['why']) for m in plate['missing']][0], ('bun', item_costs.NOT_BOUGHT))
+            self.assertEqual([m['why'] for m in plate['missing']][1:], [] if everything else [costs.NOT_ALL])
+
     async def test_what_is_missing_is_named_and_never_free(self):
         self.assertEqual((await self.set(menu.ITEM, ['0.5'])).status_code, 200)
         self.assertEqual((await self.set(menu.DRINK, no_prep=True, name='Invented Tea')).status_code, 200)
         plate, tea = await self.button(), await self.button('Invented Tea')
-        self.assertEqual((plate['cost'], [(m['kind'], m['key']) for m in plate['missing']]), (None, [('item', 'test_food')]))
+        self.assertEqual((plate['cost'], [(m['kind'], m['key']) for m in plate['missing']]), (None, [('item', 'test_food'), ('button', str(menu.ITEM))]))
         self.assertEqual((tea['cost'], tea['missing'][0]['why']), (None, costs.NO_PORTIONS))
         bare = await self.product('No recipe yet'); self.assertEqual(bare['name'], 'No recipe yet')
         self.assertEqual(((await self.prep('No recipe yet'))['cost'], (await self.prep('No recipe yet'))['missing'][0]['why']), (None, costs.NO_RECIPE))
@@ -129,7 +166,7 @@ class MenuCostDatabaseTests(menu.observations.PrepObservationTests):
 
     async def test_a_button_with_only_purchased_items_leaves_prep_against_sales_as_it_was(self):
         await self.purchase()
-        self.assertEqual((await self.set(menu.ITEM, items={'test_food': '0.375'})).status_code, 200)
+        self.assertEqual((await self.set(menu.ITEM, items={'test_food': '0.375'}, everything=True)).status_code, 200)
         self.assertEqual(D((await self.button())['cost']), item_costs.shown(await self.unit_cost() * D('0.375')))
         async with self.pool.acquire() as c: report = await portions.prep_against_sales(c, 'berts', date(2026, 10, 5), date(2026, 10, 6), None)
         self.assertEqual([m['name'] for m in report['missing_items']], ['Invented Tea'], 'the plate is answered for: it uses no tracked prep')
@@ -158,8 +195,8 @@ class MenuCostDatabaseTests(menu.observations.PrepObservationTests):
     async def test_a_change_from_a_date_is_the_cost_from_that_date(self):
         await self.purchase()
         raw = await self.unit_cost()
-        self.assertEqual((await self.set(menu.ITEM, items={'test_food': '1'})).status_code, 200)
-        self.assertEqual((await self.set(menu.ITEM, items={'test_food': '2'}, effective_from='2026-10-08')).status_code, 200)
+        self.assertEqual((await self.set(menu.ITEM, items={'test_food': '1'}, everything=True)).status_code, 200)
+        self.assertEqual((await self.set(menu.ITEM, items={'test_food': '2'}, everything=True, effective_from='2026-10-08')).status_code, 200)
         self.assertEqual(D((await self.button())['cost']), item_costs.shown(raw), 'tomorrow is not today')
         async with self.pool.acquire() as c:
             items = await item_costs.costs(c, 'berts', date(2026, 9, 1), date(2026, 10, 7))
@@ -171,16 +208,26 @@ class MenuCostDatabaseTests(menu.observations.PrepObservationTests):
         with patch.dict(os.environ, {'PURCHASE_IMPORT_ENABLED': 'false'}): self.assertEqual((await self.reader.get('/api/pg/menu-costs/berts')).status_code, 503)
 
     async def test_before_the_migration_and_after_its_undo_portions_work_as_before(self):
+        await self.purchase()
+        async def state(expected):
+            async with self.pool.acquire() as c:
+                entry = readiness.migration_entry(Path(MIGRATION).name)
+                self.assertEqual(readiness.extension_state(entry, await readiness.migration_object_presence(c, [entry]))['status'], expected)
+
         async def works_without():
+            await state('not_applied')
+            self.assertEqual((await self.set(menu.ITEM, ['1'], everything=True)).status_code, 503)
             self.assertEqual((await self.set(menu.ITEM, ['1'], {'test_food': '2'})).status_code, 503)
             self.assertEqual((await self.set(menu.ITEM, ['1'], {})).status_code, 200)
-            self.assertEqual([l['kind'] for l in (await self.button())['lines']], ['prep'])
+            plate = await self.button(); self.assertEqual([l['kind'] for l in plate['lines']], ['prep'])
+            self.assertEqual((plate['cost'], plate['so_far'] is not None), (None, True), 'prep alone never shows as the whole cost')
             self.assertIsNone((await self.portions.get('/api/pg/menu-portions/berts')).json()['purchased'])
         await works_without()
         async with self.pool.acquire() as c:
             await c.execute((ROOT / MIGRATION).read_text(encoding='utf-8')); await c.execute((ROOT / UNDO).read_text(encoding='utf-8'))
             self.assertIsNone(await c.fetchval("SELECT to_regprocedure('prep_inventory.refuse_menu_item_portion_change()')"), 'an empty table leaves nothing behind')
             await c.execute((ROOT / MIGRATION).read_text(encoding='utf-8'))
+        await state('objects_present_not_checksum_proof')
         self.assertEqual((await self.set(menu.ITEM, ['1'], {'test_food': '2'})).status_code, 200)
         async with self.pool.acquire() as c:
             await c.execute((ROOT / UNDO).read_text(encoding='utf-8'))
