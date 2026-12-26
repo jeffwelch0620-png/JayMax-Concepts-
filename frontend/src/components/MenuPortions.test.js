@@ -3,7 +3,8 @@ import { createRoot } from "react-dom/client";
 import { MenuPortions } from "./MenuPortions";
 import * as api from "../lib/api";
 
-jest.mock("../lib/api", () => ({ menuPortions: jest.fn(), menuPortionHistory: jest.fn(), saveMenuPortion: jest.fn() }));
+jest.mock("../lib/api", () => ({ menuPortions: jest.fn(), menuPortionHistory: jest.fn(), saveMenuPortion: jest.fn(), newToastButtons: jest.fn() }));
+beforeEach(() => api.newToastButtons.mockReset().mockResolvedValue({ store_id: "berts", available: true, buttons: [] }));
 
 const FRIES = "11111111-1111-4111-8111-111111111111", PLATE = "22222222-2222-4222-8222-222222222222", TEA = "33333333-3333-4333-8333-333333333333";
 const menu = canEdit => ({ available: true, days: 90, can_edit: canEdit, store_id: "berts",
