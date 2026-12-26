@@ -7,6 +7,7 @@ import { detail, useStoreDay } from "../lib/useStoreDay";
 import { storeMark } from "../theme/storeMark";
 import { storeName } from "./BulkSupply";
 import { SalesLine } from "./StoreSales";
+import { useNewButtonsText } from "./NewToastButtons";
 
 // The Ownership dashboard (Jeff 2026-12-22): where Jeff, Jay and Rudd land. What waits for an owner, then each
 // store's day beside the others. Each figure is one a store page already shows; a read that failed says so.
@@ -47,12 +48,14 @@ function StoreCard({ store, day, round, analytics, summary, food, onOpen, onRepo
   const [night, nightLate] = now.night?.data ? nightText(now.night.data.flows) : [now.night ? "Couldn't read" : "Loading…", !!now.night];
   const bulk = (now.supply?.data?.requests || []).filter(r => r.store_id === s.store && r.status !== "cancelled").sort((a, b) => (b.status === "sent") - (a.status === "sent") || b.run_date.localeCompare(a.run_date))[0];   // one still to check in comes first
   const read = analytics.data?.stores?.find(x => x.store_id === canonicalStoreId(store.id)), money = summary.data?.stores?.find(x => x.id === store.id);
+  const newButtons = useNewButtonsText(store.id, round);
   const head = waiting.length ? "Checking…" : actions.length ? `${actions.length} ${actions.length === 1 ? "thing needs" : "things need"} a manager` : failed.length ? "Not everything could be checked" : "Nothing needs a manager";
   return <section className={card} style={{ borderTop: `5px solid ${storeMark(store.id)}` }} aria-label={store.short} data-testid={`store-card-${store.id}`}>
     <h2 className={h2}>{store.short}</h2>
     <p role="status" className={`text-base font-semibold mb-3 ${actions.length || failed.length ? "text-jm-warn" : waiting.length ? "text-jm-ink-2" : "text-jm-ok"}`} data-testid={`store-head-${store.id}`}>{head}</p>
     {api.analyticsEnabled && <div className="mb-3"><p className="text-base text-jm-ink-2">Sales, last 7 days</p>
       {analytics.error || (analytics.data && !read) ? <p role="alert" className="text-base text-jm-warn">Couldn't read sales.</p> : !analytics.data ? <p>Loading…</p> : <SalesLine sales={read.sales} />}</div>}
+    {newButtons && <Line label="New Toast buttons" warn>{newButtons}</Line>}
     <Line label="Last night's count" warn={nightLate}>{night}</Line>
     {s.tracks.map(t => { const p = now[`prep:${t}`], d = prepDone(p?.data), bad = p && s.problem(`prep:${t}`);
       return <Line key={t} label={`${partName(t)} prep today`} warn={!!bad}>{!p ? "Loading…" : bad ? "Couldn't read" : d ? `${d.done} of ${d.total} done` : t === "bulk" && p.data?.bulk_run?.run_day === false ? "No run today" : "No list yet"}</Line>; })}

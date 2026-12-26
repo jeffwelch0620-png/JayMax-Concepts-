@@ -1,0 +1,126 @@
+"""New Toast buttons with no recipe behind them (Jeff 2026-12-25), on invented sales."""
+import json
+import os
+import unittest
+from datetime import date, datetime, timedelta, timezone
+from unittest.mock import patch
+from uuid import UUID, uuid4
+
+import httpx
+from fastapi import FastAPI, HTTPException
+
+import new_buttons
+import positions
+import test_menu_portions as menu
+import test_toast_sales as door
+import toast_sales
+
+TODAY = date(2026, 10, 7)
+OLD, SIZE, SPECIAL, VOIDED = (UUID(int=n) for n in (21, 22, 23, 24))
+
+
+class NewButtonModelTests(unittest.IsolatedAsyncioTestCase):
+    def test_the_two_ranges_meet_without_overlapping_and_fit_the_door(self):
+        (a, b), (c, d) = new_buttons.windows(TODAY)
+        self.assertEqual((c, d, b), (date(2026, 9, 8), TODAY, date(2026, 9, 7)))
+        self.assertEqual((b - a).days + 1, new_buttons.BEFORE)
+        self.assertLessEqual(max(b - a, d - c).days, 100, 'the door refuses more than 100 days')
+
+    def test_a_match_that_starts_later_already_counts(self):
+        later = [menu.row('fries', '1', date(2026, 11, 1))]
+        self.assertTrue(new_buttons.matched(later, TODAY))
+        self.assertTrue(new_buttons.matched([menu.row(None, '1')], TODAY))
+        self.assertFalse(new_buttons.matched([menu.row('fries', '1'), menu.row('fries', '0', None, 1)], TODAY))
+        self.assertFalse(new_buttons.matched([], TODAY))
+
+    def test_missing_history_is_not_a_new_menu(self):
+        now = [('item', n) for n in range(10)] + [('modifier', n) for n in range(4)]
+        self.assertTrue(new_buttons.comparable(now, {('item', n) for n in range(5)}))
+        self.assertFalse(new_buttons.comparable(now, {('item', n) for n in range(4)}))
+        self.assertFalse(new_buttons.comparable([('modifier', n) for n in range(10)] + now[:10], set(now[:10])), 'add-ons are checked on their own')
+        self.assertTrue(new_buttons.comparable(now[10:], set()), 'too few to judge by')
+
+    async def test_it_is_off_with_analytics_and_only_for_those_who_see_it(self):
+        def authorize(request, store, write, require=None):
+            if request.headers['x-position'] not in positions.PERMISSIONS[require]: raise HTTPException(403, positions.DENIED[require])
+        app = FastAPI(); app.include_router(new_buttons.create_router(lambda: None, lambda s: None, authorize))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
+            for flag, position, status in (('false', 'OWN', 503), ('true', 'KM', 403)):
+                with patch.dict(os.environ, {'ANALYTICS_ENABLED': flag}):
+                    self.assertEqual((await client.get('/api/pg/new-toast-buttons/berts', headers={'x-position': position})).status_code, status)
+
+
+@unittest.skipUnless(os.getenv('NATIVE_PURCHASE_TEST_DSN'), 'Disposable PostgreSQL required')
+class NewButtonDatabaseTests(menu.observations.PrepObservationTests):
+    for _name in [n for n in dir(menu.observations.PrepObservationTests) if n.startswith('test_')]:
+        locals()[_name] = None
+    del _name
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        clean = patch.dict(os.environ); clean.start(); self.addCleanup(clean.stop)
+        for name in toast_sales.SETTINGS: os.environ.pop(name, None)
+        await menu.install_portions(self)
+        async with self.pool.acquire() as c:
+            here = await c.fetchval("SELECT toast_restaurant_guid FROM integrations.toast_location_map WHERE store_id='berts'")
+            # The fixture's plate, tea and side first sold Oct 5. The old button sold in August too.
+            await c.executemany('INSERT INTO integrations.toast_item_sales VALUES($1,$2,$3,$4,$5,$6,$7)', [
+                (here, date(2026, 8, 1), 'i5', OLD, 'Invented Burger', 9, 90), (here, date(2026, 10, 5), 'i5', OLD, 'Invented Burger', 9, 90),
+                (here, date(2026, 10, 6), 'i6', SPECIAL, 'Invented Special', 1, 10), (here, date(2026, 10, 6), 'i7', VOIDED, 'Voided item', 0, 0)])
+            await c.executemany('INSERT INTO integrations.toast_modifier_sales VALUES($1,$2,$3,$4,$5,$6,$7,$8)', [
+                (here, date(2026, 10, 6), 'i5', 'm5', SIZE, 'Large', 40, 0)])
+            await self.earlier(c, new_buttons.ENOUGH)
+        app = FastAPI()
+        app.include_router(new_buttons.create_router(lambda: self.pool, lambda s: None, lambda *a, **k: 'usr_gm',
+                                                     clock=lambda: datetime(2026, 10, 7, 14, tzinfo=timezone.utc)))
+        self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test')
+        self.addAsyncCleanup(self.client.aclose)
+
+    async def earlier(self, c, days):
+        await c.execute("DELETE FROM integrations.toast_daily_sales WHERE business_date < '2026-09-08'")
+        await c.executemany("INSERT INTO integrations.toast_daily_sales VALUES('berts',$1,'complete')",
+                            [(date(2026, 8, 1) + timedelta(days=n),) for n in range(days)])
+
+    async def read(self, store='berts'):
+        answer = await self.client.get(f'/api/pg/new-toast-buttons/{store}')
+        self.assertEqual(answer.status_code, 200, answer.text)
+        return answer.json()
+
+    def names(self, answer): return [(b['kind'], b['name']) for b in answer['buttons']]
+
+    async def test_only_new_unmatched_buttons_show_and_matching_one_clears_it(self):
+        first = await self.read()
+        self.assertEqual((first['available'], first['since'], first['days']), (True, '2026-09-08', 30))
+        # Most sold first; the size choice is a modifier. The burger is old, the voided item never really sold.
+        self.assertEqual(self.names(first), [('modifier', 'Large'), ('item', 'Invented Tea'), ('item', 'Invented Plate'), ('modifier', 'Extra side'), ('item', 'Invented Special')])
+        self.assertEqual((await menu.set_portion(self, menu.ITEM, ['1.5'], 'item', 'Invented Plate', None, 'OWN')).status_code, 200)
+        self.assertEqual((await menu.set_portion(self, menu.DRINK, (), 'item', 'Invented Tea', None, 'OWN', no_prep=True)).status_code, 200)
+        self.assertEqual((await menu.set_portion(self, SIZE, ['0.1'], 'modifier', 'Large', None, 'OWN', effective_from='2026-12-01')).status_code, 200)
+        self.assertEqual(self.names(await self.read()), [('modifier', 'Extra side'), ('item', 'Invented Special')])
+        # Taking the portions away puts it back: it has no recipe again.
+        self.assertEqual((await menu.set_portion(self, menu.ITEM, (), 'item', 'Invented Plate', None, 'OWN')).status_code, 200)
+        self.assertIn(('item', 'Invented Plate'), self.names(await self.read()))
+
+    async def test_through_the_door_it_reads_the_same(self):
+        here, asked = await self.read(), []
+
+        async def answer(request):
+            a = json.loads(request.content); asked.append(a)
+            start, end = date.fromisoformat(a['p_from']), date.fromisoformat(a['p_to'])
+            async with self.pool.acquire() as c:
+                local = toast_sales.Local(c)
+                rows = {'sold': await local.sold(a['p_store'], start, end), 'days': await local.statuses(a['p_store'], start, end)}
+            return httpx.Response(200, text=json.dumps({k: [dict(r) for r in v] for k, v in rows.items()}, default=str))
+        with patch.dict(os.environ, door.SET), patch.object(toast_sales, '_client', lambda: httpx.AsyncClient(transport=httpx.MockTransport(answer))):
+            self.assertEqual(await self.read(), here)
+            self.assertEqual([(a['p_from'], a['p_to']) for a in sorted(asked, key=lambda a: a['p_from'])], [('2026-06-30', '2026-09-07'), ('2026-09-08', '2026-10-07')])
+            self.assertTrue(all(a['p_parts'] == ['sold', 'days'] and a['p_days_from'] == a['p_from'] for a in asked))
+        with patch.dict(os.environ, door.SET), patch.object(toast_sales, '_client', lambda: httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(500)))):
+            down = await self.read()
+            self.assertEqual((down['available'], down['reason']), (False, 'link'), 'a link that is down never reads as no new buttons')
+
+    async def test_too_few_earlier_days_says_it_cannot_tell(self):
+        async with self.pool.acquire() as c: await self.earlier(c, new_buttons.ENOUGH - 1)
+        self.assertEqual(await self.read(), {'available': False, 'reason': 'too_soon', 'store_id': 'berts'})
+        async with self.pool.acquire() as c: await c.execute('DROP TABLE prep_inventory.menu_portions CASCADE')
+        self.assertEqual((await self.read())['reason'], 'migration')

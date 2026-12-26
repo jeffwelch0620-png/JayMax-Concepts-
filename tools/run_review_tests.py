@@ -414,6 +414,12 @@ DATABASE_CASES += tuple(('menu_portions','PortionDatabaseTests',name) for name i
  'test_changes_are_kept_replayed_and_refused_outside_the_store',
  'test_an_item_only_counted_still_shows_its_use',
  'test_a_count_taken_before_that_days_prep_is_not_used'))
+# New Toast buttons with no recipe (2026-12-25).
+OFFLINE_CLASSES += ['new_buttons::NewButtonModelTests']
+DATABASE_CASES += tuple(('new_buttons','NewButtonDatabaseTests',name) for name in (
+ 'test_only_new_unmatched_buttons_show_and_matching_one_clears_it',
+ 'test_through_the_door_it_reads_the_same',
+ 'test_too_few_earlier_days_says_it_cannot_tell'))
 DATABASE_CASES += (('menu_portions','PortionOpeningTests','test_opening_stock_is_not_prep_made'),)
 DATABASE_CASES += tuple(('menu_portions','PortionBulkTests',name) for name in (
  'test_bulk_made_for_another_store_is_only_on_its_owners_report', 'test_a_bulk_line_signed_off_at_zero_does_not_set_aside_a_count'))

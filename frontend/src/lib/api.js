@@ -36,6 +36,8 @@ export const itemCosts = (rid, start, end) => axios.get(`${PG_API}/item-costs/${
 // What prep items and menu buttons cost, from the same item costs through the recipes (backend/menu_costs.py).
 export const menuCosts = (rid, start, end) => axios.get(`${PG_API}/menu-costs/${pgStoreId(rid)}`, { params: { start, end }, timeout: 60000 }).then(r => r.data);
 export const menuPortions = rid => axios.get(`${PG_API}/menu-portions/${pgStoreId(rid)}`, { timeout: 60000 }).then(r => r.data);
+// New Toast buttons with no recipe behind them (backend/new_buttons.py).
+export const newToastButtons = rid => axios.get(`${PG_API}/new-toast-buttons/${pgStoreId(rid)}`, { timeout: 60000 }).then(r => r.data);
 export const menuPortionHistory = (rid, kind, guid) => axios.get(`${PG_API}/menu-portions/${pgStoreId(rid)}/history`, { params: { kind, guid }, timeout: 60000 }).then(r => r.data);
 export const saveMenuPortion = (rid, body, key) => axios.post(`${PG_API}/menu-portions/${pgStoreId(rid)}`, body, { timeout: 60000, headers: { "Idempotency-Key": key } }).then(r => r.data);
 export const nativePurchasesEnabled = USE_PG && process.env.REACT_APP_NATIVE_PURCHASES === "true";

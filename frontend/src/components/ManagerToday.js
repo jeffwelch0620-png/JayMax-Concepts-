@@ -8,6 +8,7 @@ import { detail, useStoreDay } from "../lib/useStoreDay";
 import { ManifestButton, storeName } from "./BulkSupply";
 import { CountMissed } from "./CountMissed";
 import { StoreSales } from "./StoreSales";
+import { NewToastButtons } from "./NewToastButtons";
 import { WasItCounted } from "./MadeNotReceived";
 
 // The new Managers page (Jeff 2026-12-21, his Managers mockup): what needs a manager first, then Bulk to check
@@ -103,6 +104,7 @@ export function ManagerToday({ rid, user, onOpenPrep, readApi = api }) {
             {d && !!d.left.length && <p className="text-jm-ink-2">Left: {d.left.join(", ")}.</p>}
             <button type="button" className={`${alt} mt-2`} aria-label={`Open ${partName(t)} prep`} onClick={() => onOpenPrep?.({ rid, day, track: t })}>Open</button></div>; })}</section>
       <StoreSales rid={rid} user={user} round={epoch} className={card} />
+      <NewToastButtons rid={rid} user={user} round={epoch} className={card} />
     </div>
   </div>;
 }

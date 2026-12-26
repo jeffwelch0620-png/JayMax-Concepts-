@@ -6096,6 +6096,8 @@ import menu_costs
 app.include_router(menu_costs.create_router(db_pg.pool,check_store_id,_purchase_actor))
 import waste_intake
 app.include_router(waste_intake.create_router(db_pg.pool,check_store_id,_purchase_actor))
+import new_buttons
+app.include_router(new_buttons.create_router(db_pg.pool,check_store_id,_purchase_actor))
 import staff_prep_production
 app.include_router(staff_prep_production.create_router(db_pg.pool,check_store_id,_purchase_actor,_staff_count_actor))
 import prep_containers

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as api from "../lib/api";
+import { howMany, useNewButtons } from "./NewToastButtons";
 import { prepTrackLabel } from "../lib/prepTracks";
 import { cardCls, inpCls, btnAcc, btnGhost, EmptyState, Field, Pill } from "./common";
 import { noSalesReason } from "../lib/noSales";
@@ -17,7 +18,7 @@ const STATUS = {
   no_prep: ["No tracked prep", "var(--jm-ink-3)", "color-mix(in srgb, var(--jm-ink-3) 12%, transparent)"],
   missing: ["Missing", "var(--jm-warn)", "color-mix(in srgb, var(--jm-warn) 12%, transparent)"],
 };
-const FILTERS = [["missing", "Missing"], ["mapped", "Has portions"], ["no_prep", "No tracked prep"], ["all", "All"]];
+const FILTERS = [["new", "New, no portions"], ["missing", "Missing"], ["mapped", "Has portions"], ["no_prep", "No tracked prep"], ["all", "All"]];
 
 function Editor({ rid, item, products, purchased, onSaved, onClose }) {
   const [lines, setLines] = useState(item.lines.map(l => ({ product_id: l.product_id, base_quantity: String(Number(l.base_quantity)) })));
@@ -140,10 +141,11 @@ export function MenuPortions({ rid, onChanged }) {
   const [kind, setKind] = useState("item");
   const [search, setSearch] = useState("");
   const [editing, setEditing] = useState(null);
-  const load = () => api.menuPortions(rid).then(d => { setData(d); setError(""); }).catch(e => setError(e?.response?.data?.detail || "Menu portions could not be loaded"));
+  const [loads, setLoads] = useState(0), fresh = useNewButtons(rid, loads, !!data?.available), isNew = useMemo(() => new Set((fresh.buttons || []).map(b => `${b.kind}:${b.guid}`)), [fresh.buttons]);
+  const load = () => api.menuPortions(rid).then(d => { setData(d); setError(""); setLoads(n => n + 1); }).catch(e => setError(e?.response?.data?.detail || "Menu portions could not be loaded"));
   useEffect(() => { setData(null); setEditing(null); load(); }, [rid]); // eslint-disable-line react-hooks/exhaustive-deps
-  const shown = useMemo(() => !data?.available ? [] : data.sold.filter(s => s.kind === kind && (filter === "all" || s.status === filter)
-    && (!search.trim() || s.name.toLowerCase().includes(search.trim().toLowerCase()))), [data, filter, kind, search]);
+  const shown = useMemo(() => !data?.available ? [] : data.sold.filter(s => (filter === "new" ? isNew.has(`${s.kind}:${s.guid}`) : s.kind === kind && (filter === "all" || s.status === filter))
+    && (!search.trim() || s.name.toLowerCase().includes(search.trim().toLowerCase()))), [data, filter, kind, search, isNew]);
   if (error) return <p role="alert" className="text-sm text-jm-bad">{error}</p>;
   if (!data) return <EmptyState text="Loading menu portions…" />;
   if (!data.available) return <p className="text-sm text-slate-500">{noSalesReason(data) ? noSalesReason(data) : data.reason === "toast" ? "Toast sales are not available to this server yet." : "Menu portions are not set up at this store yet."}</p>;
@@ -156,6 +158,10 @@ export function MenuPortions({ rid, onChanged }) {
         Menu items sold in the last {data.days} days. {counts("mapped")} have portions, {counts("no_prep")} use no tracked prep and {counts("missing")} are missing.
         {data.can_edit ? " Portions apply from the start of the sales history unless you choose a date." : " Only an owner or the Operations & Integration Lead changes portions."}
       </p>
+      {!!isNew.size && <div className="flex flex-wrap items-center gap-3 mb-3 text-sm text-jm-warn font-semibold" data-testid="portion-new">
+        {howMany(isNew.size)}. They started selling in the last 30 days and hadn't sold in the 70 days before.
+        {filter !== "new" && <button className={btnGhost} onClick={() => setFilter("new")} data-testid="portion-show-new">Show them</button>}</div>}
+      {(fresh.failed || fresh.tooSoon) && <p className="text-xs text-jm-warn mb-3">{fresh.failed ? "Couldn't check which buttons are new. Reload the page to try again." : "There isn't enough earlier sales history here yet to tell which buttons are new."}</p>}
       <div className="flex flex-wrap gap-3 mb-3 items-end">
         <Field label="Show">
           <select className={inpCls} value={filter} onChange={e => setFilter(e.target.value)} data-testid="portion-filter">
@@ -163,7 +169,8 @@ export function MenuPortions({ rid, onChanged }) {
           </select>
         </Field>
         <Field label="Sold as">
-          <select className={inpCls} value={kind} onChange={e => setKind(e.target.value)} data-testid="portion-kind">
+          <select className={inpCls} value={filter === "new" ? "both" : kind} disabled={filter === "new"} onChange={e => setKind(e.target.value)} data-testid="portion-kind">
+            {filter === "new" && <option value="both">Both</option>}
             <option value="item">Menu items</option>
             <option value="modifier">Modifiers and add-ons</option>
           </select>
@@ -172,14 +179,14 @@ export function MenuPortions({ rid, onChanged }) {
       </div>
       {editing && <Editor key={`${editing.kind}:${editing.guid}`} rid={rid} item={editing} products={data.products} purchased={data.purchased}
         onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load(); onChanged && onChanged(); }} />}
-      {!shown.length ? <p className="text-sm text-slate-500">Nothing to show for this choice.</p> : (
+      {!shown.length ? <p className="text-sm text-slate-500">{filter === "new" && fresh.waiting ? "Checking for new buttons…" : filter === "new" && !fresh.buttons ? "New buttons can't be shown right now." : "Nothing to show for this choice."}</p> : (
         <div className={`${cardCls} overflow-x-auto`} data-testid="portion-list">
           <table className="w-full text-sm">
             <thead><tr className="text-left text-[11px] uppercase tracking-[0.06em] text-slate-500">
               {["Sold", "Qty (90 days)", "Sales", "Portions", "", ""].map((h, i) => <th key={i} className="px-3 py-2 font-bold">{h}</th>)}</tr></thead>
             <tbody>{shown.slice(0, 200).map(s => (
               <tr key={`${s.kind}:${s.guid}`} className="border-t border-jm-line text-slate-300">
-                <td className="px-3 py-2">{s.name}</td>
+                <td className="px-3 py-2">{s.name}{filter === "new" && s.kind === "modifier" ? " (add-on)" : ""}{isNew.has(`${s.kind}:${s.guid}`) && <span className="ml-2 text-[11px] font-bold text-jm-warn">New</span>}</td>
                 <td className="px-3 py-2 whitespace-nowrap">{num(s.quantity)}</td>
                 <td className="px-3 py-2 whitespace-nowrap">{money(s.amount)}</td>
                 <td className="px-3 py-2">{[...s.lines.map(l => `${names[l.product_id]?.name || "?"} ${num(l.base_quantity)} ${names[l.product_id]?.base_unit || ""}`),
