@@ -28,12 +28,17 @@ export function lineText(l, base) {
   return tidy ? `${round(n)} ${l.source_unit}` : baseText(base, l.base_unit);
 }
 
+// How many items were planned on a part of the count that night. Today's plans say less of a day gone by: a part retired
+// since was still due then, and one set up since wasn't. The count itself is shown as it stands now, corrections included.
+const plannedThen = f => f.items_planned_then ?? f.items_in_scope;
+// A saved count is set against itself, not against any plan: it can't be saved without a number or a reason for every item
+// it covered (prep_observations.py), so what it covered is its lines and the ones marked as not counted.
 // The closing count, one row for each part of the walk. over: the night is behind us, so a part nobody saved was missed.
 export function countRows(night, over) {
-  return (night?.flows || []).filter(f => f.status === "submitted" || f.items_in_scope !== 0).map(f => {
+  return (night?.flows || []).filter(f => f.status === "submitted" || plannedThen(f) !== 0).map(f => {
     const c = f.count, missed = c?.not_counted || [];
     return { track: f.track, name: partName(f.track), event: c?.event_id || f.track, saved: f.status === "submitted", over, whole: !!c?.whole_store, by: c?.counted_by || null, at: c?.performed_at || null, lines: c?.lines ?? null, corrected: !!c?.corrected,
-      planned: f.items_in_scope ?? null, missed: missed.map(m => ({ id: m.product_id || m.name, name: m.name, why: REASON_TEXT[m.reason] || "wasn't counted" })), later: (c?.counted_later || []).map(i => i.name) };
+      missed: missed.map(m => ({ id: m.product_id || m.name, name: m.name, why: REASON_TEXT[m.reason] || "wasn't counted" })), later: (c?.counted_later || []).map(i => i.name) };
   });
 }
 // A count of the whole store is on every part, so its missed items are only counted once.
@@ -47,7 +52,7 @@ function prepLine(l, need, over, listed = false) {
   // extra: made and recorded, but never tied to the list, so the list alone would call it short.
   const state = look ? "look" : cook ? "waiting" : l.state === "unconfirmed" || made == null ? "unknown" : extra && (made < asked || !asked) ? "loose" : need ? (made >= asked ? "met" : made > 0 ? "short" : "none") : made > 0 ? "met" : "none";
   const closed = over || l.state === "finished_short", left = need && made != null ? Math.max(asked - made, 0) : 0;
-  const words = { unknown: "Not confirmed", look: look && text(l, "review_required", "plan_issue"), waiting: "A cook's report is waiting for a yes", loose: `${amountText(l.not_linked)} more recorded, not tied to the list`, met: need && asked > 0 && made > asked ? "Made, with extra" : "Made", short: closed ? `Short ${left ? partOf(need, left) : ""}`.trim() : "Not finished", none: closed ? "No production saved" : "Not started" }[state];
+  const words = { unknown: has(l, "not_linked") && l.not_linked ? `Not confirmed, ${amountText(l.not_linked)} recorded` : "Not confirmed", look: look && text(l, "review_required", "plan_issue"), waiting: "A cook's report is waiting for a yes", loose: `${amountText(l.not_linked)} more recorded, not tied to the list`, met: need && asked > 0 && made > asked ? "Made, with extra" : "Made", short: closed ? `Short ${left ? partOf(need, left) : ""}`.trim() : "Not finished", none: closed ? "No production saved" : "Not started" }[state];
   return { id: l.product_id || l.task_id || l.name, name: l.name, need: need && !asked ? "None" : amountText(need), made: made ? amountText(l.made) : null, changed, state, words, asked, closed, ended: l.state === "finished_short", cook, cooks: has(l, "shortage_reported"), comments: said(l) };
 }
 // The shortage in the unit the need is shown in.
@@ -80,7 +85,9 @@ export function prepPart(track, progress, over) {
   const shown = rows.filter(r => r.asked > 0 || r.made || r.cook || r.cooks || ["look", "waiting", "unknown", "loose"].includes(r.state)), wanted = shown.filter(r => r.asked > 0 || r.state === "look");
   const loose = (progress.other_production || []).map(o => whose({ id: `loose:${o.product_id}`, name: o.name, made: amountText(o.made), comments: said(o) }));
   const why = bad || blocked || (rows.length || lines.length ? null : dated.has_plan ? "The list had nothing on it to make." : track === "bulk" ? (progress.bulk_run?.run_day === false ? "Not a Bulk run day." : "No Bulk amounts for this day.") : "No prep list was made for this day.");
-  return { track, name, failed: bad, blocked, why, onRun: !!lines.length, held: has(dated, "not_released") && !dated.message, rows: shown, wanted: wanted.length, met: wanted.filter(r => r.state === "met").length, none: rows.length - shown.length, loose };
+  // The list can be read while how far its tasks got can't: then what was made isn't known, which is neither done nor missed.
+  const unknown = shown.filter(r => r.state === "unknown"), unsure = !bad && dated.has_plan && dated.message && (unknown.length || !lines.length) ? ended(dated.message) : null;
+  return { track, name, failed: bad, blocked, unknown: unknown.map(r => r.name), unsure, why, onRun: !!lines.length, held: has(dated, "not_released") && !dated.message, rows: shown, wanted: wanted.length, met: wanted.filter(r => r.state === "met").length, none: rows.length - shown.length, loose };
 }
 
 const step = (r, action) => (r.events || []).find(e => e.action === action);
@@ -106,14 +113,8 @@ export function noRequest({ progress, supply, store, day }, over) {
   return copy.message ? nightBefore(copy.message) : has(copy, "not_requested") ? `The Bulk count ${over ? "was never" : "hasn't been"} sent to ${storeName(copy.maker_store_id)} for this run${over ? "" : " yet"}.` : null;
 }
 
-// What this store checked in or threw out from what the Bulk kitchen was still holding for it, on this day. The read
-// keeps a week of these, so an older day says it can't tell.
-export function heldMoves(supply, day, today) {
-  const m = supply?.made_not_received; if (!m) return { rows: [], known: true };
-  const week = new Date(`${today}T12:00:00Z`); week.setUTCDate(week.getUTCDate() - 6);
-  const show = x => lineText({ factor: x.factor, source_unit: x.source_unit, base_unit: x.base_unit }, x.base_quantity);
-  return { known: day >= week.toISOString().slice(0, 10), rows: (m.recent || []).filter(x => dayAt(x.performed_at) === day).map(x => ({ id: x.id, name: x.name, amount: show(x), out: x.action === "thrown_out" })) };
-}
+// What this store checked in or threw out from what the Bulk kitchen was still holding for it, on the day asked for.
+export const heldMoves = supply => (supply?.made_not_received?.on_day || []).map(x => ({ id: x.id, name: x.name, amount: lineText({ factor: x.factor, source_unit: x.source_unit, base_unit: x.base_unit }, x.base_quantity), out: x.action === "thrown_out" }));
 
 const sentence = t => t.charAt(0).toUpperCase() + t.slice(1), ended = t => /[.!?]$/.test(t) ? t : `${t}.`;
 const list = names => names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
@@ -123,7 +124,7 @@ const list = names => names.length < 2 ? names.join("") : `${names.slice(0, -1).
 export function openFlags({ night, supply, progress, store, day, over, recent, quiet = false }) {
   const out = [], add = (id, title, detail) => out.push({ id, title, detail }), seen = new Set(), missed = over && !quiet;
   for (const f of night?.flows || []) {
-    if (missed && f.status === "missing" && f.items_in_scope !== 0) add(`missing:${f.track}`, `${partName(f.track)} wasn't counted`, "Nobody saved this part of the count that night.");
+    if (missed && f.status === "missing" && plannedThen(f) !== 0) add(`missing:${f.track}`, `${partName(f.track)} wasn't counted`, "Nobody saved this part of the count that night.");
     const c = f.count, id = c?.event_id || f.track, gone = c?.not_counted || []; if (!c || seen.has(id)) continue; seen.add(id);   // a whole-store count is on every part, and is said once
     if (gone.length) add(`uncounted:${f.track}`, gone.length === 1 ? `${gone[0].name} has no count` : `${gone.length} ${c.whole_store ? "" : `${partName(f.track)} `}items have no count`, gone.length === 1 ? `It ${REASON_TEXT[gone[0].reason] || "wasn't counted"}.` : `${gone.map(m => `${m.name} ${REASON_TEXT[m.reason] || "wasn't counted"}`).join(". ")}.`);
     for (const k of c.checks || []) add(`check:${k.product_id || k.name}:${k.asked}:${k.source_unit || ""}`, `Check the number for ${k.name}`, sentence(checkText(k).slice(k.name.length + 2)));
@@ -131,6 +132,7 @@ export function openFlags({ night, supply, progress, store, day, over, recent, q
   for (const [track, p] of Object.entries(progress)) {
     const part = prepPart(track, p, over), of = state => part.rows.filter(r => r.state === state);
     if (part.held && missed) add(`held:${track}`, `The ${part.name} list was never released`, "The kitchen couldn't see it.");
+    if (part.unknown.length || part.unsure) add(`unconfirmed:${track}`, `${part.name} prep isn't confirmed`, [part.unknown.length > 3 ? `What was made of ${part.unknown.length} items isn't known.` : part.unknown.length ? `What was made of ${list(part.unknown)} isn't known.` : "", part.unsure || ""].filter(Boolean).join(" "));
     if (part.blocked && missed) add(`blocked:${track}`, `${part.name} amounts couldn't be worked out`, ended(part.blocked));
     const look = of("look"), none = of("none").filter(r => r.asked > 0 && (missed || r.ended));
     if (look.length) add(`look:${track}`, look.length === 1 ? `${look[0].name} needs a look` : `${look.length} ${part.name} items need a look`, look.length === 1 ? ended(look[0].words) : look.map(r => `${r.name}: ${ended(r.words)}`).join(" "));
@@ -158,5 +160,5 @@ export function openFlags({ night, supply, progress, store, day, over, recent, q
 
 // Whether anything was done that day: a count, production, or Bulk signed off, checked in or picked up. A list or a
 // request made ahead isn't work done. A closed day looks the same as a missed one, so the page asks.
-export const nothingDone = ({ night, supply, progress, store, day, today }) => !(night?.flows || []).some(f => f.status === "submitted") && !bulkMoves(supply, store, day).some(m => m.done) && !heldMoves(supply, day, today).rows.length
+export const nothingDone = ({ night, supply, progress, store, day }) => !(night?.flows || []).some(f => f.status === "submitted") && !bulkMoves(supply, store, day).some(m => m.done) && !heldMoves(supply).length
   && Object.entries(progress).every(([t, p]) => { const part = prepPart(t, p, true); return !part.failed && !part.loose.length && !part.rows.some(r => r.made || r.cook || r.cooks || ["loose", "unknown"].includes(r.state) || r.changed); });

@@ -359,7 +359,12 @@ async def copies_uncounted(conn):
         JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='prep_inventory' AND p.proname='guard_day_task'"""))
 
 
-async def made_for_others(conn, store):
+def by_night(column, night, value):
+    """SQL limiting a read to what was saved by the end of that night's day at the stores; nothing without a night."""
+    return f" AND {column} < ({value}::date + 1)::timestamp AT TIME ZONE 'America/New_York'" if night else ''
+
+
+async def made_for_others(conn, store, night=None):
     """A Bulk maker's copies of the stores it makes for, by product id: the maker's active to-par Bulk items
     (the plans bulk_supply.maker_products routes requests to) with the same identity as a requesting store's
     Bulk item and no par of their own (every par 0), also after that store retires it, or its stock would land on
@@ -369,57 +374,61 @@ async def made_for_others(conn, store):
     and leave on delivery, so the maker's nightly Bulk count leaves them out (Jeff 2026-12-21: Rudd's Bulk is
     Rudd's own eleven items). With no par the count never changes the run, which makes exactly what was
     requested (prep_day_tasks.batch_plan). Empty at a store that makes for no one, and until the day task
-    guard plans a no-par item without a count (copies_uncounted)."""
+    guard plans a no-par item without a count (copies_uncounted). night: by both stores' plans as they stood that night."""
     import bulk_supply  # bulk_supply builds on prep_day_tasks, which builds on this module
     requesters = sorted(s for s, m in bulk_supply.MAKERS.items() if m == store)
     if not requesters or not await copies_uncounted(conn): return set()
-    rows = await conn.fetch('''SELECT p.id::text AS id FROM prep_inventory.products p
-        JOIN LATERAL (SELECT * FROM prep_inventory.planning_versions v WHERE v.product_id=p.id ORDER BY v.revision DESC LIMIT 1) v ON true
+    rows = await conn.fetch(f'''SELECT p.id::text AS id FROM prep_inventory.products p
+        JOIN LATERAL (SELECT * FROM prep_inventory.planning_versions v WHERE v.product_id=p.id{by_night('v.recorded_at', night, '$3')} ORDER BY v.revision DESC LIMIT 1) v ON true
         WHERE p.store_id=$1 AND v.active AND v.track='bulk' AND v.schedule='daily' AND coalesce(v.weekday_par,0)=0 AND coalesce(v.weekend_par,0)=0
           AND (v.daily_pars IS NULL OR 0=ALL(v.daily_pars))
           AND p.identity_key IN (SELECT o.identity_key FROM prep_inventory.products o
-            JOIN LATERAL (SELECT * FROM prep_inventory.planning_versions w WHERE w.product_id=o.id ORDER BY w.revision DESC LIMIT 1) w ON true
-            WHERE o.store_id=ANY($2::text[]) AND w.track='bulk')''', store, requesters)
+            JOIN LATERAL (SELECT * FROM prep_inventory.planning_versions w WHERE w.product_id=o.id{by_night('w.recorded_at', night, '$3')} ORDER BY w.revision DESC LIMIT 1) w ON true
+            WHERE o.store_id=ANY($2::text[]) AND w.track='bulk')''', store, requesters, *([night] if night else []))
     return {r['id'] for r in rows}
 
 
-async def retired_cleared(conn, store):
+async def retired_cleared(conn, store, night=None):
     """Retired items with nothing left to count, by product id (Jeff 2026-12-22, "Build it"): the item's
     latest plan is retired and its latest saved count line was 0, or it was never counted, and no stock of
     it can have arrived since: no production, no accepted Bulk delivery, no Bulk delivery on its way, none of
     it held for this store at the maker (once bulk_not_received.py is set up, held goods are a place of their own and
     only what was received from there counts as arrived) and no cook
     report waiting (the arrival paths prep_missed_counts.waiting checks, plus held goods). A retired item that may
-    be on hand stays on its flow's count until it is counted down to 0, so no stock leaves the count unseen."""
+    be on hand stays on its flow's count until it is counted down to 0, so no stock leaves the count unseen.
+    night: as it stood for that night's count instead of now, from the counts of earlier nights and all else as it was
+    saved by the end of that day at the stores, so nothing entered, corrected or voided since changes it
+    (night_count_status.scope_then)."""
     if not await conn.fetchval("SELECT to_regclass('prep_inventory.planning_versions') IS NOT NULL"): return set()
     since = '(c.performed_at IS NULL OR {at}>c.performed_at)'
+    def then(at): return by_night(at, night, '$2')
     arrivals = [f'''EXISTS(SELECT 1 FROM prep_inventory.batch_events b WHERE b.store_id=p.store_id AND b.product_id=p.id AND b.kind<>'void'
-        AND {since.format(at='b.performed_at')} AND NOT EXISTS(SELECT 1 FROM prep_inventory.batch_events n WHERE n.predecessor_id=b.id))''']
+        AND {since.format(at='b.performed_at')}{then('b.recorded_at')} AND NOT EXISTS(SELECT 1 FROM prep_inventory.batch_events n WHERE n.predecessor_id=b.id{then('n.recorded_at')}))''']
     if await conn.fetchval("SELECT to_regclass('prep_inventory.bulk_event_lines') IS NOT NULL"):
         lines = '''FROM prep_inventory.bulk_events e JOIN prep_inventory.bulk_event_lines x ON x.event_id=e.id
             JOIN prep_inventory.bulk_request_lines l ON l.request_id=x.request_id AND l.ordinal=x.ordinal
             WHERE l.store_id=p.store_id AND l.product_id=p.id'''
-        arrivals.append(f"EXISTS(SELECT 1 {lines} AND x.base_quantity>0 AND e.action='accept' AND {since.format(at='e.created_at')})")
+        arrivals.append(f"EXISTS(SELECT 1 {lines} AND x.base_quantity>0 AND e.action='accept' AND {since.format(at='e.created_at')}{then('e.created_at')})")
         if await conn.fetchval("SELECT to_regclass('prep_inventory.bulk_held_moves') IS NOT NULL"):
             arrivals.append(f'''EXISTS(SELECT 1 FROM prep_inventory.bulk_held_moves h JOIN prep_inventory.bulk_request_lines l ON l.request_id=h.request_id AND l.ordinal=h.ordinal
-                WHERE l.store_id=p.store_id AND l.product_id=p.id AND h.action='received' AND {since.format(at='h.performed_at')}
-                AND NOT EXISTS(SELECT 1 FROM prep_inventory.bulk_held_moves b WHERE b.takes_back=h.id))''')
-        else: arrivals.append(f"EXISTS(SELECT 1 {lines} AND x.held_base_quantity>0 AND e.action='fulfill' AND {since.format(at='e.created_at')})")
-        arrivals.append(f'''EXISTS(SELECT 1 {lines} AND x.base_quantity>0 AND e.action='fulfill'
-            AND NOT EXISTS(SELECT 1 FROM prep_inventory.bulk_events d WHERE d.request_id=e.request_id AND d.action IN ('accept','cancel')))''')
+                WHERE l.store_id=p.store_id AND l.product_id=p.id AND h.action='received' AND {since.format(at='h.performed_at')}{then('h.recorded_at')}
+                AND NOT EXISTS(SELECT 1 FROM prep_inventory.bulk_held_moves b WHERE b.takes_back=h.id{then('b.recorded_at')}))''')
+        else: arrivals.append(f"EXISTS(SELECT 1 {lines} AND x.held_base_quantity>0 AND e.action='fulfill' AND {since.format(at='e.created_at')}{then('e.created_at')})")
+        arrivals.append(f'''EXISTS(SELECT 1 {lines} AND x.base_quantity>0 AND e.action='fulfill'{then('e.created_at')}
+            AND NOT EXISTS(SELECT 1 FROM prep_inventory.bulk_events d WHERE d.request_id=e.request_id AND d.action IN ('accept','cancel'){then('d.created_at')}))''')
     if await conn.fetchval("SELECT to_regclass('prep_inventory.staff_production_submissions') IS NOT NULL"):
-        arrivals.append('''EXISTS(SELECT 1 FROM prep_inventory.staff_production_submissions s JOIN prep_inventory.day_tasks t ON t.id=s.task_id
-            WHERE s.store_id=p.store_id AND t.product_id=p.id AND s.kind='submit'
-            AND NOT EXISTS(SELECT 1 FROM prep_inventory.staff_production_submissions n WHERE n.predecessor_id=s.id)
-            AND NOT EXISTS(SELECT 1 FROM prep_inventory.staff_production_decisions d WHERE d.submission_id=s.id))''')
+        arrivals.append(f'''EXISTS(SELECT 1 FROM prep_inventory.staff_production_submissions s JOIN prep_inventory.day_tasks t ON t.id=s.task_id
+            WHERE s.store_id=p.store_id AND t.product_id=p.id AND s.kind='submit'{then('s.recorded_at')}
+            AND NOT EXISTS(SELECT 1 FROM prep_inventory.staff_production_submissions n WHERE n.predecessor_id=s.id{then('n.recorded_at')})
+            AND NOT EXISTS(SELECT 1 FROM prep_inventory.staff_production_decisions d WHERE d.submission_id=s.id{then('d.recorded_at')}))''')
     rows = await conn.fetch(f'''SELECT p.id::text AS id FROM prep_inventory.products p
-        JOIN LATERAL (SELECT v.active FROM prep_inventory.planning_versions v WHERE v.product_id=p.id ORDER BY v.revision DESC LIMIT 1) v ON true
+        JOIN LATERAL (SELECT v.active FROM prep_inventory.planning_versions v WHERE v.product_id=p.id{then('v.recorded_at')} ORDER BY v.revision DESC LIMIT 1) v ON true
         LEFT JOIN LATERAL (SELECT c.base_quantity, o.performed_at FROM prep_inventory.count_observations c
             JOIN prep_inventory.observations o ON o.id=c.event_id
             WHERE c.product_id=p.id AND o.store_id=p.store_id AND o.purpose='count' AND o.kind<>'void'
-              AND NOT EXISTS(SELECT 1 FROM prep_inventory.observations x WHERE x.predecessor_id=o.id)
+              AND NOT EXISTS(SELECT 1 FROM prep_inventory.observations x WHERE x.predecessor_id=o.id{then('x.recorded_at')}){then('o.recorded_at') + ' AND o.business_date < $2' if night else ''}
             ORDER BY o.performed_at DESC, o.id LIMIT 1) c ON true
-        WHERE p.store_id=$1 AND NOT v.active AND coalesce(c.base_quantity, 0)=0 AND NOT ({' OR '.join(arrivals)})''', store)
+        WHERE p.store_id=$1 AND NOT v.active AND coalesce(c.base_quantity, 0)=0 AND NOT ({' OR '.join(arrivals)})''', store, *([night] if night else []))
     return {r['id'] for r in rows}
 
 
