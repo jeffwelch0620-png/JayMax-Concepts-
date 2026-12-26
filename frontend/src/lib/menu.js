@@ -5,7 +5,7 @@ import { canOrder, canSeeAnalytics, canUnlockStaff } from "./positions";
 // pages, and a Setup list at the side. Ids are App.js page ids; a page still has its old screen until it is rebuilt.
 export const MENU = [
   { id: "today", label: "Today", pages: [{ id: "managerOverview", label: "Store dashboard" }, { id: "approvals", label: "Approvals" }, { id: "managerHandoff", label: "Handoff note" }] },
-  { id: "prep", label: "Prep", pages: [{ id: "prep", label: "Prep list" }, { id: "bulk", label: "Bulk" }, { id: "stock", label: "Stock and batches" }, { id: "stations", label: "Stations" }, { id: "prepMore", label: "More prep" }] },
+  { id: "prep", label: "Prep", pages: [{ id: "prep", label: "Prep list" }, { id: "bulk", label: "Bulk" }, { id: "stock", label: "Stock and batches" }, { id: "dough", label: "Dough Bot" }, { id: "stations", label: "Stations" }, { id: "prepMore", label: "More prep" }] },
   { id: "counts", label: "Counts", pages: [{ id: "nightCount", label: "Nightly count" }, { id: "counts", label: "Item count" }] },
   { id: "buying", label: "Buying", pages: [{ id: "order", label: "Plan an order" }, { id: "purchaseOrders", label: "Orders" }, { id: "invoices", label: "Invoices" }, { id: "history", label: "Purchase history" }] },
   { id: "reports", label: "Reports", pages: [{ id: "foodCost", label: "Weekly food cost" }, { id: "analytics", label: "Sales and prep" }, { id: "dashboard", label: "Food cost from counts" }] },

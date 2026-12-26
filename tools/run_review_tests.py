@@ -409,6 +409,14 @@ DATABASE_CASES += tuple(('toast_sales','ToastDoorDatabaseTests',name) for name i
  'test_the_door_refuses_wide_ranges_unknown_parts_and_stores',
  'test_sample_sales_are_never_shown_as_sales'))
 
+# Dough Bot: dough balls needed and what to mix, for Rudd's and Papa's (2026-12-25).
+OFFLINE_CLASSES += ['dough_plan::DoughPlanTests','dough::DoughModelTests']
+DATABASE_CASES += tuple(('dough','DoughDatabaseTests',name) for name in (
+ 'test_before_its_tables_are_added_it_shows_sales_and_saves_nothing',
+ 'test_settings_and_a_count_make_the_plan',
+ 'test_the_page_reads_the_same_through_the_door',
+ 'test_a_repeat_saves_once_and_a_stale_page_is_refused',
+ 'test_the_database_keeps_every_revision_and_opens_to_nobody_else'))
 # Nightly staging prep export (2026-12-21).
 OFFLINE_CLASSES += ['staging_prep_export::ExportGuardTests']
 DATABASE_CASES += tuple(('staging_prep_export','StagingPrepExportDatabaseTests',name) for name in (

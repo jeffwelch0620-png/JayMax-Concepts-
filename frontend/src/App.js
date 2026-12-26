@@ -3,7 +3,7 @@ import { storeMark } from "./theme/storeMark";
 import { Toaster, toast } from "sonner";
 import {
   LayoutDashboard, ClipboardList, ClipboardCheck, Settings, FileText, ShoppingCart, BookOpen, ChefHat,
-  Printer, Activity, AlertTriangle, TrendingUp, Building2, Sparkles, Boxes, CalendarClock, Users, BarChart3,
+  Printer, Activity, AlertTriangle, TrendingUp, Building2, Sparkles, Boxes, CalendarClock, Users, BarChart3, Pizza,
 } from "lucide-react";
 import { RESTAURANTS, OWNER, isOrderEnabled, statusOf, downloadJSON, todayISO, workweekRange } from "./lib/calc";
 import * as api from "./lib/api";
@@ -42,6 +42,7 @@ import { StaffPage } from "./components/StaffPage";
 import { StoreSetupPage } from "./components/StoreSetupPage";
 import { StationsPage } from "./components/StationsPage";
 import { StockPage } from "./components/StockPage";
+import { DoughPage } from "./components/DoughPage";
 import { PrepListPage } from "./components/PrepListPage";
 import { ManagerHandoffTab } from "./components/ManagerHandoffTab";
 import { AnalyticsTab } from "./components/AnalyticsTab";
@@ -66,6 +67,7 @@ const TABS = [
   { id: "managerHandoff", label: "Manager handoff", icon: FileText },
   { id: "analytics", label: "Analytics", icon: BarChart3 },
   { id: "prep", label: "Prep", icon: ChefHat },
+  ...(api.doughBotEnabled ? [{ id: "dough", label: "Dough Bot", icon: Pizza }] : []),
   { id: "counts", label: "Enter Counts", icon: ClipboardList },
   { id: "setup", label: "Item Setup", icon: Settings },
   { id: "invoices", label: "Invoice Master", icon: FileText },
@@ -258,6 +260,8 @@ export default function App() {
           <PrepListPage key={`${session.user.id}:${loc}:${prepFocus?.day || ""}:${prepFocus?.track || ""}`} rid={loc} initialContext={prepFocus} drafts={drafts.current} onOpen={openPrepPage} />
         ) : newPrep && tab === "stock" ? (
           <StockPage key={`${session.user.id}:${loc}`} rid={loc} drafts={drafts.current} onOpen={openPrepPage} />
+        ) : tab === "dough" && session.user.role === "owner" ? (
+          <DoughPage key={`${session.user.id}:${loc}`} rid={loc} drafts={drafts.current} />
         ) : newPrep && tab === "stations" ? (
           <StationsPage key={`${session.user.id}:${loc}`} rid={loc} user={session.user} />
         ) : newPrep && tab === "nightCount" ? (

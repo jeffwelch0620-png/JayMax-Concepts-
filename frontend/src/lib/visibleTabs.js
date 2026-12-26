@@ -12,7 +12,8 @@ export const visibleTabs = (tabs, user, { analyticsEnabled = false, managerHando
   // Trial (Jeff 2026-12-21): a General Manager sees the Managers page, Prep and Counts only. The other tabs come
   // back once they are reworked; the server still checks every permission.
   if (user?.role === "manager" && user?.position === "GM") return tabs.filter(t => GM_TRIAL_TABS.includes(t.id));
-  return tabs.filter(t => (t.id !== "managerOverview" || ["owner", "manager"].includes(user?.role))
+  return tabs.filter(t => (t.id !== "dough" || user?.role === "owner")   // Dough Bot is Jeff's to test before any manager or employee uses it
+    && (t.id !== "managerOverview" || ["owner", "manager"].includes(user?.role))
     && (t.id !== "managerHandoff" || (managerHandoffEnabled && ["owner", "manager"].includes(user?.role)))
     && (t.id !== "analytics" || analytics(t)));
 };
