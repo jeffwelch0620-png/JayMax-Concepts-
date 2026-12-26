@@ -261,6 +261,9 @@ DATABASE_CASES += tuple(('staff_login_workflow', 'StaffLoginWorkflowTests', name
     'test_a_staff_login_signs_in_counts_builds_the_list_and_finishes_a_batch',
     'test_nothing_a_staff_login_is_sent_in_its_shift_carries_a_price_a_cost_or_sales',
     'test_a_staff_login_is_refused_what_a_manager_at_the_same_store_may_read'))
+DATABASE_CASES += tuple(('staff_login_workflow', 'EmployeeSignInWorkflowTests', name) for name in (
+    'test_an_employee_signs_in_by_name_and_pin_and_works_the_employee_screens',
+    'test_a_shared_staff_login_beside_it_reads_the_plan_by_kitchen_pin_and_is_sent_no_figures'))
 DATABASE_CASES += tuple(('usf_store_cost', 'UsfStoreCostTests', name) for name in (
     'test_charge_not_on_lines_posts_as_separate_store_cost',
     'test_database_refuses_a_gap_without_the_store_cost_policy',

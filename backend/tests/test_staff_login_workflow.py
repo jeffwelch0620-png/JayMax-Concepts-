@@ -4,10 +4,12 @@ out of everything else. A manager at the same store makes the same requests besi
 import os
 import re
 import unittest
+from uuid import uuid4
 from unittest.mock import patch
 import httpx
 import server
 import test_native_order_receiving as fixtures
+import test_staff_login as employees
 
 PASSWORD = 'invented-password-for-tests-only'
 STAFF, MANAGER = 'line@example.invalid', 'km@example.invalid'
@@ -140,3 +142,77 @@ class StaffLoginWorkflowTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((refused.status_code, refused.json()['detail']), (403, REFUSED), path)
         async with self.pool.acquire() as conn:
             self.assertEqual(await conn.fetchval('SELECT count(*) FROM purchase_orders'), 0)
+
+
+@unittest.skipUnless(os.getenv('NATIVE_PURCHASE_TEST_DSN'), 'Disposable PG required')
+class EmployeeSignInWorkflowTests(employees.StaffLoginDatabaseTests):
+    """The newer way to work a shift: each employee signs in by name and PIN, with the newer prep features on.
+    Run on the same throwaway database, beside a shared staff email login on the same tablet."""
+    for _name in [n for n in dir(employees.StaffLoginDatabaseTests) if n.startswith('test_')]:
+        locals()[_name] = None   # reuse the fixture without re-running its tests here
+    del _name
+    DAY_PLAN = '/api/pg/purchases/berts/staff-prep-tasks/2026-10-08'
+    COUNT_SHEET = '/api/pg/purchases/berts/prep-observations/setup'
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        root = employees.staff.fixtures.fixtures.fixtures.recovery.counts.native.ROOT
+        async with self.pool.acquire() as conn:
+            for name in ('migrations/20261031_stations.sql', 'migrations/20261221_staff_roster_roles.sql'):
+                await conn.execute((root / name).read_text(encoding='utf-8'))
+        self.shared = {'Authorization': 'Bearer ' + server._token(
+            {'id': 'invented-line', 'email': STAFF, 'role': 'staff', 'locations': ['berts']})}
+        self.today = str(server.datetime.now(employees.staff_login.STORE_ZONE).date())
+
+    async def assigned_task(self):
+        """A manager starts the day's plan and gives one task to the cook."""
+        _, task = await self.start()
+        self.assertEqual((await self.assign(self.assignment_body(task))).status_code, 200)
+        return task
+
+    async def test_an_employee_signs_in_by_name_and_pin_and_works_the_employee_screens(self):
+        task = await self.assigned_task()
+        cook = {'Authorization': 'Bearer ' + await self.signed_in(self.member)}   # first PIN from the ops lead, then their own
+        plan = await self.portal.post('/api/pg/staff/berts/prep-task-plan', headers=cook,
+                                      json={'pin': '', 'day': '2026-10-08', 'track': 'daily', 'staff_member_id': str(self.member)})
+        self.assertEqual(plan.status_code, 200, plan.text)
+        self.assertEqual((plan.json()['identity_verified'], [t['id'] for t in plan.json()['tasks']]), (True, [task['id']]))
+        station = f'/api/pg/staff/berts/station?day={self.today}'
+        self.assertIn('PREP', [s['code'] for s in (await self.portal.get(station, headers=cook)).json()['stations']])
+        moved = await self.portal.post('/api/pg/staff/berts/station', headers=cook | {'Idempotency-Key': str(uuid4())},
+                                       json={'pin': '', 'staff_member_id': str(self.member), 'station_code': 'PREP', 'business_date': self.today})
+        self.assertEqual(moved.status_code, 200, moved.text)
+        self.assertEqual((await self.portal.get(station, headers=cook)).json()['station_code'], 'PREP')
+        # A night manager signs in the same way and opens the nightly count sheet.
+        changed = await self.portal.put(f'/api/pg/staff/berts/members/{self.other_member}', headers={'Authorization': 'Bearer ' + self.owner},
+                                        json={'name': 'Invented cook B', 'role': 'night_manager', 'active': True})
+        self.assertEqual(changed.status_code, 200, changed.text)
+        closer = {'Authorization': 'Bearer ' + await self.signed_in(self.other_member, '5932', '6417')}
+        sheet = await self.portal.get(self.COUNT_SHEET, headers=closer)
+        self.assertEqual(sheet.status_code, 200, sheet.text)
+        self.assertTrue(sheet.json()['products'])
+        # Neither reaches a manager's screen or the store's item, dish and prep records.
+        for path in (self.DAY_PLAN, '/api/pg/staff/berts/members') + STORE_LOAD:
+            for who in (cook, closer):
+                self.assertEqual((await self.portal.get(path, headers=who)).status_code, 403, path)
+        self.assertEqual((await self.portal.get(self.COUNT_SHEET, headers=cook)).status_code, 403)   # the count sheet is the night manager's
+
+    async def test_a_shared_staff_login_beside_it_reads_the_plan_by_kitchen_pin_and_is_sent_no_figures(self):
+        task = await self.assigned_task()
+        plan = await self.portal.post('/api/pg/staff/berts/prep-task-plan', headers=self.shared,
+                                      json={'pin': '4826', 'day': '2026-10-08', 'track': 'daily', 'staff_member_id': str(self.member)})
+        self.assertEqual(plan.status_code, 200, plan.text)
+        self.assertEqual((plan.json()['identity_verified'], [t['id'] for t in plan.json()['tasks']]), (False, [task['id']]))
+        self.assertEqual(StaffLoginWorkflowTests.figures(plan.json()), [])
+        owner = {'Authorization': 'Bearer ' + self.owner}
+        kept = set()
+        for path in STORE_LOAD:
+            answer = await self.portal.get(path, headers=self.shared)
+            self.assertEqual(answer.status_code, 200, path)
+            self.assertEqual(StaffLoginWorkflowTests.figures(answer.json()), [], path)
+            kept |= {key for key, _ in StaffLoginWorkflowTests.figures((await self.portal.get(path, headers=owner)).json())}
+        self.assertIn('price', kept)   # the owner is sent supplier prices on the same reads, so they were there to be kept back
+        for path in (self.DAY_PLAN, self.COUNT_SHEET, '/api/pg/staff/berts/members', f'/api/pg/staff/berts/station?day={self.today}'):
+            self.assertEqual((await self.portal.get(path, headers=self.shared)).status_code, 403, path)
+            if 'station' not in path:
+                self.assertEqual((await self.portal.get(path, headers=owner)).status_code, 200, path)
