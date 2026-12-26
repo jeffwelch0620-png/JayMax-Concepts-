@@ -42,7 +42,7 @@ function Editor({ rid, item, products, purchased, onSaved, onClose }) {
     effective_from: fromStart ? null : from || null, lines: noPrep ? [] : lines.filter(l => l.product_id).map(l => ({ product_id: l.product_id, base_quantity: l.base_quantity.trim() })),
     ...(purchased ? { items: straight.filter(l => l.item_code).map(l => ({ item_code: l.item_code, base_quantity: inBase(l) })) } : {}) };
   // Said about what is being saved. A server that can't keep it yet (no purchased list) is never sent it.
-  const some = body.lines.length + (body.items?.length || 0) > 0; if (purchased) { body.everything = everything && some; if (item.last_changed_at) body.seen = item.last_changed_at; }
+  const some = body.lines.length + (body.items?.length || 0) > 0; if (purchased) { body.everything = everything && some; body.seen = item.last_changed_at || null; }
   const signature = JSON.stringify(body);
   useEffect(() => { api.menuPortionHistory(rid, item.kind, item.guid).then(h => setHistory(h.changes || [])).catch(() => setHistory([])); }, [rid, item.kind, item.guid]);
   const save = () => {

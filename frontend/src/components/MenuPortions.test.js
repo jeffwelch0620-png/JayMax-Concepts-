@@ -85,7 +85,7 @@ test("cheese straight from the case is typed in ounces and saved exactly in poun
     await act(async () => at("portion-everything").click()); expect(at("portion-everything").checked).toBe(true);
     await act(async () => change(at("portion-item-quantity-0"), "4.2")); await act(async () => change(at("portion-item-unit-0"), "oz"));
     await act(async () => at("portion-save").click());
-    expect(api.saveMenuPortion.mock.calls[0][1]).toMatchObject({ lines: [], no_prep: false, items: [{ item_code: "cheese", base_quantity: "0.2625" }], everything: true });
+    expect(api.saveMenuPortion.mock.calls[0][1]).toMatchObject({ lines: [], no_prep: false, items: [{ item_code: "cheese", base_quantity: "0.2625" }], everything: true, seen: null });
     await act(async () => change(at("portion-filter"), "mapped"));
     expect(at("portion-list").textContent).toContain("Invented cheese 0.5 lb");
     await act(async () => at(`portion-edit-${TEA}`).click()); expect(at("portion-editor").textContent).toContain("Invented cheese: 0.5 lb");

@@ -219,7 +219,9 @@ class MenuCostDatabaseTests(menu.observations.PrepObservationTests):
 
     async def test_a_page_left_open_while_somebody_else_saves_is_refused(self):
         async def seen(): return next(s for s in (await self.portions.get('/api/pg/menu-portions/berts')).json()['sold'] if s['name'] == 'Invented Plate')['last_changed_at']
-        self.assertIsNone(await seen()); self.assertEqual((await self.set(menu.ITEM, ['1'], {})).status_code, 200)
+        # Two pages open on a button nobody has set up: the second to save is told, not the first.
+        self.assertIsNone(await seen()); self.assertEqual((await self.set(menu.ITEM, ['1'], {}, seen=None)).status_code, 200)
+        self.assertEqual((await self.set(menu.ITEM, ['2'], {}, everything=True, seen=None)).status_code, 409)
         first = await seen(); key = str(uuid4()); change = dict(key=key, everything=True, seen=first)
         self.assertEqual((await self.set(menu.ITEM, ['1'], {'test_food': '1'}, **change)).status_code, 200)
         self.assertTrue((await self.set(menu.ITEM, ['1'], {'test_food': '1'}, **change)).json()['replayed'], 'a retry of the same change is not somebody else')
