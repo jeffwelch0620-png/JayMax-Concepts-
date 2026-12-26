@@ -70,3 +70,37 @@ test("a dated change needs its date, and a General Manager only reads", async ()
     expect(view.container.querySelector(`[data-testid="portion-edit-${PLATE}"]`)).toBeNull();
   } finally { await view.done(); }
 });
+
+test("cheese straight from the case is typed in ounces and saved exactly in pounds, with no prep item needed", async () => {
+  const data = menu(true); data.purchased = [{ item_code: "cheese", name: "Invented cheese", base_unit: "lb" }];
+  data.sold[1] = { ...data.sold[1], status: "mapped", no_prep: true, items: [{ item_code: "cheese", base_quantity: "0.5" }] };
+  api.menuPortions.mockResolvedValue(data); api.menuPortionHistory.mockResolvedValue({ available: true, changes: [{ id: "h", item_code: "cheese", item_name: "Invented cheese", base_unit: "lb", base_quantity: "0.5", recorded_at: "2026-12-25T10:00:00", recorded_by: "x" }] });
+  api.saveMenuPortion.mockReset(); api.saveMenuPortion.mockResolvedValue({ saved: 2, replayed: false });
+  const { container, done } = await render(<MenuPortions rid="berts" />), at = id => container.querySelector(`[data-testid="${id}"]`);
+  try {
+    await act(async () => at(`portion-edit-${PLATE}`).click());
+    await act(async () => at("portion-add-item").click());
+    await act(async () => change(at("portion-item-0"), "cheese")); await act(async () => at("portion-save").click());
+    expect(container.querySelector('[role="alert"]').textContent).toContain("needs an amount above zero"); expect(api.saveMenuPortion).not.toHaveBeenCalled();
+    await act(async () => change(at("portion-item-quantity-0"), "4.2")); await act(async () => change(at("portion-item-unit-0"), "oz"));
+    await act(async () => at("portion-save").click());
+    expect(api.saveMenuPortion.mock.calls[0][1]).toMatchObject({ lines: [], no_prep: false, items: [{ item_code: "cheese", base_quantity: "0.2625" }] });
+    await act(async () => change(at("portion-filter"), "mapped"));
+    expect(at("portion-list").textContent).toContain("Invented cheese 0.5 lb");
+    await act(async () => at(`portion-edit-${TEA}`).click()); expect(at("portion-editor").textContent).toContain("Invented cheese: 0.5 lb");
+    expect(at("portion-item-quantity-0").value).toBe("0.5");
+    api.saveMenuPortion.mockClear(); expect(at("portion-no-prep").checked).toBe(false);
+    await act(async () => [...at("portion-items").querySelectorAll("button")].find(b => b.textContent === "Remove").click()); await act(async () => at("portion-save").click());
+    expect(api.saveMenuPortion.mock.calls[0][1]).toMatchObject({ no_prep: false, lines: [], items: [] });   // missing again, not "uses no prep"
+  } finally { await done(); }
+});
+
+test("a server without items from the case is never sent any", async () => {
+  api.menuPortions.mockResolvedValue(menu(true)); api.menuPortionHistory.mockResolvedValue({ available: true, changes: [] }); api.saveMenuPortion.mockReset(); api.saveMenuPortion.mockResolvedValue({ saved: 1 });
+  const { container, done } = await render(<MenuPortions rid="berts" />), at = id => container.querySelector(`[data-testid="${id}"]`);
+  try {
+    await act(async () => at(`portion-edit-${PLATE}`).click()); expect(at("portion-items")).toBeNull();
+    await act(async () => at("portion-no-prep").click()); await act(async () => at("portion-save").click());
+    expect(api.saveMenuPortion.mock.calls[0][1]).not.toHaveProperty("items");
+  } finally { await done(); }
+});

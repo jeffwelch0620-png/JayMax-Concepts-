@@ -33,6 +33,8 @@ export const analyticsSummary = () => axios.get(`${PG_API}/analytics-summary`).t
 // M6 menu portions (backend/menu_portions.py): prep used per Toast item sold; owners and the Ops Lead set them.
 // What each item costs: dollars paid over units bought (backend/item_costs.py).
 export const itemCosts = (rid, start, end) => axios.get(`${PG_API}/item-costs/${pgStoreId(rid)}`, { params: { start, end }, timeout: 60000 }).then(r => r.data);
+// What prep items and menu buttons cost, from the same item costs through the recipes (backend/menu_costs.py).
+export const menuCosts = (rid, start, end) => axios.get(`${PG_API}/menu-costs/${pgStoreId(rid)}`, { params: { start, end }, timeout: 60000 }).then(r => r.data);
 export const menuPortions = rid => axios.get(`${PG_API}/menu-portions/${pgStoreId(rid)}`, { timeout: 60000 }).then(r => r.data);
 export const menuPortionHistory = (rid, kind, guid) => axios.get(`${PG_API}/menu-portions/${pgStoreId(rid)}/history`, { params: { kind, guid }, timeout: 60000 }).then(r => r.data);
 export const saveMenuPortion = (rid, body, key) => axios.post(`${PG_API}/menu-portions/${pgStoreId(rid)}`, body, { timeout: 60000, headers: { "Idempotency-Key": key } }).then(r => r.data);
