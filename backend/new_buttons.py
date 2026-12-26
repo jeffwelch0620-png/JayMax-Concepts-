@@ -9,7 +9,8 @@ Matching a button takes it off the list. Buttons that have sold for longer witho
 "Missing" list on the Menu portions screen, not an alert.
 
 It only reads. Only days that came in complete count as sales history: a day with no row, or one that needs review,
-is a day not read. A day the store was closed is complete with nothing sold. With too few complete earlier days to
+is a day not read, and so is one with orders and no items behind them. A day the store was closed is complete, with no
+orders. With too few complete earlier days to
 compare, it says it can't tell rather than calling everything new. When recent days weren't read, what was found is
 still new, but the list may be short, so those days are named and an empty list never reads as "none". Whenever it can't
 tell, it says which it is: a store that has only just begun, or sales that should be here and aren't.
@@ -44,23 +45,26 @@ def matched(rows, today):
 
 
 def comparable(now, known):
-    """A day's total can be on file without the items or add-ons sold that day. If most of what sells now shows no
-    earlier sale, it is the earlier sales that are missing, not the menu that is new."""
+    """If most of what sells now shows no earlier sale, it is the earlier sales that are missing, not the menu that is
+    new. If a whole kind (every add-on) stopped selling, its recent sales are missing."""
     for kind in ('item', 'modifier'):
         selling = [key for key in now if key[0] == kind]
+        if not selling and sum(key[0] == kind for key in known) >= FEW: return False
         if len(selling) >= FEW and 2 * sum(key in known for key in selling) < len(selling): return False
     return True
 
 
-def complete(rows): return {r['business_date'] for r in rows if r['status'] == 'complete'}
+def complete(rows, sold):
+    """The days that can be compared. sold: the days with any item on file. A day with orders and no items isn't whole."""
+    return {r['business_date'] for r in rows if r['status'] == 'complete' and (r['orders'] == 0 or r['business_date'] in sold)}
 
 
-def not_read(rows, start, now):
+def not_read(rows, have, start, now):
     """The recent days whose sales should be in by now and aren't, or aren't complete. As on the sales page
     (analytics.py), a day with no row is due once the next morning's sync is, and one that came in incomplete is
-    named at any hour. Today is never missing."""
+    named at any hour. Today is never missing. have: the complete days."""
     due = now.date() - timedelta(days=1 if now.hour >= analytics.SALES_DUE_HOUR else 2)
-    have, came = complete(rows), {r['business_date'] for r in rows}
+    came = {r['business_date'] for r in rows}
     days = (start + timedelta(days=n) for n in range((now.date() - start).days))
     return [day for day in days if day not in have and (day <= due or day in came)]
 
@@ -81,15 +85,20 @@ async def new_buttons(conn, store, local, sources=(None, None)):
         problem = await source.problem()
         if problem: return {'available': False, 'reason': problem}
     earlier, now = windows(today)
-    recent_days, earlier_days = await recent.statuses(toast, *now), await before.statuses(toast, *earlier)
-    unread = not_read(recent_days, now[0], local)
-    gaps = {'days_not_read': unread, 'earlier_days_not_read': BEFORE - len(complete(earlier_days))}
-    if BEFORE - gaps['earlier_days_not_read'] < ENOUGH:
-        return {'available': False, 'reason': 'too_soon' if len(earlier_days) < ENOUGH else 'history', **gaps}
+    rows, whole = {}, {}
+    for source, window in ((before, earlier), (recent, now)):
+        rows[window] = await source.days(toast, *window)
+        whole[window] = complete(rows[window], {r['business_date'] for r in await source.sold_by_day(toast, *window, []) if r['kind'] == 'item'})
+    # A store is only just beginning when its first day on file is. Its days before that were never going to be there.
+    first = min((r['business_date'] for part in rows.values() for r in part), default=earlier[0])
+    unread = not_read(rows[now], whole[now], max(first, now[0]), local)
+    gaps = {'days_not_read': unread, 'earlier_days_not_read': BEFORE - len(whole[earlier])}
+    if len(whole[earlier]) < ENOUGH:
+        return {'available': False, 'reason': 'too_soon' if (earlier[1] - first).days + 1 < ENOUGH else 'history', **gaps}
     known = {(r['kind'], r['guid']) for r in await before.sold(toast, *earlier) if (r['quantity'] or 0) > 0}
     selling = {(r['kind'], r['guid']): dict(r) for r in await recent.sold(toast, *now) if (r['quantity'] or 0) > 0}
     # Nothing sold in a whole month, or no day of it came in complete: the sales are missing, not the new buttons.
-    if not selling or not complete(recent_days): return {'available': False, 'reason': 'behind', **gaps}
+    if not selling or not whole[now]: return {'available': False, 'reason': 'behind', **gaps}
     if not comparable(selling, known): return {'available': False, 'reason': 'history', **gaps}
     grouped = {}
     for r in await menu_portions.portion_rows(conn, store): grouped.setdefault((r['sold_kind'], r['sold_guid']), []).append(r)
