@@ -18,29 +18,35 @@ export function useNewButtons(rid, round, on = true) {
     }).catch(() => live && setView({ key, error: true }));
     return () => { live = false; };
   }, [rid, key, on]);
-  // The Toast link being down is a failed read. Not set up yet, or too little history to compare, is nothing to act on.
+  // The Toast link being down is a failed read. Not set up yet, or a store that has only just begun, is nothing to act on.
   const { data, error } = view.key === key ? view : {};
   const unread = data?.days_not_read?.length || 0;
-  return { waiting: !data && !error, failed: !!error || data?.reason === "link", behind: data?.reason === "behind", tooSoon: data?.reason === "too_soon", unread, buttons: data?.available ? data.buttons : null };
+  return { waiting: !data && !error, failed: !!error || data?.reason === "link", cant: cantTell(data, unread), tooSoon: data?.reason === "too_soon", unread, older: data?.earlier_days_not_read || 0, buttons: data?.available ? data.buttons : null };
 }
 
 const times = v => Number(v).toLocaleString(undefined, { maximumFractionDigits: 0 });
-export const BEHIND = "Toast sales for the last 30 days haven't come in complete, so new buttons can't be checked.";
 export const unreadText = n => `Toast sales for ${n} of the last 30 days haven't come in complete, so there may be new buttons not shown here.`;
+// Sales that should be here and aren't, so nothing can be said about new buttons. Hoisted for the hook above.
+function cantTell(data, unread) {
+  if (data?.available !== false || !["behind", "history", "too_soon"].includes(data.reason)) return "";
+  return unread ? `Toast sales for ${unread} of the last 30 days haven't come in complete, so new buttons can't be checked.`
+    : data.reason === "behind" ? "No Toast sales came in for the last 30 days, so there are no buttons to check."
+      : data.reason === "history" ? "Too much of the earlier Toast sales is missing to tell which buttons are new." : "";
+}
 export const howMany = n => `${n} new Toast ${n === 1 ? "button has" : "buttons have"} no recipe`;
 
 // The store card on the Ownership dashboard: one line, only when there is something to say.
 export function useNewButtonsText(rid, round) {
-  const { failed, behind, unread, buttons } = useNewButtons(rid, round, !!api.analyticsEnabled);
-  return failed ? "Couldn't read" : behind ? "Can't check, sales missing" : buttons?.length ? `${buttons.length} with no recipe${unread ? ", maybe more" : ""}` : unread ? `Can't be sure, ${unread} ${unread === 1 ? "day" : "days"} of sales missing` : null;
+  const { failed, cant, unread, buttons } = useNewButtons(rid, round, !!api.analyticsEnabled);
+  return failed ? "Couldn't read" : cant ? "Can't check, sales missing" : buttons?.length ? `${buttons.length} with no recipe${unread ? ", maybe more" : ""}` : unread ? `Can't be sure, ${unread} ${unread === 1 ? "day" : "days"} of sales missing` : null;
 }
 
 // The store's own dashboard: which ones, most sold first.
 export function NewToastButtons({ rid, user, round, className }) {
-  const on = !!api.analyticsEnabled && canSeeAnalytics(user), { failed, behind, unread, buttons } = useNewButtons(rid, round, on);
-  if (!on || (!failed && !behind && !unread && !buttons?.length)) return null;
+  const on = !!api.analyticsEnabled && canSeeAnalytics(user), { failed, cant, unread, buttons } = useNewButtons(rid, round, on);
+  if (!on || (!failed && !cant && !unread && !buttons?.length)) return null;
   return <section className={className} aria-label="New Toast buttons"><h2 className="font-display text-2xl font-bold text-jm-ink-strong mb-2">New Toast buttons</h2>
-    {failed ? <p role="alert" className="text-base text-jm-warn">Couldn't check for new Toast buttons. Refresh to try again.</p> : behind ? <p className="text-base text-jm-warn">{BEHIND}</p> : <>
+    {failed ? <p role="alert" className="text-base text-jm-warn">Couldn't check for new Toast buttons. Refresh to try again.</p> : cant ? <p className="text-base text-jm-warn">{cant}</p> : <>
       {!!unread && <p className="text-base text-jm-warn">{unreadText(unread)}</p>}
       {!!buttons?.length && <><p className="text-base text-jm-warn font-semibold">{howMany(buttons.length)}.</p>
       <p className="text-base text-jm-ink-2">Food use reads too low until each one says what it uses. An owner or the Ops Lead sets that in Reports, Sales and prep, under Menu portions.</p>

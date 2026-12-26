@@ -46,6 +46,8 @@ class NewButtonModelTests(unittest.IsolatedAsyncioTestCase):
         late = new_buttons.analytics.SALES_DUE_HOUR
         self.assertEqual(new_buttons.not_read(rows, start, at(late)), [date(2026, 10, d) for d in (3, 4, 6)], 'today is never due')
         self.assertEqual(new_buttons.not_read(rows, start, at(late - 1)), [date(2026, 10, d) for d in (3, 4)], "yesterday isn't due before the morning sync")
+        early = rows + [{'business_date': date(2026, 10, 6), 'status': 'needs review'}]
+        self.assertEqual(new_buttons.not_read(early, start, at(late - 1)), [date(2026, 10, d) for d in (3, 4, 6)], 'it came in, and incomplete')
 
     async def test_it_is_off_with_analytics_and_only_for_those_who_see_it(self):
         def authorize(request, store, write, require=None):
@@ -135,7 +137,10 @@ class NewButtonDatabaseTests(menu.observations.PrepObservationTests):
 
     async def test_too_few_earlier_days_says_it_cannot_tell(self):
         async with self.pool.acquire() as c: await self.earlier(c, new_buttons.ENOUGH - 1)
-        self.assertEqual(await self.read(), {'available': False, 'reason': 'too_soon', 'store_id': 'berts'})
+        self.assertEqual(await self.read(), {'available': False, 'reason': 'too_soon', 'days_not_read': [], 'earlier_days_not_read': 43, 'store_id': 'berts'})
+        # The import failing for months is not a store that has just begun: the recent days say so.
+        async with self.pool.acquire() as c: await c.execute("UPDATE integrations.toast_daily_sales SET status='failed'")
+        answer = await self.read(); self.assertEqual((answer['reason'], len(answer['days_not_read'])), ('too_soon', 29))
         async with self.pool.acquire() as c: await c.execute('DROP TABLE prep_inventory.menu_portions CASCADE')
         self.assertEqual((await self.read())['reason'], 'migration')
 
@@ -144,7 +149,13 @@ class NewButtonDatabaseTests(menu.observations.PrepObservationTests):
             async with self.pool.acquire() as c:
                 await self.earlier(c, new_buttons.ENOUGH)
                 await c.execute("UPDATE integrations.toast_daily_sales SET status=$1 WHERE business_date='2026-08-03'", status)
-            self.assertEqual((await self.read())['reason'], 'too_soon', status)
+            answer = await self.read(); self.assertEqual((answer['reason'], answer['earlier_days_not_read']), ('history', 43), status)
+
+    async def test_day_totals_with_no_items_behind_them_are_said(self):
+        async with self.pool.acquire() as c:
+            here = await c.fetchval("SELECT toast_restaurant_guid FROM integrations.toast_location_map WHERE store_id='berts'")
+            await c.executemany("INSERT INTO integrations.toast_item_sales VALUES($1,'2026-10-06',$2,$3,'Invented',1,1)", [(here, f'n{n}', UUID(int=100 + n)) for n in range(12)])
+        self.assertEqual((await self.read())['reason'], 'history')
 
     async def test_recent_days_not_read_are_named_and_never_read_as_none(self):
         for status in (None, 'needs review', 'failed'):

@@ -400,6 +400,7 @@ DATABASE_CASES += tuple(('new_buttons','NewButtonDatabaseTests',name) for name i
  'test_through_the_door_it_reads_the_same',
  'test_too_few_earlier_days_says_it_cannot_tell',
  'test_an_earlier_day_that_failed_or_needs_review_is_not_history',
+ 'test_day_totals_with_no_items_behind_them_are_said',
  'test_recent_days_not_read_are_named_and_never_read_as_none',
  'test_a_closed_day_is_a_day_read'))
 DATABASE_CASES += (('menu_portions','PortionOpeningTests','test_opening_stock_is_not_prep_made'),)
