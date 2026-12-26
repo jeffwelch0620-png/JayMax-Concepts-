@@ -73,13 +73,17 @@ otherwise from its own tables. Nothing new is needed for either. To switch it of
 - Items typed in by hand on the register reach the app without an ID, so their dough isn't counted and the page can't
   list them.
 - Catering orders and anything else that looks like dough but has no rule aren't counted. The page lists those names.
+- Each day's picked sizes are checked against the pizzas that needed one (`PICKED` and `NO_SIZE` in
+  `backend/dough_plan.py`). When they don't match, the page names the day and marks every number that rests on it
+  *Uncertain*. A new pizza without "pizza" in its name shows up this way until it is added to `PICKED`.
 - Toast gives a day's picked sizes without the item each was picked on. On a day that sold pizzas both with a size in the
   name and with a size picked, the page names the day and the most that could be counted twice.
 - A date under *Days that are different* goes by what it says there before its weekday: a special opening on a closed
   weekday counts toward the averages and the busiest day, and a day listed as closed doesn't.
 - Days with a doubtful count are named for as long as any number can still come from them, up to 8 weeks or more back.
 - A usually open day with 10 orders or fewer is left out of the averages and named on the page. List it under *Days that
-  are different*: as closed if it was, or without *Closed* if the store was open and slow, and then its sales count.
+  are different*: as closed if it was, or without *Closed* if the store was open and slow, and then its sales count. A complete day
+  with no orders counts as a real zero only when it is listed without *Closed* and without numbers.
 - Dough age goes by the calendar day it was mixed, not the hour. It is a planning number, not a food safety release.
 - Dough that is tossed, dropped or given away isn't in sales. The buffer covers it.
 - Numbers move a little each day as new sales come in.

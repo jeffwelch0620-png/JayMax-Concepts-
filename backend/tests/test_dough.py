@@ -132,9 +132,22 @@ class DoughModelTests(unittest.IsolatedAsyncioTestCase):
         r = look(); large = r['week'][0]['sizes']['large']
         self.assertEqual((large['busiest'], large['busiest_day']), (50, old), 'it sets the busiest day')
         self.assertEqual((r['sales']['both_ways'], r['sales']['no_size'], r['sales']['review']), ([{'day': old, 'pizzas': 10}], [old], [old]), 'so it is named, and one nothing uses is not')
+        self.assertEqual([w['uncertain'] for w in r['week'] if w['open']], [False] * 6, 'it holds down no par here')
         # Said to be closed, it is used nowhere and named nowhere.
         r = look({'date': str(old), 'closed': True})
         self.assertEqual((r['week'][0]['sizes']['large']['busiest'], r['sales']['both_ways'], r['sales']['no_size'], r['sales']['quiet']), (10, [], [], []))
+
+    def test_every_number_that_rests_on_a_doubtful_day_is_marked_uncertain(self):
+        rows = [{'business_date': TODAY - timedelta(days=n), 'orders': 30, 'status': 'complete'} for n in range(1, 60)]
+        sold = [{'kind': 'item', 'business_date': r['business_date'], 'guid': CHEESE, 'name': '16" Cheese Pizza', 'quantity': D(10), 'amount': D(1)} for r in rows]
+        extra = lambda d: {'kind': 'modifier', 'business_date': d, 'guid': PICKED, 'name': '16"', 'quantity': D(3), 'amount': D(54)}      # no pizza that needed a size
+        def marks(back, **settings):
+            r = dough.work_out('rudds', TODAY, {'days': rows, 'latest': None, 'rows': [*sold, extra(TODAY - timedelta(days=back))]}, dough.SettingsIn(**settings).model_dump(), None)
+            return r['sales']['extra_size'], [w['uncertain'] for w in r['week']]
+        found = lambda back: [{'day': TODAY - timedelta(days=back), 'pizzas': 3}]
+        self.assertEqual(marks(7), (found(7), [True] + [False] * 6), 'with no buffer set only its own weekday rests on it')
+        self.assertEqual(marks(7, **SETTINGS), (found(7), [True] * 6 + [False]), 'the buffer is part of an average day, so every open day does')
+        self.assertEqual(marks(35, **SETTINGS)[1], [True] * 6 + [False], 'an older one sets the busiest day that every par here is held to')
 
     def test_a_special_opening_counts_and_a_confirmed_closure_does_not(self):
         special, shut = TODAY - timedelta(days=8), TODAY - timedelta(days=7)     # a Tuesday, always closed, and last Wednesday
@@ -157,6 +170,13 @@ class DoughModelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((r['sales']['quiet'], r['sales']['not_in'], today(r)), ([slow, shut], [], 10), 'the closed weekday is not named')
         r = look({'date': str(slow), 'closed': False}, {'date': str(shut), 'closed': True})
         self.assertEqual((r['sales']['quiet'], today(r)), ([], 8), '10, 10, 10 and the slow 2')
+        # Said to have been open, with Toast's day complete, no orders is a real zero. While Toast's day isn't, it may be missing.
+        r = look({'date': str(shut), 'closed': False})
+        self.assertEqual((r['sales']['quiet'], r['week'][1]['sizes']['large']['expected']), ([slow], 7.5), '10, 10, 10 and the empty 0')
+        next(d for d in rows if d['business_date'] == shut)['status'] = 'needs review'
+        r = look({'date': str(shut), 'closed': False})
+        self.assertEqual((r['sales']['quiet'], r['week'][1]['sizes']['large']['expected']), ([slow, shut], 10))
+        next(d for d in rows if d['business_date'] == shut)['status'] = 'complete'
         # A day with its own numbers typed ahead of time that then had no orders at all is never a day that sold nothing.
         r = look({'date': str(shut), 'closed': False, 'large': 40})
         self.assertEqual((r['sales']['quiet'], r['week'][1]['sizes']['large']['expected']), ([slow, shut], 10))

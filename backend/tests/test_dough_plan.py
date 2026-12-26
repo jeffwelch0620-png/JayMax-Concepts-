@@ -40,7 +40,7 @@ class DoughPlanTests(unittest.TestCase):
         for name, quantity, amount in (('16"', 2, '3.00'), ('16"', 1, None), ('16"', 0, '0'), ('12" Gluten-Free', 1, '18.00'), ('1H 16" Toppings', 1, '20.00')):
             self.assertIsNone(dough.uses('rudds', 'modifier', name, quantity, amount), (name, amount))
         self.assertEqual(dough.size_options([{'kind': 'modifier', 'guid': 'b', 'name': '16"'}, {'kind': 'modifier', 'guid': 'a', 'name': '12"'},
-                                             {'kind': 'modifier', 'guid': 'c', 'name': 'Extra cheese'}, {'kind': 'item', 'guid': 'd', 'name': '16"'}]), ['a', 'b'])
+                                             {'kind': 'modifier', 'guid': 'c', 'name': 'Extra cheese'}, {'kind': 'item', 'guid': 'd', 'name': '16"'}, {'kind': 'modifier', 'guid': 'e', 'name': '12" Gluten-Free'}]), ['a', 'b', 'e'])
 
     def test_counting_a_day_and_saying_what_was_left_out(self):
         sale = lambda day, kind, name, quantity, amount=0: {'business_date': day, 'kind': kind, 'guid': name, 'name': name, 'quantity': D(quantity), 'amount': D(amount)}
@@ -68,6 +68,19 @@ class DoughPlanTests(unittest.TestCase):
             sale(three, 'item', 'Invented Supreme', 2, 36), sale(three, 'modifier', '16"', 2, 36), sale(three, 'item', '28" Mega Pie', 1)], one)
         self.assertEqual(r['days'][one], {'small': 0, 'large': 2}, 'both are counted')
         self.assertEqual(r['both_ways'], [{'day': one, 'pizzas': 1}], 'and the day is named, with the most that could be counted twice')
+
+    def test_a_days_picked_sizes_are_checked_against_the_pizzas_that_needed_one(self):
+        sale = lambda day, kind, name, quantity, amount=0: {'business_date': day, 'kind': kind, 'guid': name, 'name': name, 'quantity': D(quantity), 'amount': D(amount)}
+        even, over, under, alone = (date(2026, 3, n) for n in (5, 6, 7, 8))
+        r = dough.count_balls('rudds', [
+            sale(even, 'item', 'Supreme', 2, 36), sale(even, 'item', 'Invented Pizza', 1, 15), sale(even, 'modifier', '16"', 2, 36), sale(even, 'modifier', '12" Gluten-Free', 1, 15),
+            sale(over, 'item', 'Supreme', 2, 36), sale(over, 'modifier', '16"', 5, 90),
+            sale(under, 'item', 'Supreme', 3, 54), sale(under, 'modifier', '16"', 2, 36), sale(under, 'modifier', '12" Gluten-Free', 1, 2),
+            sale(alone, 'item', 'Invented Burger', 9, 120), sale(alone, 'modifier', '18"', 4, 80)], even)
+        self.assertEqual(r['days'], {even: {'small': 0, 'large': 2}, over: {'small': 0, 'large': 5}, under: {'small': 0, 'large': 2}, alone: {'small': 0, 'large': 4}}, 'a gluten-free size takes no ball')
+        self.assertEqual(r['extra_size'], [{'day': over, 'pizzas': 3}, {'day': alone, 'pizzas': 4}], 'sizes with no pizza that needed one')
+        self.assertEqual(r['no_size'], [under], 'and a gluten-free topping is not a size')
+        self.assertIn(('Pizza, 12" Gluten-Free picked as its size', 'gluten_free'), [(x['name'], x['why']) for x in r['left_out']])
 
     def test_a_par_is_the_average_plus_the_buffer_up_to_the_busiest_day(self):
         s = store()

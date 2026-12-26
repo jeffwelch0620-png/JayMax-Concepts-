@@ -54,13 +54,25 @@ RULES = {
 # A pizza whose size is picked as an option instead of being in its name. Toppings have options of the same names, at a
 # topping's price, so an option is a pizza only at a pizza's price.
 SIZE_OPTIONS = {'12"': Uses(1, 0), '16"': Uses(0, 1), '18"': Uses(0, 1)}
+GLUTEN_FREE_SIZE = re.compile(r'^(12|16|18)"\s*gluten', re.I)   # a size too, on a bought-in crust: it accounts for a pizza and takes no ball
 PIZZA_PRICE = 8
 # A pizza with no size in its name: its size option is what counts it.
 NO_SIZE = re.compile(r'^(?!\d+\s*("|in)).*pizza(?!.*\b(rolls?|slices?|sauce|fries|dip|bites?|kit)\b)', re.I)
+# Pizzas whose names say neither a size nor "pizza". Each needs a size picked, so each day's picks can be checked against
+# the pizzas that needed one: too few and balls are missed, too many and some are counted that shouldn't be.
+PICKED = {
+    'rudds': {'cabin fever', 'chicken bacon ranch', 'cuban', 'half and half', 'hawaiian', 'margherita', 'meat eater', 'pickle', 'rudds pepperoni', 'supreme', 'veggie', 'white'},
+    'papa': set()}
 # An item already sized by its name. One of these with a size picked on it too would be counted twice.
 SIZED = re.compile(r'^(12|16|18)\s*("|in)', re.I)
 # Names worth a second look when no rule counts them.
 LOOKS_LIKE_DOUGH = re.compile(r'pizza|dough|crust|bread|calzone|stromboli|\bmegas?\b|\brolls?\b|\bfeast\b|cinnamon sticks?|^(12|16|18|28)\s*("|in)', re.I)
+
+
+def at_a_pizzas_price(quantity, amount): return bool(quantity) and amount is not None and Fraction(amount) / Fraction(quantity) >= PIZZA_PRICE
+
+
+def needs_size(store, name): return bool(NO_SIZE.search(name)) or name.lower() in PICKED[store]
 
 
 def uses(store, kind, name, quantity=None, amount=None):
@@ -68,14 +80,15 @@ def uses(store, kind, name, quantity=None, amount=None):
     name = ' '.join((name or '').split())
     if kind == 'modifier':
         found = SIZE_OPTIONS.get(name)
-        return found if found and quantity and amount is not None and Fraction(amount) / Fraction(quantity) >= PIZZA_PRICE else None
+        return found if found and at_a_pizzas_price(quantity, amount) else None
     if NO_DOUGH.search(name): return None
     return next((balls for rule, balls in RULES[store] if rule.search(name)), None)
 
 
 def size_options(sold):
     """The add-ons to read day by day: every option named as a pizza size. Its price decides on each day."""
-    return sorted({r['guid'] for r in sold if r['kind'] == 'modifier' and ' '.join((r['name'] or '').split()) in SIZE_OPTIONS}, key=str)
+    named = lambda name: name in SIZE_OPTIONS or GLUTEN_FREE_SIZE.search(name)
+    return sorted({r['guid'] for r in sold if r['kind'] == 'modifier' and named(' '.join((r['name'] or '').split()))}, key=str)
 
 
 def count_balls(store, rows, first):
@@ -90,20 +103,24 @@ def count_balls(store, rows, first):
             for size, each in zip(SIZES, balls): mine[size] += quantity * each
             if r['kind'] == 'modifier': sized[day] = sized.get(day, 0) + quantity
             elif SIZED.search(name): named[day] = named.get(day, 0) + quantity
-        why = None if balls or r['kind'] != 'item' else 'gluten_free' if NO_DOUGH.search(name) else 'size_option' if NO_SIZE.search(name) else 'unknown' if LOOKS_LIKE_DOUGH.search(name) else None
+        picked_free = r['kind'] == 'modifier' and GLUTEN_FREE_SIZE.search(name) and at_a_pizzas_price(r['quantity'], r['amount'])
+        if picked_free: sized[day] = sized.get(day, 0) + quantity
+        why = 'gluten_free' if picked_free else None if balls or r['kind'] != 'item' else 'gluten_free' if NO_DOUGH.search(name) else 'size_option' if needs_size(store, name) else 'unknown' if LOOKS_LIKE_DOUGH.search(name) else None
         if why == 'size_option': unsized[day] = unsized.get(day, 0) + quantity
         if day < first or not quantity: continue
         if balls:
             label = f'Pizza, {name} picked as its size' if r['kind'] == 'modifier' else name
             row = counted.setdefault((label, balls), {'name': label, **balls._asdict(), 'sold': Fraction(0)}); row['sold'] += quantity
         elif why:
-            row = left_out.setdefault(name, {'name': name, 'why': why, 'sold': Fraction(0)}); row['sold'] += quantity
+            label = f'Pizza, {name} picked as its size' if picked_free else name
+            row = left_out.setdefault(label, {'name': label, 'why': why, 'sold': Fraction(0)}); row['sold'] += quantity
     order = lambda rows: sorted(rows.values(), key=lambda r: (-r['sold'], r['name']))
-    # More pizzas with no size in their name than sizes picked: the menu changed and balls are being missed.
+    # A day's picked sizes should equal the pizzas that needed one. Either way round, that day's total is uncertain.
     # Toast gives a day's picked sizes without the item they were on, so a day that sold pizzas both ways can't be proved
     # not to count one twice. pizzas: the most there could be.
     both = [{'day': d, 'pizzas': min(n, sized[d])} for d, n in sorted(named.items()) if n > 0 and sized.get(d, 0) > 0]
     return {'days': by_day, 'counted': order(counted), 'left_out': order(left_out), 'both_ways': both,
+            'extra_size': [{'day': d, 'pizzas': n - unsized.get(d, 0)} for d, n in sorted(sized.items()) if n > unsized.get(d, 0)],
             'no_size': sorted(d for d, n in unsized.items() if n > sized.get(d, 0))}
 
 
@@ -130,6 +147,12 @@ class Store:
         """Every past day a number here can come from: the busiest day's weeks, and each weekday's last same days."""
         days = [d for d, _ in self.history]
         return set(days[-CAP_WEEKS * self.week:]).union(*([d for d in days if d.weekday() == n][-SAME_WEEKDAYS:] for n in range(7)))
+
+    def basis(self, day, found):
+        """The past days one day's number (expected() or level()) really comes from."""
+        days = set() if found['typed'] else {d for d, _ in found['same']}
+        if found.get('buffer'): days |= {d for d, _ in self.history[-AVERAGE_WEEKS * self.week:]}
+        return days | ({found['busiest_day']} if found.get('capped') else set())
 
     def next_open(self, day, count=1, within=21):
         """The next open days after a day."""

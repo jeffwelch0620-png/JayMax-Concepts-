@@ -20,7 +20,7 @@ const answer = more => ({ store_id: "rudds", day: TODAY, today: TODAY, can_save:
   missing: { par: [], plan: [], batches: [], trays: ["small_per_tray", "large_per_tray"] }, week: DAYS.map(day => day === "2026-05-19" ? { day, open: false, sizes: {} } : { day, open: true, sizes: { small: need(10, 20), large: need(20, 30, day === TODAY) } }),
   plan: { count_first: [], too_old_now: zero, days: [planDay(TODAY, MIX), planDay("2026-05-14", { ...MIX, for: "2026-05-16", next: "2026-05-15" }), planDay("2026-05-15", null)] }, lot_days: ["2026-05-11", "2026-05-10"],
   counted: [{ name: '16" Invented Pizza', small: 0, large: 1, sold: 80 }], left_out: [{ name: "Invented bread", why: "unknown", sold: 7 }, { name: "Gluten free invention", why: "gluten_free", sold: 3 }],
-  sales: { from: "2026-03-04", through: "2026-05-12", latest: "2026-05-12", open_days: 60, not_in: [], review: [], no_size: [], both_ways: [], quiet: [] }, ...more });
+  sales: { from: "2026-03-04", through: "2026-05-12", latest: "2026-05-12", open_days: 60, not_in: [], review: [], no_size: [], both_ways: [], extra_size: [], quiet: [] }, ...more });
 const bare = () => answer({ settings: { revision: 0, values: EMPTY, actor: null, recorded_at: null }, plan: null, missing: { par: ["closed_weekdays", "buffer_percent"], plan: ["closed_weekdays", "buffer_percent", "ahead_percent", "min_rest_hours", "best_until_hours", "toss_hours"], batches: ["small_oz", "large_oz", "batch_oz"], trays: ["small_per_tray", "large_per_tray"] },
   week: DAYS.map(day => ({ day, open: true, sizes: { small: { expected: 10, typed: false, same: same(10) }, large: { expected: 20, typed: false, same: same(20) } } })) });
 // What the server sends when Toast can't be read: what was saved, and no number.
@@ -138,7 +138,8 @@ test("a page first opened while Toast can't be read still takes a count and sett
   api.dough.mockResolvedValue(answer()); await p.press("Save the settings"); expect(api.saveDoughSettings.mock.calls[0][1].settings.toss_hours).toBe(90); expect(p.all("mix-large")).toHaveLength(1);
 });
 test("quiet days left out of the averages and pizzas that may be counted twice are named", async () => {
-  api.dough.mockResolvedValue(answer({ sales: { ...answer().sales, quiet: ["2026-04-30"], both_ways: [{ day: "2026-05-08", pizzas: 2 }] } })); await show();
+  api.dough.mockResolvedValue(answer({ sales: { ...answer().sales, quiet: ["2026-04-30"], both_ways: [{ day: "2026-05-08", pizzas: 2 }], extra_size: [{ day: "2026-05-09", pizzas: 3 }] }, week: answer().week.map((w, i) => ({ ...w, uncertain: i === 3 })) })); await show();
   expect(p.text()).toContain("Few or no orders came in on Thu, Apr 30, so those days are left out of the averages."); expect(p.text()).toContain("with a size picked on Fri, May 8 (2). If any of those were one pizza, it's counted twice.");
+  expect(p.text()).toContain("More sizes picked than pizzas known to need one on Sat, May 9 (3 more), so those days may be too high and are uncertain."); expect(p.all("week-2026-05-16")[0].textContent).toContain("Uncertain"); expect(p.all("week-2026-05-15")[0].textContent).not.toContain("Uncertain");
   expect(p.all("mix-math")[0].textContent).toContain("Friday is sized here with the 10% buffer, because dough can still be added the day before. Thursday gets the full 40%.");
 });

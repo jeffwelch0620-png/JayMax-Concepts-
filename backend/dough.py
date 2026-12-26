@@ -151,22 +151,30 @@ def work_out(store, day, found, values, lots):
     balls = dough_plan.count_balls(store, found['rows'], day - LOOK_BACK)
     zero = dict.fromkeys(dough_plan.SIZES, 0)
     orders = {d['business_date']: d['orders'] or 0 for d in found['days']}
-    closed = {d['date']: d['closed'] for d in values['days']}
+    listed = {d['date']: d for d in values['days']}
+    closed = {d: x['closed'] for d, x in listed.items()}
+    complete = {d['business_date'] for d in found['days'] if d['status'] == 'complete'}
     items = {r['business_date'] for r in found['rows'] if r['kind'] == 'item'}
     # A slow day counts once someone says the store was open, by listing it as a day that isn't closed.
     opened = {d for d, n in orders.items() if closed.get(d) is not True and (n > OPEN_ORDERS or (n > 0 and closed.get(d) is False))}
+    # So does a day with no orders at all, as a real zero, when Toast's day is complete and it is listed with no numbers.
+    # Listed with numbers it was a plan made before the day, which says nothing of whether the store opened.
+    empty = {d for d, n in orders.items() if n == 0 and closed.get(d) is False and d in complete and listed[d]['small'] is None and listed[d]['large'] is None}
     # A day with orders but not one item in yet isn't a day that sold no dough.
     have = items | (set(orders) - opened)
-    history = {d: balls['days'].get(d, zero) for d in opened & items}
+    opened |= empty
+    history = {d: balls['days'].get(d, zero) for d in opened & (items | empty)}
     s = dough_plan.Store(history, values)
     needs = {'par': dough_plan.missing(values, dough_plan.FOR_PAR), 'plan': dough_plan.missing(values, dough_plan.FOR_PLAN),
              'batches': dough_plan.missing(values, dough_plan.FOR_BATCHES), 'trays': dough_plan.missing(values, dough_plan.FOR_TRAYS)}
+    doubtful = set(balls['no_size']) | {x['day'] for x in balls['extra_size']}
     week = []
     for n in range(dough_plan.WEEK_AHEAD):
         d = day + timedelta(days=n); row = {'day': d, 'open': s.is_open(d), 'sizes': {}}
         for size in dough_plan.SIZES if row['open'] else ():
             level = None if needs['par'] else s.level(d, size, values['buffer_percent'])
             row['sizes'][size] = level or s.expected(d, size)
+        row['uncertain'] = any(found_ and s.basis(d, found_) & doubtful for found_ in row['sizes'].values())
         week.append(row)
     recent = [d for d in (end - timedelta(days=n) for n in range(PAR_BACK.days)) if s.is_open(d)]
     used = s.used()   # a day whose count is in doubt is named whenever a number here can come from it
@@ -177,7 +185,7 @@ def work_out(store, day, found, values, lots):
         'sales': {'from': min(history, default=None), 'through': max(history, default=None), 'latest': found['latest'], 'open_days': len(history),
                   'not_in': sorted(d for d in recent if d not in have), 'review': sorted(d['business_date'] for d in found['days'] if d['status'] != 'complete' and d['business_date'] in used),
                   'quiet': sorted(d for d in set(orders) - opened if d >= day - PAR_BACK and s.is_open(d)),
-                  'no_size': [d for d in balls['no_size'] if d in used], 'both_ways': [b for b in balls['both_ways'] if b['day'] in used]}})
+                  'no_size': [d for d in balls['no_size'] if d in used], 'extra_size': [x for x in balls['extra_size'] if x['day'] in used], 'both_ways': [b for b in balls['both_ways'] if b['day'] in used]}})
 
 
 async def read(conn, store, day, today, fetched):
