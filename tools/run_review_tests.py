@@ -388,6 +388,7 @@ DATABASE_CASES += tuple(('prep_handoff','PrepHandoffTests',name) for name in (
 
 OFFLINE_CLASSES += ['bulk_forecast::ForecastModelTests']
 OFFLINE_CLASSES += ['menu_portions::PortionModelTests']
+OFFLINE_MODULES += ['sign_in_name_lookups']
 DATABASE_CASES += tuple(('menu_portions','PortionDatabaseTests',name) for name in (
  'test_made_wasted_and_counted_against_what_sales_imply',
  'test_changes_are_kept_replayed_and_refused_outside_the_store',

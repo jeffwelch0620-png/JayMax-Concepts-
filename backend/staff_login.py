@@ -53,6 +53,20 @@ PREP_SHEET = (('GET', re.compile(r'/purchases/([^/]+)/bulk-prep-sheet/\d{4}-\d{2
               ('POST', re.compile(r'/purchases/([^/]+)/bulk-prep-sheet/\d{4}-\d{2}-\d{2}/entries')))
 # Wrong PINs across a whole store, on top of each person's lockout, so cycling through names is slow.
 store_limiter = staff_pin_security.PinAttemptLimiter(Path(tempfile.gettempdir()) / 'jaymax-staff-pin' / 'personal.sqlite3', limit=30, window=60)
+# The sign-in screen looks names up before anyone has signed in, so each store has a budget of lookups a
+# minute: room for a closing crew typing at once, and no more. Counted per store, like wrong PINs above.
+NAME_LOOKUPS_PER_MINUTE = 120
+
+
+class NameLookupLimiter(staff_pin_security.PinAttemptLimiter):
+    TOO_MANY = FULL = 'Too many name lookups. Wait a minute and try again.'
+    DOWN = 'Name lookup is temporarily unavailable.'
+
+    def __init__(self, path, **more):
+        super().__init__(path, **{'limit': NAME_LOOKUPS_PER_MINUTE, 'window': 60, **more})
+
+
+name_limiter = NameLookupLimiter(Path(tempfile.gettempdir()) / 'jaymax-staff-pin' / 'names.sqlite3')
 
 
 def enabled():
@@ -175,10 +189,15 @@ def locked(until):
     return HTTPException(423, f"Too many wrong PINs. Try again after {until.astimezone(STORE_ZONE).strftime('%H:%M')}, or ask a manager to unlock you.")
 
 
+def typed(q):
+    """What was typed, as the lookup reads it: single spaces, folded."""
+    return ' '.join(q.split()).casefold()
+
+
 async def names(conn, store, q):
     """Active names at the store with a word starting with what was typed (2 letters or more)."""
     await ready(conn)
-    q = ' '.join(q.split()).casefold()
+    q = typed(q)
     if len(q) < 2: return []
     pattern = q.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
     rows = await conn.fetch(r'''SELECT id, name FROM public.staff_members WHERE store_id=$1 AND active
@@ -327,8 +346,11 @@ def create_router(pool_factory, store_check, manager_authorize, mint, staff_user
     @router.get(base + '/sign-in/names')
     async def find_names(store: str, q: str = ''):
         store_check(store)
+        q = q[:60]
+        if len(typed(q)) < 2: return {'names': []}   # a first letter lists nobody: no lookup spent, no database connection
+        await asyncio.to_thread(name_limiter.reserve, staff_pin_security.store_key(store))
         async with pool_factory().acquire() as conn:
-            return {'names': await names(conn, store, q[:60])}
+            return {'names': await names(conn, store, q)}
 
     @router.post(base + '/sign-in')
     async def start(store: str, body: SignIn):
