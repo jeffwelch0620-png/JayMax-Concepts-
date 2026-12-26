@@ -256,3 +256,9 @@ async def for_menu(toast, start, end):
 async def for_change(toast, kind, guid):
     if not linked() or toast is None: return None
     return await _ask(('was_sold',), toast, kind=kind, guid=guid)
+
+
+async def for_new(toast, start, end):
+    """What sold in a range, and which days the range has sales for (backend/new_buttons.py)."""
+    if not linked() or toast is None: return None
+    return await _ask(('sold', 'days'), toast, start, end, days_from=start)
