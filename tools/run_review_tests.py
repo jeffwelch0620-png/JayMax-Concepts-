@@ -323,6 +323,310 @@ DATABASE_CASES += tuple(('reviewed_par_install', 'ParInstallDatabaseTests', name
  'test_write_committing_during_lock_wait_invalidates_plan',
 ))
 
+# Existing tests that were in no list (2026-12-26). Database cases are each class's own tests that pass on a
+# disposable database; out-of-date cases in these files and those needing other setup are not selected.
+OFFLINE_MODULES += ['hosted_runtime_reference','toast_payload_backup','workflow_reads']
+OFFLINE_CLASSES += ['prep_batches::BatchBoundaryTests','prep_containers::ContainerValidationTests','prep_day_tasks::PrepDayValidationTests',
+                    'prep_execution::ExecutionValidationTests','prep_mapping::PrepConversionTests','prep_observations::ObservationBoundaryTests',
+                    'prep_openings::OpeningBoundaryTests','prep_period_journal::JournalBoundaryTests','prep_periods::PeriodBoundaryTests',
+                    'prep_planning::PrepPlanningValidationTests','prep_progress::ProgressValidationTests','staff_prep_tasks::StaffTaskValidationTests',
+                    'supplier_contacts::SupplierContactValidationTests','supplier_prices::SupplierPriceValidationTests']
+DATABASE_CASES += tuple(('actual_inventory_corrections','CorrectionTests',name) for name in (
+ 'test_concurrent_new_close_and_reopen_cannot_omit_a_period',
+ 'test_delayed_close_retry_reports_history_after_reopening',
+ 'test_late_purchase_and_linked_credit_allow_unchanged_counts_reclose',
+ 'test_opening_shared_with_active_previous_period_is_protected',
+ 'test_permissions_location_reason_and_database_suffix_guards',
+ 'test_reopen_is_atomic_idempotent_and_frozen',
+ 'test_replacement_can_itself_be_reopened_without_double_counting_history',
+ 'test_shared_count_correction_preserves_reports_and_recloses_in_order',
+ 'test_stale_preview_after_new_close_rolls_back'))
+DATABASE_CASES += tuple(('actual_inventory_corrections','CorrectionUpgradeTests',name) for name in (
+ 'test_upgrade_preserves_existing_count_and_closed_report_facts',))
+DATABASE_CASES += tuple(('actual_inventory_scope_bridges','ScopeBridgeTests',name) for name in (
+ 'test_accept_retry_concurrency_and_immutable_handoff',
+ 'test_add_zero_item_carries_value_and_closes_next_scope_with_new_purchase',
+ 'test_anchor_change_makes_preview_stale_without_writing_handoff',
+ 'test_nonzero_removed_stock_cannot_disappear',
+ 'test_pending_old_scope_period_cannot_be_remapped_into_new_scope',
+ 'test_physical_boundary_and_newer_scope_are_required',
+ 'test_remove_zero_item_and_hold_future_out_of_scope_purchase',
+ 'test_reopening_invalidates_handoff_and_rebuild_preserves_both_scope_generations'))
+DATABASE_CASES += tuple(('hosted_install_preservation','PreservationTests',name) for name in (
+ 'test_additive_columns_preserve_original_projection_and_original_changes_are_detected',
+ 'test_exact_synthetic_roster_uuid_does_not_hide_original_staff_changes',
+ 'test_identifier_quoting_and_changed_columns_are_explicit',
+ 'test_old_migration_statement_changes_cannot_hide_behind_same_version_and_name',
+ 'test_only_exact_new_synthetic_identities_can_be_excluded_and_old_changes_still_detected',
+ 'test_original_table_locks_block_writes_only_until_commit',
+ 'test_removed_retyped_and_missing_tables_hold',
+ 'test_same_values_with_different_multiplicity_are_detected',
+ 'test_synthetic_activity_exclusion_preserves_existing_and_unattributed_audit_rows',
+ 'test_timezone_normalization_does_not_change_session_timezone'))
+DATABASE_CASES += tuple(('hosted_native_install','NativeInstallTests',name) for name in (
+ 'test_actual_staff_routes_preserve_track1_and_require_independent_exact_count_review',
+ 'test_commit_is_visible_to_new_connection_and_original_values_and_history_survive',
+ 'test_committed_concurrent_workflow_survives_pool_restart_and_original_stores_are_untouched',
+ 'test_delivery_version_collision_and_unreviewed_catalog_hold',
+ 'test_failed_mid_chain_rolls_back_ddl_and_all_new_history',
+ 'test_lost_commit_acknowledgement_is_unknown_until_independently_reconciled',
+ 'test_nonowner_runtime_role_can_review_staff_production_with_scoped_rls_and_no_ddl',
+ 'test_staff_assignment_pending_production_independent_acceptance_finish_and_restart',
+ 'test_stale_rows_or_historical_sql_hold_before_native_ddl',
+ 'test_unreviewed_mandatory_ledger_field_and_edited_applied_body_hold'))
+DATABASE_CASES += tuple(('native_entry_boundaries','NativeEntryBoundaryTests',name) for name in (
+ 'test_count_guard_is_disabled_when_actual_inventory_is_disabled',
+ 'test_manager_manual_capture_stays_separate_from_posting_and_pin_entry',
+ 'test_retired_entry_routes_cannot_change_stock_counts_or_purchases',
+ 'test_server_history_retains_signed_corrections_and_zero_food_sources'))
+DATABASE_CASES += tuple(('native_inventory_views','NativeInventoryViewTests',name) for name in (
+ 'test_count_date_and_timing_order_beat_backdated_entry_and_future_count',
+ 'test_empty_and_purchase_only_states_do_not_invent_inventory',
+ 'test_incomplete_recount_and_new_scope_hold_totals_without_old_fallback',
+ 'test_last_count_value_ignores_stock_prices_portions_and_prepped_items',
+ 'test_missing_native_schema_raises_instead_of_zero_or_legacy_fallback',
+ 'test_received_window_and_signed_corrections_ignore_supplier_and_future_dates'))
+DATABASE_CASES += tuple(('po_receipt_reconciliation','POReconciliationTests',name) for name in (
+ 'test_extras_and_completed_closed_period_keep_accounting_and_completion_unchanged',
+ 'test_new_invoice_correction_invalidates_review_before_any_reconciliation_write',
+ 'test_other_invoice_order_location_and_current_comparison_cannot_be_substituted',
+ 'test_other_stale_invoice_stays_held_and_changes_invalidate_parallel_preview',
+ 'test_reclassification_can_remove_food_delivery_without_removing_invoice_history',
+ 'test_reconciled_history_units_source_bytes_and_report_survive_native_recovery',
+ 'test_reconciliation_history_and_child_rows_are_sealed_and_partial_insert_rolls_back',
+ 'test_replacement_restores_partial_receiving_without_counting_both_generations',
+ 'test_same_key_concurrent_retry_replays_and_changed_review_conflicts',
+ 'test_successive_corrections_and_competing_reviews_extend_only_one_chain',
+ 'test_supplier_reissued_source_invalidates_old_preview_and_reconciles_new_line_ids'))
+DATABASE_CASES += tuple(('prep_batches','PrepBatchTests',name) for name in (
+ 'test_any_lot_balance_change_requires_fresh_review_even_when_output_remains_sufficient',
+ 'test_atomic_failure_rolls_back_header_policy_and_movements',
+ 'test_consumer_replacement_releases_its_own_prior_allocations_atomically',
+ 'test_consumer_void_releases_source_and_then_producer_can_be_corrected',
+ 'test_dst_repeated_hour_preserves_offset_and_large_exact_quantities_do_not_round',
+ 'test_foreign_store_lot_missing_ingredients_and_future_source_are_held',
+ 'test_legacy_writers_are_blocked_before_any_database_call_only_when_pilot_enabled',
+ 'test_lot_overdraw_stale_preview_and_parallel_allocation_are_held',
+ 'test_nested_batch_consumes_recorded_prepared_lot_without_second_raw_withdrawal',
+ 'test_old_producing_recipe_lot_remains_usable_under_current_standard_recipe',
+ 'test_parallel_corrections_cannot_fork_and_retries_keep_the_original_event',
+ 'test_parallel_cross_store_key_reuse_returns_conflict_without_a_database_error',
+ 'test_raw_piece_and_prepared_bag_have_distinct_identities_without_false_loss_math',
+ 'test_recovery_retains_corrections_allocation_projection_and_sealed_facts',
+ 'test_replacement_and_void_append_exact_reversals_and_preserve_history',
+ 'test_restored_transaction_identifier_collision_cannot_append_old_batch_or_recipe_children',
+ 'test_safe_parallel_retry_changed_key_payload_and_replay_after_correction',
+ 'test_sealed_children_immutable_facts_and_reviewed_movement_tampering_are_rejected',
+ 'test_source_setup_change_holds_new_batch_but_retains_historical_snapshot',
+ 'test_timezone_date_naive_timestamp_unknown_loss_and_recipe_estimate_are_explicit',
+ 'test_trim_is_included_once_and_actual_food_cost_is_unchanged'))
+DATABASE_CASES += tuple(('prep_containers','PrepContainerTests',name) for name in (
+ 'test_container_reservations_share_limits_with_prep_and_waste',
+ 'test_count_derived_opening_output_keeps_container_dependencies',
+ 'test_dependencies_block_batch_correction_and_flags_off_hold_legacy',
+ 'test_direct_sql_rejects_forged_balanced_quantity_and_orphan_command',
+ 'test_exact_retry_races_stale_movement_and_key_body_binding',
+ 'test_failure_rolls_back_command_children_and_store_revision',
+ 'test_future_unpack_cannot_fund_backdated_waste_prep_or_fill',
+ 'test_history_review_recipe_delete_with_container_hold_preserves_legacy_source',
+ 'test_nominal_capacity_is_not_actual_fill_and_unknown_cannot_become_zero',
+ 'test_partial_transfers_returns_and_unpack_preserve_accounting_and_total',
+ 'test_profile_revision_holds_new_fills_but_pins_existing_contents',
+ 'test_tiny_contents_and_movements_remain_exact_below_input_scale',
+ 'test_unpacked_contents_cannot_be_undone_after_reallocation',
+ 'test_verified_capacity_dimensions_and_manager_location_boundaries',
+ 'test_void_unused_fill_and_undo_latest_movement_preserve_history',
+ 'test_whole_sql_restore_retains_contents_history_and_exact_retry',
+ 'test_workflow_reads_profile_review_flags_match_individual_checks'))
+DATABASE_CASES += tuple(('prep_day_tasks','PrepDayTaskTests',name) for name in (
+ 'test_database_seals_reject_partial_tasks_and_fabricated_zero_stock_calculation',
+ 'test_dated_drafts_overrides_and_exact_retry_survive_whole_sql_restore',
+ 'test_legacy_flag_off_holds_and_failed_task_insert_rollback_history_and_revision',
+ 'test_stale_plans_counts_and_cross_store_overrides_are_held'))
+DATABASE_CASES += tuple(('prep_execution','PrepExecutionTests',name) for name in (
+ 'test_completion_is_reference_only_and_actual_output_can_differ_from_plan',
+ 'test_concurrent_completion_keys_stale_batch_and_cross_location_are_held',
+ 'test_direct_database_guards_reject_unknown_release_and_forged_production',
+ 'test_execution_guards_atomic_rollback_immutability_and_flag_off_draft_hold',
+ 'test_execution_history_and_linked_production_survive_whole_sql_restore',
+ 'test_release_reopen_edits_and_exact_retry_retain_history'))
+DATABASE_CASES += tuple(('prep_list_archive','PrepListArchiveTests',name) for name in (
+ 'test_prep_archive_all_classifications_and_exact_stored_values_preserve_track1',
+ 'test_prep_archive_manager_scope_and_no_mutation_routes',
+ 'test_prep_archive_pagination_filter_and_cursor_validation'))
+DATABASE_CASES += tuple(('prep_list_archive','PrecutoverArchiveTests',name) for name in (
+ 'test_prep_archive_before_installation_is_readonly_and_empty_is_confirmed',))
+DATABASE_CASES += tuple(('prep_mapping','PrepMappingTests',name) for name in (
+ 'test_atomic_failure_rolls_back_recipe_and_all_children',
+ 'test_changed_raw_ancestor_holds_nested_recipe_promotion_and_cascades_review_status',
+ 'test_cross_store_catalog_edit_waits_until_recipe_source_capture_commits',
+ 'test_database_definitions_and_recipe_children_are_immutable_and_sealed',
+ 'test_database_refuses_an_unsealed_recipe_header_at_commit',
+ 'test_database_rejects_reviewed_line_mismatch_and_version_gaps',
+ 'test_fixed_units_cannot_be_changed_and_cross_store_versions_are_held',
+ 'test_fresh_whole_database_recovery_retains_private_definitions_sources_and_seals',
+ 'test_history_and_stale_review_status_preserve_old_recipe_snapshot',
+ 'test_identity_versions_and_profiles_leave_actual_counts_purchases_and_legacy_stock_unchanged',
+ 'test_invalid_numbers_confirmation_unknown_fields_and_physical_factors_held',
+ 'test_legacy_review_preserves_every_source_field_and_does_not_adopt_missing_units',
+ 'test_missing_confirmation_and_empty_schema_are_held',
+ 'test_nested_prepared_recipe_consumes_identity_not_another_raw_withdrawal_and_cycle_held',
+ 'test_nonfinite_legacy_measurements_remain_visible_and_unverified',
+ 'test_parallel_definition_retry_and_changed_payload',
+ 'test_parallel_recipe_promotions_replay_once_and_conflicting_successor_held',
+ 'test_prepared_recipe_unit_and_store_identity_mismatch_held',
+ 'test_raw_catalog_changes_invalidate_preview_but_exact_saved_retry_stays_saved',
+ 'test_raw_recipe_keeps_unit_and_exact_physical_quantity',
+ 'test_real_server_role_and_location_authority_confines_definition_writes',
+ 'test_source_drift_stales_legacy_review_and_stale_preview_cannot_promote',
+ 'test_unit_profile_revisions_preserve_old_factors_and_require_current_predecessor',
+ 'test_unverified_raw_identity_missing_yield_and_ambiguous_ingredients_held',
+ 'test_updated_output_profile_and_stale_product_versions_require_new_review'))
+DATABASE_CASES += tuple(('prep_observations','PrepObservationTests',name) for name in (
+ 'test_atomic_failure_rolls_back_count_header_lines_and_first_policy',
+ 'test_concurrent_prep_and_waste_share_one_allocation_limit',
+ 'test_count_correction_retains_original_scope_after_new_prepared_identity_is_added',
+ 'test_database_seals_immutability_wrong_quantity_and_late_count_lines',
+ 'test_disabling_observation_ui_does_not_hide_waste_from_batch_allocation',
+ 'test_fresh_restore_preserves_waste_count_generations_and_shared_allocations',
+ 'test_full_physical_count_requires_explicit_zero_complete_scope_and_frozen_profiles',
+ 'test_included_trim_wrong_journal_and_future_or_foreign_source_are_held',
+ 'test_parallel_corrections_do_not_fork_and_date_identity_moves_are_held',
+ 'test_parallel_replay_changed_payload_and_void_replay_are_safe',
+ 'test_prepared_waste_reduces_allocatable_output_and_count_does_not_reset_it',
+ 'test_profile_or_catalog_drift_invalidates_reviews_and_preserves_old_counts',
+ 'test_raw_waste_count_and_corrections_do_not_change_actual_food_cost_or_legacy_stock',
+ 'test_stale_waste_and_batch_previews_hold_even_with_sufficient_remaining_output',
+ 'test_timezone_policy_is_explicit_and_zero_counts_can_precede_first_batch',
+ 'test_tiny_quantities_and_profile_factors_seal_exactly_without_scientific_notation_conflicts',
+ 'test_waste_replacement_releases_its_own_allocation_without_rewriting_history'))
+DATABASE_CASES += tuple(('prep_openings','PrepOpeningTests',name) for name in (
+ 'test_all_zero_opening_is_complete_without_fake_sources_or_balance_resets',
+ 'test_backdated_activity_old_scope_and_post_activity_commissioning_are_held',
+ 'test_count_sources_feed_prep_and_waste_without_production_or_accounting_writeback',
+ 'test_database_seals_full_count_sources_rollback_and_late_children',
+ 'test_parallel_opening_exact_retry_and_duplicate_source_guards',
+ 'test_restore_preserves_opening_source_projection_and_period_without_double_production',
+ 'test_unused_count_correction_holds_stale_sources_until_void_and_reestablishment',
+ 'test_used_source_and_count_corrections_are_held_until_dependencies_resolved'))
+DATABASE_CASES += tuple(('prep_openings','OpeningMigrationCompatibilityTests',name) for name in (
+ 'test_backfill_corrections_and_void_refresh_effective_generations',
+ 'test_concurrent_prep_and_waste_share_one_allocation_limit',
+ 'test_dst_repeated_hour_preserves_offset_and_large_exact_quantities_do_not_round',
+ 'test_full_physical_count_requires_explicit_zero_complete_scope_and_frozen_profiles',
+ 'test_lot_overdraw_stale_preview_and_parallel_allocation_are_held',
+ 'test_old_producing_recipe_lot_remains_usable_under_current_standard_recipe',
+ 'test_replacement_and_void_append_exact_reversals_and_preserve_history',
+ 'test_restored_transaction_identifier_collision_cannot_append_old_batch_or_recipe_children',
+ 'test_same_instant_activity_requires_cutoff_and_adjacent_periods_are_additive',
+ 'test_sealed_children_immutable_facts_and_reviewed_movement_tampering_are_rejected',
+ 'test_tiny_quantities_and_profile_factors_seal_exactly_without_scientific_notation_conflicts',
+ 'test_trim_is_included_once_and_actual_food_cost_is_unchanged',
+ 'test_waste_replacement_releases_its_own_allocation_without_rewriting_history'))
+DATABASE_CASES += tuple(('prep_period_journal','PrepJournalTests',name) for name in (
+ 'test_added_item_earlier_stock_blocks_zero_and_stales_saved_handoff',
+ 'test_adjacent_snapshots_keep_partial_coverage_and_accounting_independent',
+ 'test_backfill_void_and_suffix_reopen_preserve_original_results',
+ 'test_concurrent_retry_stale_preview_atomic_rollback_and_db_guards',
+ 'test_deferred_seal_rejects_same_transaction_late_activity',
+ 'test_feature_store_and_approval_guards',
+ 'test_native_totals_seal_nested_waste_precision_and_reopening_suffix',
+ 'test_new_activity_invalidates_preview_before_first_save',
+ 'test_restore_saved_handoff_reopening_and_original_reports',
+ 'test_shared_count_correction_marks_both_periods_and_reopens_earliest',
+ 'test_zero_scope_addition_is_explicit_no_new_count_or_source'))
+DATABASE_CASES += tuple(('prep_period_journal','JournalMigrationCompatibilityTests',name) for name in (
+ 'test_lot_overdraw_stale_preview_and_parallel_allocation_are_held',
+ 'test_same_instant_activity_requires_cutoff_and_adjacent_periods_are_additive',
+ 'test_used_source_and_count_corrections_are_held_until_dependencies_resolved'))
+DATABASE_CASES += tuple(('prep_periods','PrepPeriodTests',name) for name in (
+ 'test_backfill_corrections_and_void_refresh_effective_generations',
+ 'test_measured_and_estimated_inputs_remain_distinct_and_units_do_not_reprice',
+ 'test_nested_waste_depletion_and_restore_keep_accounting_independent',
+ 'test_same_instant_activity_requires_cutoff_and_adjacent_periods_are_additive',
+ 'test_scope_foreign_counts_reversed_times_and_feature_gate_are_held',
+ 'test_waste_replacement_and_void_are_not_summed_twice'))
+DATABASE_CASES += tuple(('prep_planning','PrepPlanningTests',name) for name in (
+ 'test_changed_purchased_ingredient_requires_recipe_review_before_replanning',
+ 'test_changed_sources_units_and_cross_store_are_held_but_retirement_remains_possible',
+ 'test_database_history_guards_and_store_revisions_rollback_atomically',
+ 'test_pars_tracks_recurring_retirement_and_restore_are_metadata_only',
+ 'test_prep_planning_and_exact_retry_survive_whole_sql_restore',
+ 'test_preserved_legacy_records_and_installed_flag_off_writes_stay_held',
+ 'test_racing_edits_exact_retry_actor_and_required_version'))
+DATABASE_CASES += tuple(('prep_progress','PrepProgressTests',name) for name in (
+ 'test_changed_completion_requires_review_latest_version_and_can_remain_finished',
+ 'test_database_rejects_empty_finish_fabricated_totals_and_void_closure',
+ 'test_different_key_partial_race_reserves_root_once_and_repeated_review_is_held',
+ 'test_multiple_partial_batches_accumulate_exactly_without_automatic_finish_or_accounting_writes',
+ 'test_original_command_digest_and_immutable_records_survive_additive_upgrade',
+ 'test_parallel_partial_and_finish_retry_stale_reconciliation_preview_and_actor_keys',
+ 'test_progress_and_reconciliation_restore_retains_exact_retry_and_measured_totals',
+ 'test_reconciliation_cannot_hide_other_changed_links_or_select_an_unrelated_batch',
+ 'test_void_reconciliation_opens_task_replacement_production_finishes_without_root_reuse'))
+DATABASE_CASES += tuple(('prep_progress','ProgressUpgradeTests',name) for name in (
+ 'test_actual_upgrade_preserves_old_completion_request_hashes_and_exact_retry',))
+DATABASE_CASES += tuple(('runtime_permission_workflows','RuntimePhysicalTests',name) for name in (
+ 'test_runtime_physical_history_corrections_closures_and_original_key_replay',))
+DATABASE_CASES += tuple(('runtime_permission_workflows','RuntimeOrderTests',name) for name in (
+ 'test_runtime_order_independence_receiving_and_food_cost',))
+DATABASE_CASES += tuple(('runtime_permission_workflows','RuntimePriceTests',name) for name in (
+ 'test_runtime_posting_and_reviewed_price_adoption_remain_separate',))
+DATABASE_CASES += tuple(('runtime_permission_workflows','RuntimeContactTests',name) for name in (
+ 'test_runtime_contact_parallel_retry_stale_edit_and_exact_replay',))
+DATABASE_CASES += tuple(('runtime_permission_workflows','RuntimeWasteTests',name) for name in (
+ 'test_runtime_container_waste_correction_and_track1_separation',))
+DATABASE_CASES += tuple(('runtime_permission_workflows','RuntimeAnalyticsTests',name) for name in (
+ 'test_runtime_analytics_saved_periods_and_suffix_reopen',))
+DATABASE_CASES += tuple(('runtime_planning_ai','PlanningAITests',name) for name in (
+ 'test_planning_ai_concurrent_existing_missing_and_accounting_isolation',
+ 'test_planning_ai_reproduction_forecast_read',
+ 'test_planning_ai_reproduction_history_read',
+ 'test_planning_ai_reproduction_owner_forecast_requires_review',
+ 'test_planning_ai_versions_decimal_validation_and_scopes'))
+DATABASE_CASES += tuple(('runtime_shared_state','SharedStateTests',name) for name in (
+ 'test_shared_state_area_and_sales_drafts_are_scoped_versioned_and_independent',
+ 'test_shared_state_candidate_loads_labeled_history_without_accounting_drift',
+ 'test_shared_state_owner_and_candidate_cannot_replace_history_or_bump_revision'))
+DATABASE_CASES += tuple(('runtime_shared_state','PreinstallSharedStateTests',name) for name in (
+ 'test_shared_state_public_only_compatibility_and_requested_cutover',))
+DATABASE_CASES += tuple(('runtime_task_cutover','RuntimeTaskCutoverTests',name) for name in (
+ 'test_task_cutover_owner_connection_cannot_restart_old_queue',
+ 'test_task_cutover_prep_insert_denied_update_guard_and_share_lock_retained'))
+DATABASE_CASES += tuple(('runtime_task_cutover','LegacyTaskCompatibilityTests',name) for name in (
+ 'test_task_cutover_preinstallation_compatibility_and_requested_hold',))
+DATABASE_CASES += tuple(('staff_prep_tasks','StaffTaskTests',name) for name in (
+ 'test_history_review_missing_task_progress_or_assignment_returns_conflict',
+ 'test_staff_tasks_assignment_reassignment_unassignment_preserve_actual_and_production',
+ 'test_staff_tasks_database_guards_forged_scope_progress_and_immutable_history',
+ 'test_staff_tasks_exact_retry_races_stale_revision_and_actor_binding',
+ 'test_staff_tasks_execution_change_holds_assignment_and_completed_progress_is_visible',
+ 'test_staff_tasks_explicit_date_track_and_claimed_identity_never_fall_back',
+ 'test_staff_tasks_flags_off_hold_legacy_reads_and_completion_before_mutation',
+ 'test_staff_tasks_restore_preserves_exact_retry_and_private_history',
+ 'test_staff_tasks_retry_after_reopen_and_new_draft_confirms_original_assignment',
+ 'test_staff_tasks_roles_location_and_no_staff_writes_even_auth_disabled',
+ 'test_staff_tasks_roster_change_and_deactivation_hold_preview_retain_history'))
+DATABASE_CASES += tuple(('supplier_contacts','SupplierContactTests',name) for name in (
+ 'test_contact_clear_and_store_revision_are_independent_of_accounting',
+ 'test_contact_parallel_retry_stale_edits_and_exact_replay',
+ 'test_legacy_contacts_are_preserved_and_explicitly_resolved_once',
+ 'test_missing_versions_and_legacy_flag_off_writes_are_held',
+ 'test_renaming_keeps_identity_and_stale_vendor_versions_are_held',
+ 'test_supplier_contact_history_and_mapping_survive_whole_sql_restore'))
+DATABASE_CASES += tuple(('supplier_prices','SupplierPriceTests',name) for name in (
+ 'test_conversion_and_preview_changes_hold_without_price_or_revision_writes',
+ 'test_corrected_invoice_invalidates_planning_cost_until_reviewed_again',
+ 'test_history_and_provenance_are_immutable_and_pack_edits_do_not_reprice',
+ 'test_native_snapshot_restore_preserves_price_events_and_candidates',
+ 'test_new_conversion_invalidates_invoice_price_and_same_amount_adoption_keeps_new_provenance',
+ 'test_old_received_dates_stale_previews_and_manual_overrides_are_held',
+ 'test_posting_is_independent_adoption_is_atomic_idempotent_and_store_scoped'))
+DATABASE_CASES += tuple(('toast_payload_backup_pg','SplitBackupDatabaseTests',name) for name in (
+ 'test_damaged_or_mismatched_monthly_file_is_refused_before_any_write',
+ 'test_main_backup_leaves_rows_out_and_restores_with_its_monthly_files',
+ 'test_restore_refuses_without_every_needed_row'))
+
 # Manager receiving journal: explicit local/CI selection, no hosted configuration.
 OFFLINE_CLASSES += ['manager_handoff::HandoffValidationTests','manager_handoff::HandoffActorTests']
 OFFLINE_CLASSES += ['manager_handoff_install::InstallGuards']
