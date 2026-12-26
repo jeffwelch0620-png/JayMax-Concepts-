@@ -41,7 +41,7 @@ function FoodCostLine({ food, store }) {
   return <Line label="Food cost, last 4 whole weeks" warn={down || a?.weeks < 4 || a?.skipped > 0}>{down ? "Couldn't read" : !food.data ? "Loading…" : !mine.available ? "Not available" : said || "No whole week in yet"}</Line>;
 }
 
-function StoreCard({ store, day, round, analytics, summary, food, onOpen }) {
+function StoreCard({ store, day, round, analytics, summary, food, onOpen, onReport }) {
   const s = useStoreDay(store.id, day, api), { now, actions, failed, waiting, refresh } = s;
   useEffect(() => { if (round) refresh(); }, [round]); // eslint-disable-line react-hooks/exhaustive-deps
   const [night, nightLate] = now.night?.data ? nightText(now.night.data.flows) : [now.night ? "Couldn't read" : "Loading…", !!now.night];
@@ -63,10 +63,11 @@ function StoreCard({ store, day, round, analytics, summary, food, onOpen }) {
     <Line label="Food received, 30 days" warn={!!summary.error}>{summary.error ? "Couldn't read" : !summary.data ? "Loading…" : money?.spend30 == null ? "Not available" : fmtMoney(money.spend30)}</Line>
     {!!actions.length && <ul className="border-t border-jm-line pt-2 mt-1 text-base list-disc pl-5" data-testid={`store-actions-${store.id}`}>{actions.slice(0, 3).map(a => <li key={a.id}>{a.title}</li>)}{actions.length > 3 && <li>and {actions.length - 3} more</li>}</ul>}
     <button type="button" className={`${go} w-full mt-3`} onClick={() => onOpen(store.id)} data-testid={`open-location-${store.id}`}>Open {store.short}</button>
+    {onReport && <button type="button" className={`${alt} w-full mt-2`} onClick={() => onReport(store.id)} data-testid={`open-report-${store.id}`} aria-label={`${store.short} daily report`}>Yesterday's report</button>}
   </section>;
 }
 
-export function OwnershipHome({ onOpenLocation, onOpenOrder }) {
+export function OwnershipHome({ onOpenLocation, onOpenOrder, onOpenReport }) {
   const [round, setRound] = useState(0), [orders, setOrders] = useState({}), [summary, setSummary] = useState({}), [analytics, setAnalytics] = useState({}), [food, setFood] = useState({});
   const day = todayISO();
   useEffect(() => {
@@ -89,6 +90,6 @@ export function OwnershipHome({ onOpenLocation, onOpenOrder }) {
             <span className="text-base"><b className="block text-lg text-jm-ink-strong">{po.restaurantName}: {po.vendor} order</b>{po.lines?.length || 0} {po.lines?.length === 1 ? "line" : "lines"}, {po.total == null ? "a price is missing, so no total" : fmtMoney(po.total)}</span>
             <button type="button" className={go} onClick={() => onOpenOrder(po.restaurantId, po.id)}>Review order</button></div>)}</section>
     <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3 items-start">
-      {RESTAURANTS.map(store => <StoreCard key={store.id} store={store} day={day} round={round} analytics={analytics} summary={summary} food={food} onOpen={onOpenLocation} />)}</div>
+      {RESTAURANTS.map(store => <StoreCard key={store.id} store={store} day={day} round={round} analytics={analytics} summary={summary} food={food} onOpen={onOpenLocation} onReport={onOpenReport} />)}</div>
   </div>;
 }
