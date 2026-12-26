@@ -821,7 +821,8 @@ class BulkFlowCountTests(BulkSupplyDatabaseTests):
             await c.execute("""UPDATE prep_inventory.planning_versions SET recorded_at=CASE WHEN active THEN '2026-10-01 12:00-04'::timestamptz ELSE '2026-10-06 09:00-04' END
                 WHERE product_id=$1""", UUID(pid))
             for quantity, night in ((2, '2026-10-05'), (0, '2026-10-08')):
-                await c.execute("""UPDATE prep_inventory.observations SET business_date=$2::date, performed_at=($2::date + time '22:00') AT TIME ZONE 'America/New_York' WHERE id IN
+                await c.execute("""UPDATE prep_inventory.observations SET business_date=$2::date, performed_at=($2::date + time '22:00') AT TIME ZONE 'America/New_York',
+                    recorded_at=($2::date + time '22:01') AT TIME ZONE 'America/New_York' WHERE id IN
                     (SELECT event_id FROM prep_inventory.count_observations WHERE product_id=$1 AND (quantity=0)=($3::int=0))""", UUID(pid), date.fromisoformat(night), quantity)
         for night, due in (('2026-10-07', 1), ('2026-10-08', 1), ('2026-10-09', 0)):
             r = await self.catalog.get(f'/api/pg/purchases/berts/night-count-status/{night}'); self.assertEqual(r.status_code, 200, r.text)
@@ -836,6 +837,23 @@ class BulkFlowCountTests(BulkSupplyDatabaseTests):
                 VALUES($1,'berts',$1,1,'initial',$2,$3,$4,$5,'2026-10-09T05:30:00-04:00','2026-10-09','America/New_York','Invented batch','{}'::jsonb,$6,'tester',$7,$6)""",
                 made, UUID(pid), UUID(self.p['id']), UUID(self.r['id']), self.p['base_unit'], b'\x01' * 32, uuid4())
         self.assertEqual((await self.flow_tracks())[pid], 'bulk')
+        async def then(night, **batch):
+            """What was due that night, with the batch saved (and perhaps voided) at these times."""
+            async with self.pool.acquire() as c, c.transaction():
+                await c.execute('SET LOCAL session_replication_role = replica')
+                await c.execute('DELETE FROM prep_inventory.batch_events WHERE predecessor_id=$1', made)
+                await c.execute('UPDATE prep_inventory.batch_events SET recorded_at=$2::text::timestamptz WHERE id=$1', made, batch['saved'])
+                if batch.get('voided'):
+                    await c.execute("""INSERT INTO prep_inventory.batch_events SELECT (jsonb_populate_record(b, jsonb_build_object('id', gen_random_uuid(), 'predecessor_id', b.id, 'revision', 2,
+                        'kind', 'void', 'request_key', gen_random_uuid(), 'recorded_at', $2::text::timestamptz))).* FROM prep_inventory.batch_events b WHERE b.id=$1""", made, batch['voided'])
+            r = await self.catalog.get(f'/api/pg/purchases/berts/night-count-status/{night}'); self.assertEqual(r.status_code, 200, r.text)
+            return next(f['items_planned_then'] for f in r.json()['flows'] if f['track'] == 'bulk')
+        # What was due a night goes by what was saved by then (Codex on #233): not by a batch entered later for that day, nor less one voided later.
+        self.assertEqual(await then('2026-10-09', saved='2026-10-09 05:31-04'), 1)
+        self.assertEqual(await then('2026-10-09', saved='2026-10-10 09:00-04'), 0)
+        self.assertEqual(await then('2026-10-09', saved='2026-10-09 05:31-04', voided='2026-10-10 09:00-04'), 1)
+        self.assertEqual(await then('2026-10-09', saved='2026-10-09 05:31-04', voided='2026-10-09 12:00-04'), 0)
+        self.assertEqual(await then('2026-10-09', saved='2026-10-09 05:31-04'), 1)
         review, _ = await self.save_count(self.flow_body(stamp='2026-10-09T22:00:00-04:00'))
         self.assertEqual(review['scope'], [pid])
 
