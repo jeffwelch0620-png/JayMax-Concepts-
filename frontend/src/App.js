@@ -20,6 +20,7 @@ import { OrderTab } from "./components/OrderTab";
 import { PurchaseOrdersTab } from "./components/PurchaseOrdersTab";
 import { MenuTab } from "./components/MenuTab";
 import { CostingTab } from "./components/CostingTab";
+import { ItemCosts } from "./components/ItemCosts";
 import { RecipeCardsTab } from "./components/RecipeCardsTab";
 import { SalesTrackingTab } from "./components/SalesTrackingTab";
 import { AdjustmentsTab } from "./components/AdjustmentsTab";
@@ -33,6 +34,7 @@ import { ItemCountPage } from "./components/ItemCountPage";
 import { NightCountPage } from "./components/NightCountPage";
 import { InvoicesPage } from "./components/InvoicesPage";
 import { FoodCostPage } from "./components/FoodCostPage";
+import { StoreReportPage } from "./components/StoreReportPage";
 import { ItemsPage } from "./components/ItemsPage";
 import { OrderPlanPage } from "./components/OrderPlanPage";
 import { OrdersPage } from "./components/OrdersPage";
@@ -133,7 +135,7 @@ export default function App() {
   const newOrders = newPrep && !!api.orderWorkflowEnabled && !!api.actualInventoryEnabled, newBuying = newPrep && !!api.nativePurchasesEnabled;
   // A tab this login does not see (the default Dashboard for a General Manager in the trial) opens its first tab instead.
   // The new menu has its own list of pages for each login, and lands on the store dashboard.
-  const pages = newLook ? menuPages(session?.user, visibleTabs, { prepPages, journal, foodCost: !!api.foodCostEnabled, buying: [...(newOrders ? ["order", "purchaseOrders"] : []), ...(newBuying ? ["invoices", "history"] : [])] }) : null;
+  const pages = newLook ? menuPages(session?.user, visibleTabs, { prepPages, journal, foodCost: !!api.foodCostEnabled, storeReport: prepPages && journal, buying: [...(newOrders ? ["order", "purchaseOrders"] : []), ...(newBuying ? ["invoices", "history"] : [])] }) : null;
   const tab = newLook ? (pages.includes(activeTab) ? activeTab : landingPage(pages))
     : visibleTabs.some(t => t.id === activeTab) ? activeTab : visibleTabs[0]?.id;
   shownTab.current = tab || null;
@@ -235,7 +237,7 @@ export default function App() {
   const content = newLook && tab === "logins" && session.user.role === "owner" ? (
           <LoginsPanel showToast={showToast} />
         ) : isOwner ? (
-          newLook ? <OwnershipHome onOpenLocation={(id) => setLoc(id)} onOpenOrder={openOrder} />
+          newLook ? <OwnershipHome onOpenLocation={(id) => setLoc(id)} onOpenOrder={openOrder} onOpenReport={prepPages && journal ? id => { pendingTabRef.current = "storeReport"; setLoc(id); } : null} />
             : <OwnerDashboard onOpenLocation={(id) => setLoc(id)} onOpenOrder={openOrder} />
         ) : tab === "managerOverview" && ["owner", "manager"].includes(session?.user?.role) ? (
           <ManagersPage key={`${session.user.id}:${loc}`} rid={loc} user={session.user} framed={newLook}
@@ -274,6 +276,8 @@ export default function App() {
           <InvoicesPage key={`${session.user.id}:${loc}`} drafts={drafts.current} rid={loc} actorId={session.user.id} focus={unitReviewFocus?.restaurantId === loc ? unitReviewFocus : null} onUnitsSaved={store.refresh} onOpen={openPage} />
         ) : newBuying && tab === "history" ? (
           <PurchaseHistoryPage key={`${session.user.id}:${loc}`} rid={loc} onOpen={openPage} />
+        ) : newLook && tab === "storeReport" ? (
+          <StoreReportPage key={`${session.user.id}:${loc}`} rid={loc} onOpen={openPage} pages={pages} />
         ) : newLook && tab === "foodCost" ? (
           <FoodCostPage key={`${session.user.id}:${loc}`} rid={loc} onOpen={openPage} canOpenInvoices={pages.includes("invoices")} />
         ) : tab === "analytics" && api.analyticsEnabled && canSeeAnalytics(session?.user) ? (
@@ -301,6 +305,7 @@ export default function App() {
             {!newOrders && tab === "order" && <OrderTab key={loc} items={S.items} showToast={showToast} restaurantName={current.name} rid={loc} onCreatedPO={() => setActiveTab("purchaseOrders")} />}
             {tab === "purchaseOrders" && <PurchaseOrdersTab key={loc} rid={loc} showToast={showToast} focusOrder={focusOrder} onInventoryChange={store.refresh} />}
             {tab === "menu" && <MenuTab dishes={S.dishes} onAddNew={() => openCosting(null)} onOpenDish={(id) => openCosting(id)} />}
+            {tab === "costing" && api.nativePurchasesEnabled && canSeeAnalytics(session?.user) && <ItemCosts key={`costs:${loc}`} rid={loc} />}
             {tab === "costing" && <CostingTab revision={S.revision} loadLatest={store.refresh} rid={loc} showError={showError} drafts={drafts.current} key={loc} items={S.items} dishes={S.dishes} persist={persistDishes} showToast={showToast} focusDish={costingFocus} />}
             {tab === "recipeCards" && <RecipeCardsTab items={S.items} dishes={S.dishes} />}
             {tab === "sales" && <SalesTrackingTab revision={S.revision} rid={loc} showError={showError} drafts={drafts.current} key={loc} actualMode={nativeSharedState} items={S.items} dishes={S.dishes} purchases={S.purchases} adjustments={S.adjustments} salesPeriod={S.salesPeriod} persist={persistSalesPeriod} loadLatestSales={loadLatestSales} reportingPeriods={S.reportingPeriods} persistReportingPeriods={persistReportingPeriods} showToast={showToast} />}

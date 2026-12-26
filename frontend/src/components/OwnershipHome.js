@@ -7,6 +7,7 @@ import { detail, useStoreDay } from "../lib/useStoreDay";
 import { storeMark } from "../theme/storeMark";
 import { storeName } from "./BulkSupply";
 import { SalesLine } from "./StoreSales";
+import { useNewButtonsText } from "./NewToastButtons";
 
 // The Ownership dashboard (Jeff 2026-12-22): where Jeff, Jay and Rudd land. What waits for an owner, then each
 // store's day beside the others. Each figure is one a store page already shows; a read that failed says so.
@@ -41,18 +42,20 @@ function FoodCostLine({ food, store }) {
   return <Line label="Food cost, last 4 whole weeks" warn={down || a?.weeks < 4 || a?.skipped > 0}>{down ? "Couldn't read" : !food.data ? "Loading…" : !mine.available ? "Not available" : said || "No whole week in yet"}</Line>;
 }
 
-function StoreCard({ store, day, round, analytics, summary, food, onOpen }) {
+function StoreCard({ store, day, round, analytics, summary, food, onOpen, onReport }) {
   const s = useStoreDay(store.id, day, api), { now, actions, failed, waiting, refresh } = s;
   useEffect(() => { if (round) refresh(); }, [round]); // eslint-disable-line react-hooks/exhaustive-deps
   const [night, nightLate] = now.night?.data ? nightText(now.night.data.flows) : [now.night ? "Couldn't read" : "Loading…", !!now.night];
   const bulk = (now.supply?.data?.requests || []).filter(r => r.store_id === s.store && r.status !== "cancelled").sort((a, b) => (b.status === "sent") - (a.status === "sent") || b.run_date.localeCompare(a.run_date))[0];   // one still to check in comes first
   const read = analytics.data?.stores?.find(x => x.store_id === canonicalStoreId(store.id)), money = summary.data?.stores?.find(x => x.id === store.id);
+  const newButtons = useNewButtonsText(store.id, round);
   const head = waiting.length ? "Checking…" : actions.length ? `${actions.length} ${actions.length === 1 ? "thing needs" : "things need"} a manager` : failed.length ? "Not everything could be checked" : "Nothing needs a manager";
   return <section className={card} style={{ borderTop: `5px solid ${storeMark(store.id)}` }} aria-label={store.short} data-testid={`store-card-${store.id}`}>
     <h2 className={h2}>{store.short}</h2>
     <p role="status" className={`text-base font-semibold mb-3 ${actions.length || failed.length ? "text-jm-warn" : waiting.length ? "text-jm-ink-2" : "text-jm-ok"}`} data-testid={`store-head-${store.id}`}>{head}</p>
     {api.analyticsEnabled && <div className="mb-3"><p className="text-base text-jm-ink-2">Sales, last 7 days</p>
       {analytics.error || (analytics.data && !read) ? <p role="alert" className="text-base text-jm-warn">Couldn't read sales.</p> : !analytics.data ? <p>Loading…</p> : <SalesLine sales={read.sales} />}</div>}
+    {newButtons && <Line label="New Toast buttons" warn>{newButtons}</Line>}
     <Line label="Last night's count" warn={nightLate}>{night}</Line>
     {s.tracks.map(t => { const p = now[`prep:${t}`], d = prepDone(p?.data), bad = p && s.problem(`prep:${t}`);
       return <Line key={t} label={`${partName(t)} prep today`} warn={!!bad}>{!p ? "Loading…" : bad ? "Couldn't read" : d ? `${d.done} of ${d.total} done` : t === "bulk" && p.data?.bulk_run?.run_day === false ? "No run today" : "No list yet"}</Line>; })}
@@ -63,10 +66,11 @@ function StoreCard({ store, day, round, analytics, summary, food, onOpen }) {
     <Line label="Food received, 30 days" warn={!!summary.error}>{summary.error ? "Couldn't read" : !summary.data ? "Loading…" : money?.spend30 == null ? "Not available" : fmtMoney(money.spend30)}</Line>
     {!!actions.length && <ul className="border-t border-jm-line pt-2 mt-1 text-base list-disc pl-5" data-testid={`store-actions-${store.id}`}>{actions.slice(0, 3).map(a => <li key={a.id}>{a.title}</li>)}{actions.length > 3 && <li>and {actions.length - 3} more</li>}</ul>}
     <button type="button" className={`${go} w-full mt-3`} onClick={() => onOpen(store.id)} data-testid={`open-location-${store.id}`}>Open {store.short}</button>
+    {onReport && <button type="button" className={`${alt} w-full mt-2`} onClick={() => onReport(store.id)} data-testid={`open-report-${store.id}`} aria-label={`${store.short} daily report`}>Yesterday's report</button>}
   </section>;
 }
 
-export function OwnershipHome({ onOpenLocation, onOpenOrder }) {
+export function OwnershipHome({ onOpenLocation, onOpenOrder, onOpenReport }) {
   const [round, setRound] = useState(0), [orders, setOrders] = useState({}), [summary, setSummary] = useState({}), [analytics, setAnalytics] = useState({}), [food, setFood] = useState({});
   const day = todayISO();
   useEffect(() => {
@@ -89,6 +93,6 @@ export function OwnershipHome({ onOpenLocation, onOpenOrder }) {
             <span className="text-base"><b className="block text-lg text-jm-ink-strong">{po.restaurantName}: {po.vendor} order</b>{po.lines?.length || 0} {po.lines?.length === 1 ? "line" : "lines"}, {po.total == null ? "a price is missing, so no total" : fmtMoney(po.total)}</span>
             <button type="button" className={go} onClick={() => onOpenOrder(po.restaurantId, po.id)}>Review order</button></div>)}</section>
     <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3 items-start">
-      {RESTAURANTS.map(store => <StoreCard key={store.id} store={store} day={day} round={round} analytics={analytics} summary={summary} food={food} onOpen={onOpenLocation} />)}</div>
+      {RESTAURANTS.map(store => <StoreCard key={store.id} store={store} day={day} round={round} analytics={analytics} summary={summary} food={food} onOpen={onOpenLocation} onReport={onOpenReport} />)}</div>
   </div>;
 }

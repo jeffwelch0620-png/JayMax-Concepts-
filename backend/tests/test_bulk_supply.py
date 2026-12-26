@@ -206,6 +206,19 @@ class BulkSupplyDatabaseTests(day.PrepDayTaskTests):
         self.assertEqual((await self.step('rudds', sid, dict(action='accept', note='In', lines=[dict(ordinal=1, base_quantity='3')]))).status_code, 200)
         later = (await self.catalog.get('/api/pg/purchases/rudds/bulk-supply', params={'since': '2026-12-01'})).json()
         self.assertEqual((later['open_shortfalls'], later['requests']), ([], []))
+        # A report on a day gone by asks for that day: its run, or what was signed off or checked in on it on the store's clock, however old the run.
+        async def on(day, store='rudds'):
+            r = await self.catalog.get(f'/api/pg/purchases/{store}/bulk-supply', params={'since': '2026-12-01', 'day': day}); self.assertEqual(r.status_code, 200, r.text)
+            return r.json()
+        both = await on(RUN)
+        self.assertEqual((both['day'], {r['id'] for r in both['requests']}, both['open_shortfalls']), (RUN, {rid, sid}, []))
+        async with self.pool.acquire() as c, c.transaction():
+            await c.execute('SET LOCAL session_replication_role = replica')
+            await c.execute("UPDATE prep_inventory.bulk_events SET created_at='2026-11-21 03:30:00+00' WHERE request_id=$1 AND action='accept'", UUID(rid))
+        self.assertEqual([r['id'] for r in (await on('2026-11-20'))['requests']], [rid])   # 10:30 PM on Nov 20 at the store
+        self.assertEqual([r['id'] for r in (await on('2026-11-20', 'berts'))['requests']], [rid])
+        self.assertEqual((await on('2026-11-21'))['requests'], [])
+        self.assertIsNone(later['day'])
 
     async def test_database_refuses_a_forged_request_line(self):
         count = await self.rudds_count('12')
@@ -779,6 +792,15 @@ class BulkFlowCountTests(BulkSupplyDatabaseTests):
         self.assertNotIn(self.p['product_id'], await self.flow_tracks())
         # Codex P2 on #168: the nightly status asks for no Bulk count when nothing is left to count.
         r = await status(); self.assertEqual(r.status_code, 200, r.text); self.assertEqual(bulk_scope(r), 0)
+        # A night nobody counted before it was retired still says Bulk was due (Codex on #233); a night after that doesn't.
+        async with self.pool.acquire() as c, c.transaction():
+            await c.execute('SET LOCAL session_replication_role = replica')
+            await c.execute("""UPDATE prep_inventory.planning_versions SET recorded_at=CASE WHEN active THEN '2026-10-01 12:00-04'::timestamptz ELSE '2026-10-09 09:00-04' END
+                WHERE product_id=$1""", UUID(self.p['product_id']))
+        for night, due in (('2026-10-08', 1), ('2026-10-09', 0)):
+            r = await self.catalog.get(f'/api/pg/purchases/berts/night-count-status/{night}'); self.assertEqual(r.status_code, 200, r.text)
+            flow = next(f for f in r.json()['flows'] if f['track'] == 'bulk')
+            self.assertEqual((flow['status'], flow['items_in_scope'], flow['items_planned_then']), ('missing', 0, due))
         held = await self.catalog.post('/api/pg/purchases/berts/prep-observations/count/preview', json=self.flow_body())
         self.assertEqual(held.status_code, 422, held.text)
         # A whole-store count still covers every item.
@@ -793,6 +815,19 @@ class BulkFlowCountTests(BulkSupplyDatabaseTests):
         review, _ = await self.save_count(self.flow_body(stamp='2026-10-08T23:00:00-04:00') | {'lines': [self.flow_body()['lines'][0] | {'quantity': '0'}]})
         self.assertEqual(review['scope'], [pid])
         self.assertNotIn(pid, await self.flow_tracks())
+        # A report on a night gone by goes by the stock of that night: retired with some left, it was due until it was counted down.
+        async with self.pool.acquire() as c, c.transaction():
+            await c.execute('SET LOCAL session_replication_role = replica')
+            await c.execute("""UPDATE prep_inventory.planning_versions SET recorded_at=CASE WHEN active THEN '2026-10-01 12:00-04'::timestamptz ELSE '2026-10-06 09:00-04' END
+                WHERE product_id=$1""", UUID(pid))
+            for quantity, night in ((2, '2026-10-05'), (0, '2026-10-08')):
+                await c.execute("""UPDATE prep_inventory.observations SET business_date=$2::date, performed_at=($2::date + time '22:00') AT TIME ZONE 'America/New_York',
+                    recorded_at=($2::date + time '22:01') AT TIME ZONE 'America/New_York' WHERE id IN
+                    (SELECT event_id FROM prep_inventory.count_observations WHERE product_id=$1 AND (quantity=0)=($3::int=0))""", UUID(pid), date.fromisoformat(night), quantity)
+        for night, due in (('2026-10-07', 1), ('2026-10-08', 1), ('2026-10-09', 0)):
+            r = await self.catalog.get(f'/api/pg/purchases/berts/night-count-status/{night}'); self.assertEqual(r.status_code, 200, r.text)
+            flow = next(f for f in r.json()['flows'] if f['track'] == 'bulk')
+            self.assertEqual((night, flow['items_in_scope'], flow['items_planned_then']), (night, 0, due))
         # Made again after that count: it is on the shelf, so it is counted again.
         made = uuid4()
         async with self.pool.acquire() as c, c.transaction():
@@ -802,6 +837,23 @@ class BulkFlowCountTests(BulkSupplyDatabaseTests):
                 VALUES($1,'berts',$1,1,'initial',$2,$3,$4,$5,'2026-10-09T05:30:00-04:00','2026-10-09','America/New_York','Invented batch','{}'::jsonb,$6,'tester',$7,$6)""",
                 made, UUID(pid), UUID(self.p['id']), UUID(self.r['id']), self.p['base_unit'], b'\x01' * 32, uuid4())
         self.assertEqual((await self.flow_tracks())[pid], 'bulk')
+        async def then(night, **batch):
+            """What was due that night, with the batch saved (and perhaps voided) at these times."""
+            async with self.pool.acquire() as c, c.transaction():
+                await c.execute('SET LOCAL session_replication_role = replica')
+                await c.execute('DELETE FROM prep_inventory.batch_events WHERE predecessor_id=$1', made)
+                await c.execute('UPDATE prep_inventory.batch_events SET recorded_at=$2::text::timestamptz WHERE id=$1', made, batch['saved'])
+                if batch.get('voided'):
+                    await c.execute("""INSERT INTO prep_inventory.batch_events SELECT (jsonb_populate_record(b, jsonb_build_object('id', gen_random_uuid(), 'predecessor_id', b.id, 'revision', 2,
+                        'kind', 'void', 'request_key', gen_random_uuid(), 'recorded_at', $2::text::timestamptz))).* FROM prep_inventory.batch_events b WHERE b.id=$1""", made, batch['voided'])
+            r = await self.catalog.get(f'/api/pg/purchases/berts/night-count-status/{night}'); self.assertEqual(r.status_code, 200, r.text)
+            return next(f['items_planned_then'] for f in r.json()['flows'] if f['track'] == 'bulk')
+        # What was due a night goes by what was saved by then (Codex on #233): not by a batch entered later for that day, nor less one voided later.
+        self.assertEqual(await then('2026-10-09', saved='2026-10-09 05:31-04'), 1)
+        self.assertEqual(await then('2026-10-09', saved='2026-10-10 09:00-04'), 0)
+        self.assertEqual(await then('2026-10-09', saved='2026-10-09 05:31-04', voided='2026-10-10 09:00-04'), 1)
+        self.assertEqual(await then('2026-10-09', saved='2026-10-09 05:31-04', voided='2026-10-09 12:00-04'), 0)
+        self.assertEqual(await then('2026-10-09', saved='2026-10-09 05:31-04'), 1)
         review, _ = await self.save_count(self.flow_body(stamp='2026-10-09T22:00:00-04:00'))
         self.assertEqual(review['scope'], [pid])
 
@@ -908,6 +960,27 @@ class MakerCopyCountTests(BulkFlowCountTests):
         self.assertEqual((await self.tracks())[self.p['product_id']], 'bulk')
         review, _ = await self.save_count(self.flow_body(stamp='2026-10-08T23:00:00-04:00'))
         self.assertEqual(review['scope'], [self.p['product_id']])
+
+    async def test_an_older_night_goes_by_who_the_item_was_made_for_then(self):
+        """Codex on #233: this store's own item until Oct 6, Rudd's copy from then, and its own again from Oct 8."""
+        r = await self.edit(self.payload(track='bulk', weekday_par='5', weekend_par='5'), version=3); self.assertEqual(r.status_code, 200, r.text)
+        async def dated(rudds, *mine):
+            async with self.pool.acquire() as c, c.transaction():
+                await c.execute('SET LOCAL session_replication_role = replica')
+                for revision, day in enumerate(mine, 1):
+                    await c.execute("UPDATE prep_inventory.planning_versions SET recorded_at=($3::text || ' 09:00-04')::timestamptz WHERE product_id=$1 AND revision=$2", UUID(self.p['product_id']), revision, day)
+                await c.execute("UPDATE prep_inventory.planning_versions SET recorded_at=($1::text || ' 09:00-04')::timestamptz WHERE store_id='rudds'", rudds)
+        async def due(day):
+            r = await self.catalog.get(f'/api/pg/purchases/berts/night-count-status/{day}'); self.assertEqual(r.status_code, 200, r.text)
+            return next((f['items_in_scope'], f['items_planned_then']) for f in r.json()['flows'] if f['track'] == 'bulk')
+        await dated('2026-10-01', '2026-10-01', '2026-10-01', '2026-10-06', '2026-10-08')
+        self.assertEqual([await due(f'2026-10-0{d}') for d in (5, 6, 7, 8)], [(1, 1), (1, 0), (1, 0), (1, 1)])
+        # Rudd's only set its item up on Oct 7, so before that there was no store to make it for.
+        await dated('2026-10-07', '2026-10-01', '2026-10-01', '2026-10-06', '2026-10-08')
+        self.assertEqual([await due(f'2026-10-0{d}') for d in (6, 7)], [(1, 1), (1, 0)])
+        # A copy today that was this store's own then was still due then.
+        r = await self.edit(self.payload(track='bulk', weekday_par='0', weekend_par='0'), version=4); self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(await due('2026-10-08'), (0, 1))
 
     async def test_a_bulk_count_saved_before_its_items_left_can_still_be_corrected(self):
         r = await self.edit(self.payload(track='bulk', weekday_par='5', weekend_par='5'), version=3); self.assertEqual(r.status_code, 200, r.text)

@@ -62,6 +62,7 @@ DATABASE_CASES = (
  ('bulk_supply','MakerCopyCountTests','test_a_copy_with_no_par_leaves_the_bulk_count_and_the_run_makes_the_request'),
  ('bulk_supply','MakerCopyCountTests','test_a_bulk_count_saved_before_its_items_left_can_still_be_corrected'),
  ('bulk_supply','MakerCopyCountTests','test_a_missing_count_with_a_par_is_still_not_zero_stock'),
+ ('bulk_supply','MakerCopyCountTests','test_an_older_night_goes_by_who_the_item_was_made_for_then'),
  ('bulk_supply','MakerCopyAwaitingSetupTests','test_a_copy_stays_on_the_bulk_count_and_an_uncounted_copy_is_not_planned'),
  ('bulk_run_days','BulkRunDayDatabaseTests','test_bulk_runs_only_on_tuesday_or_friday_and_spot_requests_any_day'),
  ('bulk_run_days','BulkRunDayDatabaseTests','test_the_par_group_follows_the_run_day'),
@@ -387,12 +388,48 @@ DATABASE_CASES += tuple(('prep_handoff','PrepHandoffTests',name) for name in (
 
 
 OFFLINE_CLASSES += ['bulk_forecast::ForecastModelTests']
+# Item cost as a weighted average of what was paid (2026-12-25).
+OFFLINE_CLASSES += ['item_costs::CostModelTests']
+DATABASE_CASES += tuple(('item_costs','CostDatabaseTests',name) for name in (
+ 'test_the_average_is_weighted_by_units_across_products_and_pack_sizes',
+ 'test_only_what_arrived_in_the_dates_counts',
+ 'test_a_credit_and_a_return_belong_to_the_goods_they_are_for',
+ 'test_supplies_fees_and_invoices_not_on_the_record_are_left_out',
+ 'test_a_case_that_never_came_and_an_item_of_another_kind_are_said_right',
+ 'test_reading_writes_nothing',
+ 'test_before_corrections_are_set_up_it_says_so'))
+# Prep and menu cost, from those item costs (2026-12-25).
+OFFLINE_CLASSES += ['menu_costs::CostModelTests']
+DATABASE_CASES += tuple(('menu_costs','MenuCostDatabaseTests',name) for name in (
+ 'test_trim_makes_the_usable_pound_cost_more_all_the_way_to_the_button',
+ 'test_a_prep_item_inside_another_carries_its_cost_and_the_newest_recipe_counts',
+ 'test_a_cost_is_the_whole_cost_only_once_somebody_says_that_is_everything_on_it',
+ 'test_a_price_nobody_knows_leaves_no_cost_and_no_so_far',
+ 'test_a_page_left_open_while_somebody_else_saves_is_refused',
+ 'test_one_key_for_two_buttons_at_once_is_one_change_and_one_refusal',
+ 'test_what_is_missing_is_named_and_never_free',
+ 'test_a_button_with_only_purchased_items_leaves_prep_against_sales_as_it_was',
+ 'test_changes_replay_replace_and_are_refused_as_one',
+ 'test_a_change_from_a_date_is_the_cost_from_that_date',
+ 'test_only_the_general_manager_and_above_read_costs',
+ 'test_before_the_migration_and_after_its_undo_portions_work_as_before'))
 OFFLINE_CLASSES += ['menu_portions::PortionModelTests']
 DATABASE_CASES += tuple(('menu_portions','PortionDatabaseTests',name) for name in (
  'test_made_wasted_and_counted_against_what_sales_imply',
  'test_changes_are_kept_replayed_and_refused_outside_the_store',
  'test_an_item_only_counted_still_shows_its_use',
  'test_a_count_taken_before_that_days_prep_is_not_used'))
+# New Toast buttons with no recipe (2026-12-25).
+OFFLINE_CLASSES += ['new_buttons::NewButtonModelTests']
+DATABASE_CASES += tuple(('new_buttons','NewButtonDatabaseTests',name) for name in (
+ 'test_only_new_unmatched_buttons_show_and_matching_one_clears_it',
+ 'test_through_the_door_it_reads_the_same',
+ 'test_too_few_earlier_days_says_it_cannot_tell',
+ 'test_an_earlier_day_that_failed_or_needs_review_is_not_history',
+ 'test_day_totals_with_no_items_behind_them_are_said',
+ 'test_recent_days_not_read_are_named_and_never_read_as_none',
+ 'test_a_closed_day_is_a_day_read',
+ 'test_a_month_known_to_have_no_orders_is_none_and_a_gap_in_it_is_not'))
 DATABASE_CASES += (('menu_portions','PortionOpeningTests','test_opening_stock_is_not_prep_made'),)
 DATABASE_CASES += tuple(('menu_portions','PortionBulkTests',name) for name in (
  'test_bulk_made_for_another_store_is_only_on_its_owners_report', 'test_a_bulk_line_signed_off_at_zero_does_not_set_aside_a_count'))
@@ -418,6 +455,7 @@ DATABASE_CASES += tuple(('staging_prep_export','StagingPrepExportDatabaseTests',
  'test_extra_reference_tables_and_missing_ones'))
 # Nightly count status on the Managers page (2026-12-21).
 DATABASE_CASES += tuple(('night_count_status','NightCountStatusDatabaseTests',name) for name in (
+ 'test_a_night_is_judged_by_the_plans_of_that_night',
  'test_a_whole_store_count_covers_every_flow_and_names_the_night_manager',
  'test_a_flow_count_covers_only_its_flow_and_the_newest_count_wins',
  'test_superseded_and_void_counts_are_ignored',
