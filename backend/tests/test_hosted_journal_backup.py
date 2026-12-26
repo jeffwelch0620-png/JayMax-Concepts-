@@ -213,7 +213,8 @@ class AdapterGuards(unittest.IsolatedAsyncioTestCase):
             for name in ('pg_dump','pg_restore'):(root/(name+suffix)).write_bytes(b'TEST ONLY tool')
             raw=packet(action='verify-restore');p=root/'packet';p.write_bytes(raw)
             target=root/'target';target.write_bytes(b'{"different":"TEST ONLY target"}')
-            with patch.object(cli,'private_file',side_effect=Path),patch.object(journal.asyncpg,'connect',new_callable=AsyncMock) as connect:
+            with patch.dict(os.environ,{'LOCALAPPDATA':str(root)}),patch.object(cli,'private_file',side_effect=Path),\
+                 patch.object(journal.asyncpg,'connect',new_callable=AsyncMock) as connect:
                 with self.assertRaisesRegex(Held,'restore_target_record_digest_differs'):
                     await cli.main(['verify-restore','--execute','--packet',str(p),'--expected-packet-sha256',digest(raw),
                         '--profile','receiving7','--pg-bin',str(root),'--backup',str(root/'unused'),

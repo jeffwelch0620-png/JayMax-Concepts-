@@ -499,6 +499,10 @@ def test_ai_errors_explain_the_setup_problem(monkeypatch):
 
 
 def test_ai_client_sends_workspace_header_when_configured(monkeypatch):
+    # Construct an offline client without inheriting machine-specific proxies.
+    for name in ('ALL_PROXY', 'HTTP_PROXY', 'HTTPS_PROXY'):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
     monkeypatch.setenv("ANTHROPIC_WORKSPACE_ID", "wrkspc_123")
     monkeypatch.setattr(server, "_ai_client", None)

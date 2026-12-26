@@ -27,7 +27,8 @@ class PlanGuards(unittest.IsolatedAsyncioTestCase):
 
 class PrivateStorageGuards(unittest.TestCase):
     def test_outside_local_credential_root_rejected_before_acl_command(self):
-        with TemporaryDirectory() as folder, patch.object(provision.subprocess,'run') as command:
+        with TemporaryDirectory() as folder, patch.dict(os.environ,{'LOCALAPPDATA':folder}), \
+                patch.object(provision.subprocess,'run') as command:
             with self.assertRaises(ValueError):provision.private_directory(Path(folder))
             command.assert_not_called()
 

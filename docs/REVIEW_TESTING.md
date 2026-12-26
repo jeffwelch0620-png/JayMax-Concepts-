@@ -21,6 +21,18 @@ the selection. `--noconftest` intentionally avoids the historical repository-wid
 fixture file; these selected suites own their fixtures and do not depend on it.
 Migration and feature guides are checked against their source constants first.
 
+The offline profile also includes
+`test_hosted_backup.py::BoundaryTests::test_private_directory_acl_and_no_overwrite_boundary`.
+This acceptance test creates a real Windows ACL-protected directory and checks
+that it cannot be reused or created outside the designated root. It needs
+Windows, PowerShell 7 and a private disposable `LOCALAPPDATA` directory. On
+Linux/macOS the backup implementation deliberately refuses that operation, so
+the full profile reports this test as failed rather than claiming a successful
+Windows ACL check. The Windows CI job still runs the complete selection without
+skips. Mocked provisioning, restore-packet and backup workflow tests use their
+own temporary `LOCALAPPDATA` fixtures on either platform; no developer
+credential directory is required for those tests.
+
 ## Disposable PostgreSQL acceptance
 
 Use an independently created **local test cluster**, never the hosted build
