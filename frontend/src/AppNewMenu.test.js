@@ -5,7 +5,7 @@ import * as api from "./lib/api";
 import { chooseOldScreens, newScreensOn } from "./lib/newScreens";
 import { useStoreState } from "./lib/useStoreState";
 import { overviewTestOwner as owner } from "./testFixtures/managerOverview";
-jest.mock("./lib/api", () => ({ currentSession: jest.fn(), authLogin: jest.fn(), authLogout: jest.fn(), actualInventoryEnabled: true, prepExecutionEnabled: true, analyticsEnabled: true, nativePurchasesEnabled: true, SESSION_EXPIRED_EVENT: "test-expired" }));
+jest.mock("./lib/api", () => ({ currentSession: jest.fn(), authLogin: jest.fn(), authLogout: jest.fn(), actualInventoryEnabled: true, prepExecutionEnabled: true, analyticsEnabled: true, nativePurchasesEnabled: true, foodCostEnabled: true, SESSION_EXPIRED_EVENT: "test-expired" }));
 jest.mock("./lib/newScreens", () => ({ newScreensBuilt: true, newScreensOn: jest.fn(), chooseOldScreens: jest.fn(), oldScreensChosen: () => false, SCREENS_CHANGED_EVENT: "test-screens-changed" }));
 jest.mock("./lib/useStoreState", () => ({ useStoreState: jest.fn() }));
 jest.mock("./components/AiAssistant", () => ({ AiAssistant: props => props.open ? <p data-testid="sous">{props.stores.map(s => s.short).join(",")}</p> : null }));
@@ -14,6 +14,7 @@ jest.mock("./components/OwnershipHome", () => ({ OwnershipHome: props => <div>TE
 jest.mock("./components/LoginsPanel", () => ({ LoginsPanel: () => <p>TEST ONLY logins</p> }));
 jest.mock("./components/ActualInventoryTab", () => ({ ActualInventoryTab: props => <p>TEST ONLY Actual Inventory {props.view || "counts"}</p> }));
 jest.mock("./components/ManagersPage", () => ({ ManagersPage: props => <div>TEST ONLY managers {props.rid} {props.framed ? "framed" : "own frame"}<button data-testid="go-prep" onClick={() => props.onOpenPrep({ rid: props.rid, day: "2026-12-22", track: "daily" })}>prep</button></div> }));
+jest.mock("./components/FoodCostPage", () => ({ FoodCostPage: props => <p>TEST ONLY food cost {props.rid} {props.canOpenInvoices ? "with invoices" : "no invoices page"}</p> }));
 jest.mock("./components/PrepTab", () => ({ PrepTab: () => <p>TEST ONLY prep</p> }));
 jest.mock("./components/PurchaseOrdersTab", () => ({ PurchaseOrdersTab: props => <p>TEST ONLY orders {props.rid} {props.focusOrder?.id}</p> }));
 jest.mock("./components/OrderTab", () => ({ OrderTab: () => <p>TEST ONLY plan an order</p> }));
@@ -57,10 +58,11 @@ test("an order waiting on the Ownership dashboard opens in its own store", async
 test("a General Manager lands on their store, with no other store on the page", async () => {
   await open({ role: "manager", position: "GM", locations: ["berts"] });
   expect(text()).toContain("TEST ONLY managers berts"); expect(find("header-title").textContent).toBe("Bert's");
-  expect(container.querySelector('[data-testid^="location-tab-"]')).toBeNull(); expect(labels("main-nav")).toEqual(["Today", "Prep", "Counts"]); expect(find("setup-pages")).toBeNull();
+  expect(container.querySelector('[data-testid^="location-tab-"]')).toBeNull(); expect(labels("main-nav")).toEqual(["Today", "Prep", "Counts", "Reports"]); expect(find("setup-pages")).toBeNull();
   expect([...find("tablet-store").options].map(o => o.textContent)).toEqual(["Any store", "Bert's only"]);
   await click("open-ai-assistant"); expect(find("sous").textContent).toBe("Bert's");
   await click("go-prep"); expect(text()).toContain("TEST ONLY prep");
+  await click("nav-tab-reports"); expect(text()).toContain("TEST ONLY food cost berts no invoices page"); expect(text()).not.toContain("TEST ONLY Actual Inventory");
   expect(text()).not.toMatch(/Rudd|Papa/);
 });
 

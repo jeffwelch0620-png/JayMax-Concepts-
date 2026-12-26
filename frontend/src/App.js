@@ -32,6 +32,7 @@ import { BulkPage } from "./components/BulkPage";
 import { ItemCountPage } from "./components/ItemCountPage";
 import { NightCountPage } from "./components/NightCountPage";
 import { InvoicesPage } from "./components/InvoicesPage";
+import { FoodCostPage } from "./components/FoodCostPage";
 import { ItemsPage } from "./components/ItemsPage";
 import { OrderPlanPage } from "./components/OrderPlanPage";
 import { OrdersPage } from "./components/OrdersPage";
@@ -132,7 +133,7 @@ export default function App() {
   const newOrders = newPrep && !!api.orderWorkflowEnabled && !!api.actualInventoryEnabled, newBuying = newPrep && !!api.nativePurchasesEnabled;
   // A tab this login does not see (the default Dashboard for a General Manager in the trial) opens its first tab instead.
   // The new menu has its own list of pages for each login, and lands on the store dashboard.
-  const pages = newLook ? menuPages(session?.user, visibleTabs, { prepPages, journal, buying: [...(newOrders ? ["order", "purchaseOrders"] : []), ...(newBuying ? ["invoices", "history"] : [])] }) : null;
+  const pages = newLook ? menuPages(session?.user, visibleTabs, { prepPages, journal, foodCost: !!api.foodCostEnabled, buying: [...(newOrders ? ["order", "purchaseOrders"] : []), ...(newBuying ? ["invoices", "history"] : [])] }) : null;
   const tab = newLook ? (pages.includes(activeTab) ? activeTab : landingPage(pages))
     : visibleTabs.some(t => t.id === activeTab) ? activeTab : visibleTabs[0]?.id;
   shownTab.current = tab || null;
@@ -273,6 +274,8 @@ export default function App() {
           <InvoicesPage key={`${session.user.id}:${loc}`} drafts={drafts.current} rid={loc} actorId={session.user.id} focus={unitReviewFocus?.restaurantId === loc ? unitReviewFocus : null} onUnitsSaved={store.refresh} onOpen={openPage} />
         ) : newBuying && tab === "history" ? (
           <PurchaseHistoryPage key={`${session.user.id}:${loc}`} rid={loc} onOpen={openPage} />
+        ) : newLook && tab === "foodCost" ? (
+          <FoodCostPage key={`${session.user.id}:${loc}`} rid={loc} onOpen={openPage} canOpenInvoices={pages.includes("invoices")} />
         ) : tab === "analytics" && api.analyticsEnabled && canSeeAnalytics(session?.user) ? (
           <AnalyticsTab key={`${session.user.id}:${loc}`} rid={loc} />
         ) : tab === "managerHandoff" && api.managerHandoffEnabled && ["owner", "manager"].includes(session?.user?.role) ? (
