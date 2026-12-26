@@ -87,7 +87,7 @@ class PortionChange(BaseModel):
     lines: list[Line] = Field(default_factory=list, max_length=MAX_LINES)
     items: list[ItemLine] | None = Field(default=None, max_length=MAX_LINES)   # None: from an app that doesn't know them; they stay as they are
     everything: bool = False        # nothing that goes on it is left out, so its cost is the whole cost
-    seen: datetime | None = None    # when the button was last changed, as the page that sends this showed it
+    seen: datetime | None = None    # when the button was last changed, as the page showed it; None: never. Left out: an app that doesn't say
     reason: str = Field(default='', max_length=500)
 
     @field_validator('sold_name', 'reason')
@@ -232,7 +232,8 @@ async def save(pool, store, actor, body, key):
     toast = analytics.TOAST_STORE.get(store)
     fetched = await toast_sales.for_change(toast, body.sold_kind, body.sold_guid)
     # A change with no word on purchased items keeps the fingerprint it had before there were any, so a retry still matches.
-    digest = fingerprint(serial({'store': store, 'actor': actor, 'change': body.model_dump(mode='json', exclude=({'items'} if body.items is None else set()) | ({f for f in ('everything', 'seen') if not getattr(body, f)}))})).hex()
+    digest = fingerprint(serial({'store': store, 'actor': actor, 'change': body.model_dump(mode='json', exclude=({'items'} if body.items is None else set()) | (set() if body.everything else {'everything'})
+        | (set() if 'seen' in body.model_fields_set else {'seen'}))})).hex()
     async with pool.acquire() as conn, conn.transaction():
         if not await installed(conn): raise HTTPException(503, 'Menu portions are awaiting their migration')
         if (body.items or body.everything) and not await items_installed(conn): raise HTTPException(503, 'Items used straight from the case are awaiting their migration')
@@ -252,7 +253,7 @@ async def save(pool, store, actor, body, key):
             'SELECT id, base_unit FROM prep_inventory.products WHERE store_id=$1 AND id=ANY($2::uuid[])', store, list(wanted))}
         if set(units) != set(wanted): raise HTTPException(422, "Choose this store's prep items")
         history = await portion_rows(conn, store, body.sold_kind, body.sold_guid)
-        if body.seen is not None and (not history or history[-1]['recorded_at'] != body.seen):
+        if 'seen' in body.model_fields_set and body.seen != (history[-1]['recorded_at'] if history else None):
             raise HTTPException(409, 'Somebody changed this menu item while it was open here. Close it, open it again and check what is on it')
         straight = await item_rows(conn, store, body.sold_kind, body.sold_guid)
         uses = {line.item_code: line.base_quantity for line in body.items or ()}
