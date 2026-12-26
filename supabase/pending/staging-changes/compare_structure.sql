@@ -1,17 +1,77 @@
--- Read only. Lists the structure of the app and Toast schemas, one line per object, so two databases can be compared:
--- run it on each, save both results, and diff them. It returns no business rows. Long definitions are shown as a hash.
-with s as (select oid,nspname from pg_namespace where nspname in ('public','integrations','prep_inventory','purchasing','actual_inventory','operations')),
-r as (
-select 'schema' k, nspname::text n, '' d from s
-union all select 'col', s.nspname||'.'||c.relname||'.'||a.attname, format_type(a.atttypid,a.atttypmod)||case when a.attnotnull then ' nn' else '' end||coalesce(' def '||pg_get_expr(ad.adbin,ad.adrelid),'')||concat(a.attidentity,a.attgenerated) from s join pg_class c on c.relnamespace=s.oid and c.relkind in('r','v','p') join pg_attribute a on a.attrelid=c.oid and a.attnum>0 and not a.attisdropped left join pg_attrdef ad on ad.adrelid=c.oid and ad.adnum=a.attnum
-union all select 'rel', s.nspname||'.'||c.relname, concat(c.relkind)||case when c.relrowsecurity then ' rls' else '' end from s join pg_class c on c.relnamespace=s.oid and c.relkind in('r','v','p')
-union all select 'con', s.nspname||'.'||c.relname||'.'||x.conname, pg_get_constraintdef(x.oid) from s join pg_class c on c.relnamespace=s.oid join pg_constraint x on x.conrelid=c.oid
-union all select 'idx', s.nspname||'.'||c.relname||'.'||ic.relname, pg_get_indexdef(i.indexrelid) from s join pg_class c on c.relnamespace=s.oid join pg_index i on i.indrelid=c.oid join pg_class ic on ic.oid=i.indexrelid
-union all select 'trg', s.nspname||'.'||c.relname||'.'||t.tgname, concat(pg_get_triggerdef(t.oid),t.tgenabled) from s join pg_class c on c.relnamespace=s.oid join pg_trigger t on t.tgrelid=c.oid and not t.tgisinternal
-union all select 'view', s.nspname||'.'||c.relname, pg_get_viewdef(c.oid) from s join pg_class c on c.relnamespace=s.oid and c.relkind='v'
-union all select 'fn', s.nspname||'.'||p.proname||'('||pg_get_function_identity_arguments(p.oid)||')', md5(regexp_replace(replace(p.prosrc,chr(13),''),'\s+',' ','g'))||' '||concat(p.prosecdef,p.provolatile) from s join pg_proc p on p.pronamespace=s.oid left join pg_depend dd on dd.classid='pg_proc'::regclass and dd.objid=p.oid and dd.deptype='e' where dd.objid is null
-union all select 'fncfg', s.nspname||'.'||p.proname||'('||pg_get_function_identity_arguments(p.oid)||')', coalesce(array_to_string(p.proconfig,';'),'') from s join pg_proc p on p.pronamespace=s.oid left join pg_depend dd on dd.classid='pg_proc'::regclass and dd.objid=p.oid and dd.deptype='e' where dd.objid is null
-union all select 'fnacl', s.nspname||'.'||p.proname||'('||pg_get_function_identity_arguments(p.oid)||')', (select string_agg(concat(q.rolname,has_function_privilege(q.oid,p.oid,'execute')),',' order by q.rolname) from pg_roles q where q.rolname in('anon','authenticated','service_role')) from s join pg_proc p on p.pronamespace=s.oid left join pg_depend dd on dd.classid='pg_proc'::regclass and dd.objid=p.oid and dd.deptype='e' where dd.objid is null
-union all select 'relacl', s.nspname||'.'||c.relname, (select string_agg(q.rolname||has_table_privilege(q.oid,c.oid,'select')::int||has_table_privilege(q.oid,c.oid,'insert')::int||has_table_privilege(q.oid,c.oid,'update')::int||has_table_privilege(q.oid,c.oid,'delete')::int,',' order by q.rolname) from pg_roles q where q.rolname in('anon','authenticated','service_role')) from s join pg_class c on c.relnamespace=s.oid and c.relkind in('r','v','p')
-union all select 'pol', schemaname||'.'||tablename||'.'||policyname, cmd||permissive||coalesce(qual,'')||coalesce(with_check,'')||case when roles::text~'jaymax_build' then ' app' else roles::text end from pg_policies where schemaname in (select nspname from s)
-) select string_agg(k||'|'||n||'|'||case when k in ('fn','fncfg','fnacl','relacl','rel','schema','col') then d else md5(regexp_replace(d,'\s+',' ','g')) end, E'\n' order by k,n) t from r
+-- Read only: one SELECT, no business rows. Run it on two databases, save both results and diff them.
+-- One line per object: kind, name, detail. Definitions are shown as a hash of their exact text; only
+-- Windows line endings are ignored, so a changed space inside a quoted value or a changed comment shows up.
+-- A PARTIAL comparison. It covers schemas, tables, views, columns, constraints, indexes, triggers, functions,
+-- sequences, types, access rules and rights in the six schemas below. It does not cover data, sequence positions,
+-- logins and their settings, scheduled jobs, extensions, stored secrets, Edge Functions or Supabase's settings.
+WITH s AS (
+  SELECT oid, nspname::text AS sch, nspowner, nspacl FROM pg_namespace
+  WHERE nspname IN ('public', 'integrations', 'prep_inventory', 'purchasing', 'actual_inventory', 'operations')
+), c AS (
+  SELECT c.*, s.sch || '.' || c.relname AS name FROM s JOIN pg_class c ON c.relnamespace = s.oid
+  WHERE NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')
+), f AS (
+  SELECT p.*, s.sch || '.' || p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' AS name
+  FROM s JOIN pg_proc p ON p.pronamespace = s.oid
+  WHERE NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
+), api AS (
+  SELECT oid, rolname::text AS rolname FROM pg_roles WHERE rolname IN ('anon', 'authenticated', 'service_role')
+), r (kind, name, detail, hashed) AS (
+  SELECT 'schema', sch, coalesce((SELECT string_agg(a.rolname || ':' || has_schema_privilege(a.oid, s.oid, 'usage')::int
+    || has_schema_privilege(a.oid, s.oid, 'create')::int, ',' ORDER BY a.rolname) FROM api a), ''), false FROM s
+  UNION ALL
+  SELECT 'relation', name, concat(relkind, ' rls=', relrowsecurity, ' force=', relforcerowsecurity, ' ', reloptions::text), false
+  FROM c WHERE relkind IN ('r', 'p', 'v', 'm', 'f')
+  UNION ALL
+  SELECT 'column', c.name || '.' || a.attname, concat(format_type(a.atttypid, a.atttypmod), CASE WHEN a.attnotnull THEN ' not null' END,
+    ' default ' || replace(pg_get_expr(d.adbin, d.adrelid), chr(13), ''), ' ', a.attidentity, a.attgenerated, ' ' || a.attacl::text), false
+  FROM c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+  LEFT JOIN pg_attrdef d ON d.adrelid = c.oid AND d.adnum = a.attnum WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
+  UNION ALL
+  SELECT 'constraint', c.name || '.' || x.conname, concat(pg_get_constraintdef(x.oid), ' valid=', x.convalidated), true
+  FROM c JOIN pg_constraint x ON x.conrelid = c.oid
+  UNION ALL
+  SELECT 'index', c.name || '.' || i.indexrelid::regclass::text, concat(pg_get_indexdef(i.indexrelid), ' valid=', i.indisvalid), true
+  FROM c JOIN pg_index i ON i.indrelid = c.oid
+  UNION ALL
+  SELECT 'trigger', c.name || '.' || t.tgname, concat(pg_get_triggerdef(t.oid), ' ', t.tgenabled), true
+  FROM c JOIN pg_trigger t ON t.tgrelid = c.oid AND NOT t.tgisinternal
+  UNION ALL
+  SELECT 'view', name, pg_get_viewdef(oid), true FROM c WHERE relkind IN ('v', 'm')
+  UNION ALL
+  SELECT 'sequence', c.name, concat(format_type(q.seqtypid, NULL), ' start=', q.seqstart, ' by=', q.seqincrement, ' min=', q.seqmin,
+    ' max=', q.seqmax, ' cache=', q.seqcache, ' cycle=', q.seqcycle, ' owned by ', (SELECT d.refobjid::regclass || '.' || a.attname FROM pg_depend d
+      JOIN pg_attribute a ON a.attrelid = d.refobjid AND a.attnum = d.refobjsubid
+      WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype IN ('a', 'i'))), false
+  FROM c JOIN pg_sequence q ON q.seqrelid = c.oid
+  UNION ALL
+  -- The full definition: arguments with defaults, return type, language, body, settings and options.
+  SELECT 'function', name, pg_get_functiondef(oid), true FROM f WHERE prokind <> 'a'
+  UNION ALL
+  SELECT 'aggregate', name, concat(prorettype::regtype), false FROM f WHERE prokind = 'a'
+  UNION ALL
+  SELECT 'type', s.sch || '.' || t.typname, concat(t.typtype, ' ', t.typbasetype::regtype, ' ', t.typnotnull, ' ', t.typdefault, ' ',
+    (SELECT string_agg(quote_literal(e.enumlabel), ',' ORDER BY e.enumsortorder) FROM pg_enum e WHERE e.enumtypid = t.oid),
+    (SELECT string_agg(pg_get_constraintdef(x.oid), ' ' ORDER BY x.conname) FROM pg_constraint x WHERE x.contypid = t.oid)), false
+  FROM s JOIN pg_type t ON t.typnamespace = s.oid AND t.typtype IN ('e', 'd', 'r')
+  WHERE NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_type'::regclass AND d.objid = t.oid AND d.deptype = 'e')
+  UNION ALL
+  SELECT 'rule', c.name || '.' || w.rulename, pg_get_ruledef(w.oid), true
+  FROM c JOIN pg_rewrite w ON w.ev_class = c.oid AND w.rulename <> '_RETURN'
+  UNION ALL
+  -- App logins have a different random name in each database, so their rules read "app login".
+  SELECT 'access rule', p.schemaname || '.' || p.tablename || '.' || p.policyname, concat(p.cmd, ' ', p.permissive, ' using ', p.qual, ' check ',
+    p.with_check, ' to ', regexp_replace(p.roles::text, 'jaymax_build_(inventory|accounts)_[a-z0-9]+', 'app login \1', 'g')), true
+  FROM pg_policies p JOIN s ON s.sch = p.schemaname
+  UNION ALL
+  SELECT 'rights', c.name, (SELECT string_agg(a.rolname || ':' || (SELECT string_agg(has_table_privilege(a.oid, c.oid, x)::int::text, '' ORDER BY n)
+      FROM unnest(ARRAY['select', 'insert', 'update', 'delete', 'truncate', 'references', 'trigger']) WITH ORDINALITY u (x, n)), ',' ORDER BY a.rolname) FROM api a), false
+  FROM c WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
+  UNION ALL
+  SELECT 'sequence rights', c.name, (SELECT string_agg(a.rolname || ':' || has_sequence_privilege(a.oid, c.oid, 'usage')::int
+      || has_sequence_privilege(a.oid, c.oid, 'update')::int, ',' ORDER BY a.rolname) FROM api a), false FROM c WHERE c.relkind = 'S'
+  UNION ALL
+  SELECT 'function rights', f.name, (SELECT string_agg(a.rolname || ':' || has_function_privilege(a.oid, f.oid, 'execute')::int, ',' ORDER BY a.rolname) FROM api a), false FROM f
+)
+SELECT kind, name, CASE WHEN hashed OR detail LIKE '%' || chr(10) || '%' THEN md5(replace(detail, chr(13), '')) ELSE detail END AS detail
+FROM r ORDER BY kind COLLATE "C", name COLLATE "C";
