@@ -31,12 +31,12 @@ function Items({ rows, columns, label }) {
       {columns.map(c => { const v = c.of(r); return <span role="cell" key={c.name} className="mr-4 sm:mr-0 inline-block sm:block"><span className="sm:hidden text-jm-ink-2">{c.name}: </span><span className={v?.warn ? "text-jm-warn font-semibold" : v?.good ? "text-jm-ok font-semibold" : "text-jm-ink-strong"}>{v?.text ?? v ?? "None"}</span></span>; })}</div>)}</div>;
 }
 
-function Count({ s, day, over, link }) {
+function Count({ s, day, over, older, link }) {
   const problem = s.problem("night"), rows = s.now.night?.data ? countRows(s.now.night.data, over) : [];
   return <section className={pad} aria-label="Closing count" data-testid="report-count"><h2 className={h2}>Closing count</h2>
     {!s.now.night ? <p role="status">Loading…</p> : problem ? <p className={soft}>Couldn't be read.</p> : !rows.length ? <p className="text-base mt-2">{over ? "Nothing was planned for the count that night." : "Nothing is planned for the count here."}</p>
       : rows.map(r => <div key={r.track} className={`${row} flex justify-between gap-3 text-base`} data-testid={`report-count-${r.track}`}><span><b className="block text-lg text-jm-ink-strong">{r.name}</b>
-        {r.saved ? `${r.by}, ${when(r.at, day)}. ${r.whole ? `${r.lines} counted in the whole store.` : `${r.lines}${r.planned != null && r.planned >= r.lines ? ` of ${r.planned}` : ""} counted.`}${r.corrected && !r.later.length ? " Corrected after it was saved." : ""}` : over ? "Nobody saved this part." : "Not in yet."}
+        {r.saved ? `${r.by}, ${when(r.at, day)}. ${r.whole ? `${r.lines} counted in the whole store.` : `${r.lines}${!older && r.planned != null && r.planned >= r.lines ? ` of ${r.planned}` : ""} counted.`}${r.corrected && !r.later.length ? " Corrected after it was saved." : ""}` : over ? "Nobody saved this part." : "Not in yet."}
         {r.missed.map(m => <span key={m.id} className="block">{m.name} {m.why}.</span>)}{!!r.later.length && <span className="block">Counted the next morning: {r.later.join(", ")}.</span>}</span>
         <b className={r.saved && !r.missed.length ? "text-jm-ok" : !r.saved && !over ? "text-jm-ink-2" : "text-jm-warn"}>{!r.saved ? over ? "Not counted" : "Not in yet" : r.missed.length ? `${r.missed.length} missing` : "Counted"}</b></div>)}
     {link("stock", "See the latest numbers")}</section>;
@@ -100,7 +100,7 @@ export function StoreReportPage({ rid, onOpen, pages = [] }) {
       {flags.map(f => <div key={f.id} className={row} data-testid="report-flag"><b className="block text-lg text-jm-ink-strong">{f.title}</b><span className="text-base">{f.detail}</span></div>)}
       {!flags.length && <p className="text-base mt-2">{!ready ? "Checking…" : failed.length ? "Nothing in what could be read. Refresh to check the rest." : empty ? "Nothing to check, because nothing is saved." : over ? "Nothing stands out in what was recorded." : "Nothing yet."}</p>}
       {link("managerOverview", "Open the store dashboard")}</section>
-    <Count s={s} day={day} over={over} link={link} />
+    <Count s={s} day={day} over={over} older={day < last} link={link} />
     {!!parts.length && <Prep parts={parts} s={s} over={over} older={day < last} />}
     {s.parts.supply && <Bulk s={s} day={day} today={today} kitchen={kitchen} why={!maker ? null : s.problem("prep:bulk") ? "Couldn't tell whether any was asked for, because Bulk prep couldn't be read." : !now["prep:bulk"] ? "Loading…" : noRequest(facts, over)} link={link} />}
     {(pages.includes("foodCost") || pages.includes("analytics")) && <section className={pad} aria-label="Other reports"><h2 className={h2}>Other reports</h2><p className={soft}>Food cost and sales have their own pages.</p><div className="flex flex-wrap gap-2">{link("foodCost", "Weekly food cost")}{link("analytics", "Sales and prep")}</div></section>}

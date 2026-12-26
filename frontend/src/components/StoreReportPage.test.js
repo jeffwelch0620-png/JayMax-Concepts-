@@ -62,8 +62,9 @@ test("prep whose progress couldn't be read is never none made, all made or all c
 });
 test("an older night is judged by what was planned then, not by today's plans", async () => {
   days.daily = none();
-  api.nightCountStatus.mockImplementation(async (rid, on) => night([flow("bulk", { items_in_scope: 9, items_planned_then: 3 }), { ...missing("daily"), items_in_scope: 0, items_planned_then: 2 }], rid, on)); await show();
-  expect(tiles()[0]).toBe("Closing count1 of 2 parts"); expect(at("report-count-bulk")).toContain("3 of 3 counted."); expect(at("report-count-daily")).toContain("Nobody saved this part."); expect(flags()).toContain("Daily wasn't countedNobody saved this part of the count that night.");
+  api.nightCountStatus.mockImplementation(async (rid, on) => night([flow("bulk", { items_in_scope: 9 }), { ...missing("daily"), items_in_scope: 0, items_planned_then: 2 }], rid, on)); await show();
+  await p.press("Day before");
+  expect(tiles()[0]).toBe("Closing count1 of 2 parts"); expect(at("report-count-bulk")).toContain("3 counted."); expect(at("report-count-daily")).toContain("Nobody saved this part."); expect(flags()).toContain("Daily wasn't countedNobody saved this part of the count that night.");
   api.nightCountStatus.mockImplementation(async (rid, on) => night([flow("bulk"), { ...missing("daily"), items_in_scope: 2, items_planned_then: 0 }], rid, on)); await p.press("Refresh");
   expect(tiles()[0]).toBe("Closing countAll counted"); expect(at("report-count-daily")).toBe(""); expect(flags()).toEqual([]);
 });

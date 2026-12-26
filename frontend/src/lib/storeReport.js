@@ -36,7 +36,7 @@ export function countRows(night, over) {
   return (night?.flows || []).filter(f => f.status === "submitted" || plannedThen(f) !== 0).map(f => {
     const c = f.count, missed = c?.not_counted || [];
     return { track: f.track, name: partName(f.track), event: c?.event_id || f.track, saved: f.status === "submitted", over, whole: !!c?.whole_store, by: c?.counted_by || null, at: c?.performed_at || null, lines: c?.lines ?? null, corrected: !!c?.corrected,
-      planned: plannedThen(f) ?? null, missed: missed.map(m => ({ id: m.product_id || m.name, name: m.name, why: REASON_TEXT[m.reason] || "wasn't counted" })), later: (c?.counted_later || []).map(i => i.name) };
+      planned: f.items_in_scope ?? null, missed: missed.map(m => ({ id: m.product_id || m.name, name: m.name, why: REASON_TEXT[m.reason] || "wasn't counted" })), later: (c?.counted_later || []).map(i => i.name) };
   });
 }
 // A count of the whole store is on every part, so its missed items are only counted once.

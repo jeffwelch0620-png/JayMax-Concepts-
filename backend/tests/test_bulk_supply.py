@@ -815,6 +815,18 @@ class BulkFlowCountTests(BulkSupplyDatabaseTests):
         review, _ = await self.save_count(self.flow_body(stamp='2026-10-08T23:00:00-04:00') | {'lines': [self.flow_body()['lines'][0] | {'quantity': '0'}]})
         self.assertEqual(review['scope'], [pid])
         self.assertNotIn(pid, await self.flow_tracks())
+        # A report on a night gone by goes by the stock of that night: retired with some left, it was due until it was counted down.
+        async with self.pool.acquire() as c, c.transaction():
+            await c.execute('SET LOCAL session_replication_role = replica')
+            await c.execute("""UPDATE prep_inventory.planning_versions SET recorded_at=CASE WHEN active THEN '2026-10-01 12:00-04'::timestamptz ELSE '2026-10-06 09:00-04' END
+                WHERE product_id=$1""", UUID(pid))
+            for quantity, night in ((2, '2026-10-05'), (0, '2026-10-08')):
+                await c.execute("""UPDATE prep_inventory.observations SET business_date=$2::date, performed_at=($2::date + time '22:00') AT TIME ZONE 'America/New_York' WHERE id IN
+                    (SELECT event_id FROM prep_inventory.count_observations WHERE product_id=$1 AND (quantity=0)=($3::int=0))""", UUID(pid), date.fromisoformat(night), quantity)
+        for night, due in (('2026-10-07', 1), ('2026-10-08', 1), ('2026-10-09', 0)):
+            r = await self.catalog.get(f'/api/pg/purchases/berts/night-count-status/{night}'); self.assertEqual(r.status_code, 200, r.text)
+            flow = next(f for f in r.json()['flows'] if f['track'] == 'bulk')
+            self.assertEqual((night, flow['items_in_scope'], flow['items_planned_then']), (night, 0, due))
         # Made again after that count: it is on the shelf, so it is counted again.
         made = uuid4()
         async with self.pool.acquire() as c, c.transaction():
