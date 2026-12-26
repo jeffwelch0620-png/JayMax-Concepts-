@@ -37,6 +37,11 @@ test("each store shows its sales, count and food received, and opens", async () 
   await act(async () => find("open-location-rudds").click()); expect(onOpenLocation).toHaveBeenCalledWith("rudds");
 });
 
+test("each store opens yesterday's report where the build has it", async () => {
+  await render(); expect(find("open-report-rudds")).toBeNull();
+  const onOpenReport = jest.fn(); await render({ onOpenReport }); await act(async () => find("open-report-rudds").click()); expect(onOpenReport).toHaveBeenCalledWith("rudds"); expect(find("open-report-rudds").getAttribute("aria-label")).toBe("Rudd's daily report");
+});
+
 test("an uncounted part shows on its own store only", async () => {
   api.nightCountStatus.mockImplementation(rid => Promise.resolve({ store_id: pg(rid), flows: [flow("bulk", rid === "rudds" ? { status: "missing", count: null } : {}), flow("daily")] }));
   await render();
