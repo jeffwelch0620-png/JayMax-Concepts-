@@ -68,9 +68,10 @@ class DoughPlanTests(unittest.TestCase):
             sale(three, 'item', 'Invented Supreme', 2, 36), sale(three, 'modifier', '16"', 2, 36), sale(three, 'item', '28" Mega Pie', 1)], one)
         self.assertEqual(r['days'][one], {'small': 0, 'large': 2}, 'both are counted')
         self.assertEqual(r['both_ways'], [{'day': one, 'pizzas': 1}], 'and the day is named, with the most that could be counted twice')
-        # Every size matched by a pizza that needed one: the day's balls add up, so nothing is named.
-        r = dough.count_balls('rudds', [sale(one, 'item', '16" Cheese Pizza', 1), sale(one, 'item', 'Supreme', 3, 54), sale(one, 'modifier', '16"', 3, 54)], one)
-        self.assertEqual((r['days'][one]['large'], r['both_ways'], r['extra_size'], r['no_size']), (4, [], [], []))
+        # One large by name, one with no size, one size picked. The numbers match, yet the size may have been picked on the
+        # first and the second may have been a small, so the day is still in doubt.
+        r = dough.count_balls('rudds', [sale(one, 'item', '16" Cheese Pizza', 1), sale(one, 'item', 'Supreme', 1, 18), sale(one, 'modifier', '16"', 1, 18)], one)
+        self.assertEqual((r['days'][one], r['extra_size'], r['no_size'], r['both_ways']), ({'small': 0, 'large': 2}, [], [], [{'day': one, 'pizzas': 1}]))
 
     def test_a_days_picked_sizes_are_checked_against_the_pizzas_that_needed_one(self):
         sale = lambda day, kind, name, quantity, amount=0: {'business_date': day, 'kind': kind, 'guid': name, 'name': name, 'quantity': D(quantity), 'amount': D(amount)}

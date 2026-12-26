@@ -139,7 +139,7 @@ test("a page first opened while Toast can't be read still takes a count and sett
 });
 test("quiet days left out of the averages and pizzas that may be counted twice are named", async () => {
   api.dough.mockResolvedValue(answer({ sales: { ...answer().sales, quiet: ["2026-04-30"], both_ways: [{ day: "2026-05-08", pizzas: 2 }], extra_size: [{ day: "2026-05-09", pizzas: 3 }] }, week: answer().week.map((w, i) => ({ ...w, uncertain: i === 3 })) })); await show();
-  expect(p.text()).toContain("Few or no orders came in on Thu, Apr 30, so those days are left out of the averages."); expect(p.text()).toContain("with a size picked on Fri, May 8 (2). If any of those were one pizza, it's counted twice.");
+  expect(p.text()).toContain("Few or no orders came in on Thu, Apr 30, so those days are left out of the averages."); expect(p.text()).toContain("with a size picked on Fri, May 8 (2). If any of those were one pizza, it's counted twice or another's size is wrong");
   expect(p.text()).toContain("More sizes picked than pizzas known to need one on Sat, May 9 (3 more), so those days may be too high and are uncertain."); expect(p.all("week-2026-05-16")[0].textContent).toContain("Uncertain"); expect(p.all("week-2026-05-15")[0].textContent).not.toContain("Uncertain");
   expect(p.all("mix-math")[0].textContent).toContain("Friday is sized here with the 10% buffer, because dough can still be added the day before. Thursday gets the full 40%.");
 });

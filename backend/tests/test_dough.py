@@ -147,6 +147,9 @@ class DoughModelTests(unittest.IsolatedAsyncioTestCase):
         found = lambda back: [{'day': TODAY - timedelta(days=back), 'pizzas': 3}]
         self.assertEqual(marks(7), (found(7), [True] + [False] * 6), 'with no buffer set only its own weekday rests on it')
         self.assertEqual(marks(7, **SETTINGS), (found(7), [True] * 6 + [False]), 'the buffer is part of an average day, so every open day does')
+        both = [{'kind': 'item', 'business_date': TODAY - timedelta(days=7), 'guid': SUPREME, 'name': 'Supreme', 'quantity': D(3), 'amount': D(54)}, extra(TODAY - timedelta(days=7))]
+        mixed = dough.work_out('rudds', TODAY, {'days': rows, 'latest': None, 'rows': [*sold, *both]}, dough.SettingsIn().model_dump(), None)
+        self.assertEqual((mixed['sales']['extra_size'], [b['pizzas'] for b in mixed['sales']['both_ways']], mixed['week'][0]['uncertain']), ([], [3], True), 'and a day sold both ways, though its numbers match')
         rows[6]['status'] = 'needs review'
         checked = dough.work_out('rudds', TODAY, {'days': rows, 'latest': None, 'rows': sold}, dough.SettingsIn().model_dump(), None)
         self.assertEqual((checked['sales']['review'], [w['uncertain'] for w in checked['week']]), ([TODAY - timedelta(days=7)], [True] + [False] * 6), 'so does a day Toast marked for a check')
