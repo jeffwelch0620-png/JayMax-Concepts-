@@ -29,7 +29,7 @@ function Editor({ rid, item, products, purchased, onSaved, onClose }) {
   // The server marks a button with only such items as using no prep. Shown as nobody's choice, so taking the items off leaves it missing.
   const [noPrep, setNoPrep] = useState(item.no_prep && !item.items?.length);
   // Said about these lines. Changing what is on it takes the mark off, to be said again; changing an amount keeps it.
-  const [everything, setEverything] = useState(!!item.everything), other = set => v => { set(v); setEverything(false); };
+  const [everything, setEverything] = useState(!!item.everything && !item.next_change), other = set => v => { set(v); setEverything(false); };
   const changeLines = other(setLines), changeStraight = other(setStraight), changeNoPrep = other(setNoPrep);
   const [fromStart, setFromStart] = useState(true);
   const [from, setFrom] = useState("");
@@ -43,7 +43,7 @@ function Editor({ rid, item, products, purchased, onSaved, onClose }) {
     effective_from: fromStart ? null : from || null, lines: noPrep ? [] : lines.filter(l => l.product_id).map(l => ({ product_id: l.product_id, base_quantity: l.base_quantity.trim() })),
     ...(purchased ? { items: straight.filter(l => l.item_code).map(l => ({ item_code: l.item_code, base_quantity: inBase(l) })) } : {}) };
   // Said about what is being saved. A server that can't keep it yet (no purchased list) is never sent it.
-  const some = body.lines.length + (body.items?.length || 0) > 0; if (purchased) body.everything = everything && some;
+  const some = body.lines.length + (body.items?.length || 0) > 0; if (purchased) { body.everything = everything && some; if (item.last_changed_at) body.seen = item.last_changed_at; }
   const signature = JSON.stringify(body);
   useEffect(() => { api.menuPortionHistory(rid, item.kind, item.guid).then(h => setHistory(h.changes || [])).catch(() => setHistory([])); }, [rid, item.kind, item.guid]);
   const save = () => {
@@ -69,6 +69,7 @@ function Editor({ rid, item, products, purchased, onSaved, onClose }) {
         <input type="checkbox" checked={noPrep} onChange={e => changeNoPrep(e.target.checked)} data-testid="portion-no-prep" />
         Uses no tracked prep (drinks, bought-in items)
       </label>
+      {item.next_change && <p className="text-sm text-jm-warn mb-3" data-testid="portion-next">Something else is already set to be on it from {item.next_change}. These lines are today's, and saving them from the start replaces that too.</p>}
       {!noPrep && <>
         {lines.map((l, i) => (
           <div key={i} className="flex flex-wrap items-end gap-2 mb-2">
