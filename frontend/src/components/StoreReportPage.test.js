@@ -138,6 +138,29 @@ test("an older run says its needs come from today's pars", async () => {
   api.bulkSupply.mockResolvedValue({ ...supply([]), store_id: "rudds" }); api.prepProgress.mockImplementation(async (rid, day, track) => progress(rid, day, track, none(), track === "bulk" ? { run_day: true, copy: null, made_for: [], own: { message: null, lines: [{ product_id: "m", name: "Sample mac sauce", state: "made", need: amount(16), made: amount(16), exceptions: [], comments: [] }] } } : null));
   await show({ rid: "rudds" }); expect(p.text()).not.toContain("today's pars"); await p.press("Day before"); expect(p.text()).toContain("Needs are worked out from today's pars and recipes");
 });
+test("what a cook reported is said even when the item itself can't be worked out", async () => {
+  api.bulkSupply.mockResolvedValue({ ...supply([]), store_id: "rudds" }); api.nightCountStatus.mockImplementation(async (rid, on) => night([missing("bulk")], rid, on));
+  const own = { message: "No Bulk count from the night before this run. Count Bulk items first.", lines: [{ product_id: "Sample ranch", name: "Sample ranch", state: "review_required", need: null, made: amount(0), exceptions: [{ code: "review_required", text: "x" }], comments: [] }] };
+  api.prepProgress.mockImplementation(async (rid, day, track) => progress(rid, day, track, track === "bulk" ? list([item("Sample ranch", 16, 0, "in_progress", { exceptions: [{ code: "waiting_acceptance", text: "x" }, { code: "shortage_reported", text: "x" }], comments: [{ source: "Shortage reported (equipment)", text: "Kettle was down" }] })]) : none(), track === "bulk" ? { run_day: true, copy: null, made_for: [], own } : null)); await show({ rid: "rudds" });
+  expect(at("report-empty")).toBe(""); expect(flags()).toEqual(expect.arrayContaining(["Accept or send back what was made: Sample ranchA cook's report is waiting in Approvals.", "A cook reported Sample ranch shortKettle was down."]));
+});
+test("what was made on an item the list needed none of still shows", async () => {
+  days.daily = list([item("Sample slaw", 0, 0, "open", { not_linked: amount(24), exceptions: [{ code: "not_linked", text: "x" }] })]); await show(); expect(rowOf("Sample slaw")).toContain("Needed: None"); expect(flags()).toEqual(["Sample slaw isn't tied to the prep listNone needed, none tied to the list, 6 pan more recorded."]);
+});
+test("a batch by the name of another store's Bulk item is shown and asked about, never dropped", async () => {
+  api.bulkSupply.mockResolvedValue({ ...supply([]), store_id: "rudds" }); const made_for = [{ store_id: "berts", lines: [{ product_id: "b1", name: "Sample ranch" }, { product_id: "b2", name: "Sample onion" }] }];
+  api.prepProgress.mockImplementation(async (rid, day, track) => progress(rid, day, track, track === "bulk" ? list([item("Sample onion", 16, 0, "open")]) : none(), track === "bulk" ? { run_day: true, copy: null, made_for, own: { message: null, lines: [] } } : null, track === "bulk" ? [{ product_id: "r", name: "Sample ranch", made: amount(16, 16, "bucket"), comments: [] }] : [])); await show({ rid: "rudds" });
+  expect(at("report-prep-bulk")).toContain("Sample ranch: 1 bucket. Another store's Bulk has an item by this name. Check whose this is."); expect(p.text()).not.toContain("Sample onion");
+});
+test("whether Bulk was due isn't guessed when the run couldn't be read, was cancelled, or isn't over", async () => {
+  days.daily = none(); api.bulkSupply.mockResolvedValue(supply([])); api.prepProgress.mockImplementation(async (rid, day, track) => { if (track === "bulk") throw new Error("Offline"); return progress(rid, day, track, days[track]); }); await show(); expect(at("report-bulk")).toContain("Couldn't tell whether any was asked for"); expect(tiles()[2]).toBe("Bulk receivedNot read");
+  const unasked = copy({ exceptions: [{ code: "not_requested", text: "x" }] }); api.prepProgress.mockImplementation(async (rid, day, track) => progress(rid, day, track, none(), track === "bulk" ? unasked : null)); api.bulkSupply.mockResolvedValue(supply([request("cancelled", [line(1, "Sample sauce", 2)])])); await p.press("Refresh"); expect(at("report-bulk")).toContain("The request for this run was cancelled, and no other was sent.");
+  api.bulkSupply.mockResolvedValue(supply([])); await p.press("Day after"); expect(at("report-bulk")).toContain("The Bulk count hasn't been sent to Rudd's for this run yet."); expect(flags()).toEqual([]);
+});
+test("extra Bulk that went missing is said, and so is a task finished today with none made", async () => {
+  days.daily = none(); api.bulkSupply.mockResolvedValue(supply([request("accepted", [line(1, "Sample sauce", 2, 3, 2)])])); await show(); expect(flags()).toEqual(["Less came than was sentSample sauce: 1 bucket didn't come."]);
+  api.bulkSupply.mockResolvedValue(supply([])); days.daily = list([item("Sample slaw", 24, 0, "finished_short")]); await p.press("Day after"); expect(flags()).toEqual(["Sample slaw: no production saved6 pan needed."]);
+});
 test("today is still going, so what isn't in yet isn't missed", async () => {
   await show(); expect(p.button("Day after").disabled).toBe(false); days.daily = list([item("Sample slaw", 24, 8, "in_progress"), item("Sample lettuce", 20, 0, "open")]); api.nightCountStatus.mockResolvedValue(night([missing("bulk"), missing("daily")], "berts", TODAY)); api.bulkSupply.mockResolvedValue(supply([])); await p.press("Day after");
   expect(at("report-day")).toBe("Wednesday, Nov 11, so far"); expect(p.button("Day after").disabled).toBe(true); expect(tiles()[0]).toBe("Closing countNot in yet"); expect(rowOf("Sample slaw")).toContain("Not finished"); expect(rowOf("Sample lettuce")).toContain("Not started"); expect(flags()).toEqual([]);

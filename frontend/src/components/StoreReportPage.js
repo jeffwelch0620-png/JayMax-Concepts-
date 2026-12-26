@@ -80,6 +80,8 @@ export function StoreReportPage({ rid, onOpen, pages = [] }) {
   const ready = !waiting.length, empty = ready && !failed.length && over && nothingDone(facts), flags = openFlags({ ...facts, over, recent: day >= last, quiet: empty });
   const counts = countRows(facts.night, over), saved = counts.filter(r => r.saved).length, missing = missedItems(counts), all = parts.filter(p => p.part), wanted = all.reduce((t, p) => t + p.part.wanted, 0), met = all.reduce((t, p) => t + p.part.met, 0), loose = all.reduce((t, p) => t + p.part.loose.length, 0);
   const moves = facts.supply ? bulkMoves(facts.supply, store, day) : [], open = moves.filter(m => m.status !== "accepted").length, bad = (...keys) => keys.some(k => k in s.parts && s.problem(k)), busy = (...keys) => keys.some(k => k in s.parts && !now[k]);
+  // With no delivery on record, only the run itself says whether one was due.
+  const bulkKeys = ["supply", ...(maker && !moves.length ? ["prep:bulk"] : [])];
   const prepKeys = parts.map(p => `prep:${p.track}`), link = (id, label) => pages.includes(id) && <button type="button" className={`${alt} mt-4`} onClick={() => onOpen(id)}>{label}</button>;
   const pick = d => d && d <= today && setDay(d);
   return <div className="space-y-4" data-testid="store-report">
@@ -91,7 +93,7 @@ export function StoreReportPage({ rid, onOpen, pages = [] }) {
     <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
       <Tile label="Closing count" value={busy("night") ? "Loading…" : bad("night") ? "Not read" : !counts.length ? "None planned" : !saved ? over ? "Not counted" : "Not in yet" : saved < counts.length ? `${saved} of ${counts.length} parts` : missing ? `${n(missing, "item")} missed` : "All counted"} good={busy("night") || (!over && !saved && !bad("night")) || (!bad("night") && !counts.length) ? undefined : !bad("night") && saved === counts.length && !missing} />
       <Tile label="Prep made" value={busy(...prepKeys) ? "Loading…" : bad(...prepKeys) ? "Not all read" : wanted ? `${met} of ${wanted}` : loose ? n(loose, "item") : "None on record"} good={busy(...prepKeys) || (!wanted && !bad(...prepKeys)) || (!over && met < wanted) ? undefined : !bad(...prepKeys) && met === wanted} />
-      {s.parts.supply && <Tile label={kitchen ? "Bulk sent out" : "Bulk received"} value={busy("supply") ? "Loading…" : bad("supply") ? "Not read" : !moves.length ? "None this day" : open ? kitchen && moves.every(m => m.sentAt) ? moves.some(m => m.moved) ? "Sent" : "None sent" : `${n(open, "delivery", "deliveries")} open` : "Checked in"} good={busy("supply") || (!moves.length && !bad("supply")) ? undefined : !bad("supply") && (!open || (kitchen && moves.every(m => m.sentAt) && moves.some(m => m.moved)))} />}
+      {s.parts.supply && <Tile label={kitchen ? "Bulk sent out" : "Bulk received"} value={busy(...bulkKeys) ? "Loading…" : bad(...bulkKeys) ? "Not read" : !moves.length ? "None this day" : open ? kitchen && moves.every(m => m.sentAt) ? moves.some(m => m.moved) ? "Sent" : "None sent" : `${n(open, "delivery", "deliveries")} open` : "Checked in"} good={busy(...bulkKeys) || (!moves.length && !bad(...bulkKeys)) ? undefined : !bad(...bulkKeys) && (!open || (kitchen && moves.every(m => m.sentAt) && moves.some(m => m.moved)))} />}
       <Tile label="Worth a look" value={!ready ? "Checking…" : failed.length ? `${flags.length}, not all read` : flags.length ? n(flags.length, "thing") : empty ? "See above" : "Nothing"} good={!ready ? undefined : !flags.length && !failed.length && !empty} /></div>
     <section className={pad} aria-label="Worth a look" data-testid="report-flags"><h2 className={h2}>Worth a look</h2>
       {flags.map(f => <div key={f.id} className={row} data-testid="report-flag"><b className="block text-lg text-jm-ink-strong">{f.title}</b><span className="text-base">{f.detail}</span></div>)}
@@ -99,7 +101,7 @@ export function StoreReportPage({ rid, onOpen, pages = [] }) {
       {link("managerOverview", "Open the store dashboard")}</section>
     <Count s={s} day={day} over={over} link={link} />
     {!!parts.length && <Prep parts={parts} s={s} over={over} older={day < last} />}
-    {s.parts.supply && <Bulk s={s} day={day} today={today} kitchen={kitchen} why={noRequest(progress)} link={link} />}
+    {s.parts.supply && <Bulk s={s} day={day} today={today} kitchen={kitchen} why={!maker ? null : s.problem("prep:bulk") ? "Couldn't tell whether any was asked for, because Bulk prep couldn't be read." : !now["prep:bulk"] ? "Loading…" : noRequest(facts, over)} link={link} />}
     {(pages.includes("foodCost") || pages.includes("analytics")) && <section className={pad} aria-label="Other reports"><h2 className={h2}>Other reports</h2><p className={soft}>Food cost and sales have their own pages.</p><div className="flex flex-wrap gap-2">{link("foodCost", "Weekly food cost")}{link("analytics", "Sales and prep")}</div></section>}
   </div>;
 }
