@@ -479,7 +479,8 @@ def main():
                ['backend/tests/test_'+name.replace('::','.py::',1) for name in OFFLINE_CLASSES]
                if args.profile == 'offline' else
                ['backend/tests/test_' + file + '.py::' + cls + '::' + method for file,cls,method in DATABASE_CASES]
-               + ['backend/tests/test_item_changes.py'])
+               + ['backend/tests/test_item_changes.py',
+                  'backend/tests/test_runtime_manager_workflows.py'])
     if args.list:
         print('\n'.join(targets)); return
     report = args.report.resolve()
