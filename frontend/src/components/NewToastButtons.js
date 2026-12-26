@@ -18,10 +18,10 @@ export function useNewButtons(rid, round, on = true) {
     }).catch(() => live && setView({ key, error: true }));
     return () => { live = false; };
   }, [rid, key, on]);
-  // The Toast link being down is a failed read. Not set up yet, or a store that has only just begun, is nothing to act on.
+  // The Toast link being down is a failed read. Not set up yet is nothing to act on. Everything else that can't be told is said.
   const { data, error } = view.key === key ? view : {};
   const unread = data?.days_not_read?.length || 0;
-  return { waiting: !data && !error, failed: !!error || data?.reason === "link", cant: cantTell(data, unread), tooSoon: data?.reason === "too_soon", unread, older: data?.earlier_days_not_read || 0, buttons: data?.available ? data.buttons : null };
+  return { waiting: !data && !error, failed: !!error || data?.reason === "link", cant: cantTell(data, unread), unread, older: data?.earlier_days_not_read || 0, buttons: data?.available ? data.buttons : null };
 }
 
 const times = v => Number(v).toLocaleString(undefined, { maximumFractionDigits: 0 });
@@ -31,14 +31,15 @@ function cantTell(data, unread) {
   if (data?.available !== false || !["behind", "history", "too_soon"].includes(data.reason)) return "";
   return unread ? `Toast sales for ${unread} of the last 30 days haven't come in complete, so new buttons can't be checked.`
     : data.reason === "behind" ? "No Toast sales came in for the last 30 days, so there are no buttons to check."
-      : data.reason === "history" ? "Too much of the Toast sales history is missing to tell which buttons are new." : "";
+      : data.reason === "history" ? "Too much of the Toast sales history is missing to tell which buttons are new."
+        : "There isn't enough earlier sales history here yet to tell which buttons are new.";
 }
 export const howMany = n => `${n} new Toast ${n === 1 ? "button has" : "buttons have"} no recipe`;
 
 // The store card on the Ownership dashboard: one line, only when there is something to say.
 export function useNewButtonsText(rid, round) {
   const { failed, cant, unread, buttons } = useNewButtons(rid, round, !!api.analyticsEnabled);
-  return failed ? "Couldn't read" : cant ? "Can't check, sales missing" : buttons?.length ? `${buttons.length} with no recipe${unread ? ", maybe more" : ""}` : unread ? `Can't be sure, ${unread} ${unread === 1 ? "day" : "days"} of sales missing` : null;
+  return failed ? "Couldn't read" : cant ? "Can't check, sales history missing" : buttons?.length ? `${buttons.length} with no recipe${unread ? ", maybe more" : ""}` : unread ? `Can't be sure, ${unread} ${unread === 1 ? "day" : "days"} of sales missing` : null;
 }
 
 // The store's own dashboard: which ones, most sold first.

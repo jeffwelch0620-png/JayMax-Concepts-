@@ -18,10 +18,10 @@ test("a General Manager sees which buttons, most sold first, and nothing when th
   expect(box.textContent).toContain("10 new Toast buttons have no recipe."); expect(box.textContent).toContain("Invented 1 (add-on)19 sold"); expect(box.textContent).toContain("and 2 more");
   await render(GM, 1); expect(box.textContent).toBe("");
 });
-test("a failed check says so, too little history stays quiet, and other logins never ask", async () => {
+test("a failed check and too little history are said, and other logins never ask", async () => {
   api.newToastButtons.mockResolvedValueOnce({ store_id: "berts", available: false, reason: "link" }).mockResolvedValueOnce({ store_id: "berts", available: false, reason: "too_soon" });
   await render(GM); expect(box.textContent).toContain("Couldn't check for new Toast buttons");
-  await render(GM, 1); expect(box.textContent).toBe("");
+  await render(GM, 1); expect(box.textContent).toContain("There isn't enough earlier sales history here yet");
   api.newToastButtons.mockClear(); await render(KM, 2); expect(box.textContent).toBe(""); expect(api.newToastButtons).not.toHaveBeenCalled();
 });
 test("sales days that never came in are said, with or without buttons found, and never read as none", async () => {

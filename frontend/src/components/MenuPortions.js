@@ -173,7 +173,7 @@ export function MenuPortions({ rid, onChanged }) {
       {!!isNew.size && <div className="flex flex-wrap items-center gap-3 mb-3 text-sm text-jm-warn font-semibold" data-testid="portion-new">
         {howMany(isNew.size)}. They started selling in the last 30 days and show no sale in the 70 days before.{fresh.older > 0 && ` Sales for ${fresh.older} of those 70 days aren't in, so one could be older.`}
         {filter !== "new" && <button className={btnGhost} onClick={() => setFilter("new")} data-testid="portion-show-new">Show them</button>}</div>}
-      {(fresh.failed || fresh.tooSoon || fresh.cant || fresh.unread > 0) && <p className="text-xs text-jm-warn mb-3">{fresh.cant ? fresh.cant : fresh.unread > 0 ? unreadText(fresh.unread) : fresh.failed ? "Couldn't check which buttons are new. Reload the page to try again." : "There isn't enough earlier sales history here yet to tell which buttons are new."}</p>}
+      {(fresh.failed || fresh.cant || fresh.unread > 0) && <p className="text-xs text-jm-warn mb-3">{fresh.cant ? fresh.cant : fresh.unread > 0 ? unreadText(fresh.unread) : "Couldn't check which buttons are new. Reload the page to try again."}</p>}
       <div className="flex flex-wrap gap-3 mb-3 items-end">
         <Field label="Show">
           <select className={inpCls} value={filter} onChange={e => setFilter(e.target.value)} data-testid="portion-filter">
