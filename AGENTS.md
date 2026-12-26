@@ -11,9 +11,12 @@ How the Inventory app gets built when more than one AI is working on it. Read th
 | Claude | Builds and fixes. Keeps the board current. Runs the combined check on a tranche. |
 | Codex | Reviews and tests every change. Builds package updates and small standalone fixes. |
 | Grok | Gives a second review on anything that touches costs, logins or the database. |
+| Sous (Jeff's Grok bot for food) | Owns the dough quality standards and schedule: mix, rest, use and toss times, yield and trays. Writes no app code. |
 | Jeff | Says yes to each tranche. Settles anything that needs a list, a file, a weight or a decision. |
 
 Nobody is the only reviewer of their own work. Claude reviews what Codex builds.
+
+Sous's values stay provisional until Jeff approves them. Sous keeps the numbers in its Notion page and posts only status here. The app holds them as settings, so an approved value goes in without a code change and the build never waits on one.
 
 ## The path for every change
 
