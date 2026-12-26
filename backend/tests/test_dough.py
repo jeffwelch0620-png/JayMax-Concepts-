@@ -147,6 +147,10 @@ class DoughModelTests(unittest.IsolatedAsyncioTestCase):
         found = lambda back: [{'day': TODAY - timedelta(days=back), 'pizzas': 3}]
         self.assertEqual(marks(7), (found(7), [True] + [False] * 6), 'with no buffer set only its own weekday rests on it')
         self.assertEqual(marks(7, **SETTINGS), (found(7), [True] * 6 + [False]), 'the buffer is part of an average day, so every open day does')
+        rows[6]['status'] = 'needs review'
+        checked = dough.work_out('rudds', TODAY, {'days': rows, 'latest': None, 'rows': sold}, dough.SettingsIn().model_dump(), None)
+        self.assertEqual((checked['sales']['review'], [w['uncertain'] for w in checked['week']]), ([TODAY - timedelta(days=7)], [True] + [False] * 6), 'so does a day Toast marked for a check')
+        rows[6]['status'] = 'complete'
         self.assertEqual(marks(35, **SETTINGS)[1], [True] * 6 + [False], 'an older one sets the busiest day that every par here is held to')
 
     def test_a_special_opening_counts_and_a_confirmed_closure_does_not(self):
@@ -177,6 +181,12 @@ class DoughModelTests(unittest.IsolatedAsyncioTestCase):
         r = look({'date': str(shut), 'closed': False})
         self.assertEqual((r['sales']['quiet'], r['week'][1]['sizes']['large']['expected']), ([slow, shut], 10))
         next(d for d in rows if d['business_date'] == shut)['status'] = 'complete'
+        # A blank order count is missing, not zero, however the date is listed.
+        blank = next(d for d in rows if d['business_date'] == shut); blank['orders'] = None
+        for listed in ((), ({'date': str(shut), 'closed': False},)):
+            r = look(*listed)
+            self.assertEqual((r['sales']['quiet'], r['sales']['not_in'], r['week'][1]['sizes']['large']['expected']), ([slow], [shut], 10), listed)
+        blank['orders'] = 0
         # A day with its own numbers typed ahead of time that then had no orders at all is never a day that sold nothing.
         r = look({'date': str(shut), 'closed': False, 'large': 40})
         self.assertEqual((r['sales']['quiet'], r['week'][1]['sizes']['large']['expected']), ([slow, shut], 10))

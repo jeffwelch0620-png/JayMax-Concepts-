@@ -116,9 +116,9 @@ def count_balls(store, rows, first):
             row = left_out.setdefault(label, {'name': label, 'why': why, 'sold': Fraction(0)}); row['sold'] += quantity
     order = lambda rows: sorted(rows.values(), key=lambda r: (-r['sold'], r['name']))
     # A day's picked sizes should equal the pizzas that needed one. Either way round, that day's total is uncertain.
-    # Toast gives a day's picked sizes without the item they were on, so a day that sold pizzas both ways can't be proved
-    # not to count one twice. pizzas: the most there could be.
-    both = [{'day': d, 'pizzas': min(n, sized[d])} for d, n in sorted(named.items()) if n > 0 and sized.get(d, 0) > 0]
+    # On such a day a size may have been picked on a pizza already sized by its name. Toast gives the picks without the item
+    # they were on, so pizzas is the most there could be. When the two are equal the day's balls add up, whichever it was.
+    both = [{'day': d, 'pizzas': min(n, sized[d])} for d, n in sorted(named.items()) if n > 0 and sized.get(d, 0) > 0 and sized[d] != unsized.get(d, 0)]
     return {'days': by_day, 'counted': order(counted), 'left_out': order(left_out), 'both_ways': both,
             'extra_size': [{'day': d, 'pizzas': n - unsized.get(d, 0)} for d, n in sorted(sized.items()) if n > unsized.get(d, 0)],
             'no_size': sorted(d for d, n in unsized.items() if n > sized.get(d, 0))}

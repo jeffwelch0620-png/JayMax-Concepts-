@@ -76,8 +76,10 @@ otherwise from its own tables. Nothing new is needed for either. To switch it of
 - Each day's picked sizes are checked against the pizzas that needed one (`PICKED` and `NO_SIZE` in
   `backend/dough_plan.py`). When they don't match, the page names the day and marks every number that rests on it
   *Uncertain*. A new pizza without "pizza" in its name shows up this way until it is added to `PICKED`.
-- Toast gives a day's picked sizes without the item each was picked on. On a day that sold pizzas both with a size in the
-  name and with a size picked, the page names the day and the most that could be counted twice.
+- Toast gives a day's picked sizes without the item each was picked on. When a day's sizes don't match and it also sold
+  pizzas with a size in the name, the page says how many could be counted twice.
+- Every day the page names for a doubtful count, or that Toast marked for a check, marks the numbers that rest on it
+  *Uncertain*. A day with a blank order count is left out and named, never read as a day with no orders.
 - A date under *Days that are different* goes by what it says there before its weekday: a special opening on a closed
   weekday counts toward the averages and the busiest day, and a day listed as closed doesn't.
 - Days with a doubtful count are named for as long as any number can still come from them, up to 8 weeks or more back.

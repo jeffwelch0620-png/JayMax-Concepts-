@@ -150,7 +150,8 @@ def work_out(store, day, found, values, lots):
     end = day - timedelta(days=1)
     balls = dough_plan.count_balls(store, found['rows'], day - LOOK_BACK)
     zero = dict.fromkeys(dough_plan.SIZES, 0)
-    orders = {d['business_date']: d['orders'] or 0 for d in found['days']}
+    # A day whose order count is blank isn't a day with no orders: it is one that isn't all in.
+    orders = {d['business_date']: d['orders'] for d in found['days'] if d['orders'] is not None}
     listed = {d['date']: d for d in values['days']}
     closed = {d: x['closed'] for d, x in listed.items()}
     complete = {d['business_date'] for d in found['days'] if d['status'] == 'complete'}
@@ -161,13 +162,14 @@ def work_out(store, day, found, values, lots):
     # Listed with numbers it was a plan made before the day, which says nothing of whether the store opened.
     empty = {d for d, n in orders.items() if n == 0 and closed.get(d) is False and d in complete and listed[d]['small'] is None and listed[d]['large'] is None}
     # A day with orders but not one item in yet isn't a day that sold no dough.
-    have = items | (set(orders) - opened)
+    have = (items & set(orders)) | (set(orders) - opened)
     opened |= empty
     history = {d: balls['days'].get(d, zero) for d in opened & (items | empty)}
     s = dough_plan.Store(history, values)
     needs = {'par': dough_plan.missing(values, dough_plan.FOR_PAR), 'plan': dough_plan.missing(values, dough_plan.FOR_PLAN),
              'batches': dough_plan.missing(values, dough_plan.FOR_BATCHES), 'trays': dough_plan.missing(values, dough_plan.FOR_TRAYS)}
-    doubtful = set(balls['no_size']) | {x['day'] for x in balls['extra_size']}
+    review = {d['business_date'] for d in found['days'] if d['status'] != 'complete'}
+    doubtful = set(balls['no_size']) | {x['day'] for x in (*balls['extra_size'], *balls['both_ways'])} | review
     week = []
     for n in range(dough_plan.WEEK_AHEAD):
         d = day + timedelta(days=n); row = {'day': d, 'open': s.is_open(d), 'sizes': {}}
@@ -183,7 +185,7 @@ def work_out(store, day, found, values, lots):
         'lot_days': count_days(s, day, values, lots),
         'counted': balls['counted'], 'left_out': balls['left_out'],
         'sales': {'from': min(history, default=None), 'through': max(history, default=None), 'latest': found['latest'], 'open_days': len(history),
-                  'not_in': sorted(d for d in recent if d not in have), 'review': sorted(d['business_date'] for d in found['days'] if d['status'] != 'complete' and d['business_date'] in used),
+                  'not_in': sorted(d for d in recent if d not in have), 'review': sorted(review & used),
                   'quiet': sorted(d for d in set(orders) - opened if d >= day - PAR_BACK and s.is_open(d)),
                   'no_size': [d for d in balls['no_size'] if d in used], 'extra_size': [x for x in balls['extra_size'] if x['day'] in used], 'both_ways': [b for b in balls['both_ways'] if b['day'] in used]}})
 

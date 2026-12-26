@@ -183,12 +183,12 @@ export function DoughPage({ rid, drafts }) {
       <p role="status" className={`${card} p-5 text-lg text-jm-ink`}>{error ? "" : "Toast sales aren't set up for this store yet. "}No dough numbers can be worked out without sales. You can still count the dough and change the settings.</p>
       <Count key={`${rid}:${data.day}`} d={data} rid={rid} drafts={drafts} onSaved={again} />
       <Settings key={rid} d={data} rid={rid} drafts={drafts} onSaved={again} open={open} setOpen={setOpen} /></> : <>
-      {!!s.not_in.length && <p className={warn}>No Toast sales are in for {and(s.not_in.map(short))}. The averages use the days that are in.</p>}
+      {!!s.not_in.length && <p className={warn}>Toast sales aren't all in for {and(s.not_in.map(short))}. The averages use the days that are in.</p>}
       {!!s.no_size.length && <p className={warn}>More pizzas sold than sizes picked on {and(s.no_size.map(short))}, so some balls are missed and those days are uncertain. The Toast menu may have changed.</p>}
       {!!s.extra_size.length && <p className={warn}>More sizes picked than pizzas known to need one on {and(s.extra_size.map(x => `${short(x.day)} (${x.pizzas} more)`))}, so those days may be too high and are uncertain. There may be a new pizza on the menu, or one counted twice.</p>}
       {!!s.both_ways.length && <p className={warn}>Pizzas sold both with a size in the name and with a size picked on {and(s.both_ways.map(x => `${short(x.day)} (${x.pizzas})`))}. If any of those were one pizza, it's counted twice.</p>}
       {!!s.quiet.length && <p className={warn}>Few or no orders came in on {and(s.quiet.map(short))}, so those days are left out of the averages. If the store was closed, add the day as closed under Days that are different. If it was open and just slow, add it there without Closed and with no numbers, and what it sold counts.</p>}
-      {!!s.review.length && <p className={soft}>Toast marked {and(s.review.map(short))} for a check. {s.review.length === 1 ? "Its" : "Their"} sales still count.</p>}
+      {!!s.review.length && <p className={soft}>Toast marked {and(s.review.map(short))} for a check. {s.review.length === 1 ? "Its" : "Their"} sales still count, and numbers that rest on {s.review.length === 1 ? "it" : "them"} are marked uncertain.</p>}
       <MixToday d={d} onSettings={() => { setOpen(true); settings.current?.scrollIntoView?.({ behavior: "smooth" }); }} />
       <Count key={`${rid}:${d.day}`} d={d} rid={rid} drafts={drafts} onSaved={again} />
       <WeekAhead d={d} />
