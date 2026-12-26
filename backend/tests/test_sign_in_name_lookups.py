@@ -17,8 +17,11 @@ class Clock:
 
 
 class Pool:
+    opened = 0   # database connections handed out
     @asynccontextmanager
-    async def acquire(self): yield object()
+    async def acquire(self):
+        Pool.opened += 1
+        yield object()
 
 
 @pytest.fixture
@@ -28,6 +31,7 @@ def screen(monkeypatch, tmp_path):
     # The real rule for what counts as a lookup: two letters or more once the text is folded.
     async def names(conn, store, q): return [{'id': 'm-a', 'name': 'Invented cook A'}] if len(staff_login.typed(q)) >= 2 else []
     monkeypatch.setattr(staff_login, 'names', names)
+    monkeypatch.setattr(Pool, 'opened', 0)
     app = FastAPI()
     app.include_router(staff_login.create_router(lambda: Pool(), lambda store: None, None, None, None))
     client = TestClient(app)
@@ -56,10 +60,20 @@ def test_the_budget_covers_a_closing_crew_signing_in_together(screen):
     assert {lookup(screen, q='invent'[:n]).status_code for _ in range(8) for n in range(2, 7)} == {200}
 
 
-def test_a_first_letter_spends_nothing(screen):
-    for _ in range(staff_login.NAME_LOOKUPS_PER_MINUTE + 5):
-        assert lookup(screen, q=' i ').json() == {'names': []}
+def test_a_first_letter_spends_nothing_and_opens_no_database_connection(screen):
+    for q in [' i ', '', '   ', 'i'] * (staff_login.NAME_LOOKUPS_PER_MINUTE // 4 + 2):
+        assert lookup(screen, q=q).json() == {'names': []}
+    assert Pool.opened == 0
     assert lookup(screen).status_code == 200
+    assert Pool.opened == 1
+
+
+def test_a_refused_lookup_opens_no_database_connection(screen):
+    for _ in range(staff_login.NAME_LOOKUPS_PER_MINUTE):
+        lookup(screen)
+    opened = Pool.opened
+    assert lookup(screen).status_code == 429
+    assert Pool.opened == opened
 
 
 def test_one_character_that_folds_to_two_letters_is_a_lookup_and_spends(screen):

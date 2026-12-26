@@ -347,8 +347,8 @@ def create_router(pool_factory, store_check, manager_authorize, mint, staff_user
     async def find_names(store: str, q: str = ''):
         store_check(store)
         q = q[:60]
-        if len(typed(q)) >= 2:   # a first letter lists nobody, so it spends nothing
-            await asyncio.to_thread(name_limiter.reserve, staff_pin_security.store_key(store))
+        if len(typed(q)) < 2: return {'names': []}   # a first letter lists nobody: no lookup spent, no database connection
+        await asyncio.to_thread(name_limiter.reserve, staff_pin_security.store_key(store))
         async with pool_factory().acquire() as conn:
             return {'names': await names(conn, store, q)}
 
