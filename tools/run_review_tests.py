@@ -427,7 +427,8 @@ DATABASE_CASES += tuple(('new_buttons','NewButtonDatabaseTests',name) for name i
  'test_an_earlier_day_that_failed_or_needs_review_is_not_history',
  'test_day_totals_with_no_items_behind_them_are_said',
  'test_recent_days_not_read_are_named_and_never_read_as_none',
- 'test_a_closed_day_is_a_day_read'))
+ 'test_a_closed_day_is_a_day_read',
+ 'test_a_month_known_to_have_no_orders_is_none_and_a_gap_in_it_is_not'))
 DATABASE_CASES += (('menu_portions','PortionOpeningTests','test_opening_stock_is_not_prep_made'),)
 DATABASE_CASES += tuple(('menu_portions','PortionBulkTests',name) for name in (
  'test_bulk_made_for_another_store_is_only_on_its_owners_report', 'test_a_bulk_line_signed_off_at_zero_does_not_set_aside_a_count'))

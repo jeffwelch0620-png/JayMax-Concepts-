@@ -200,3 +200,12 @@ class NewButtonDatabaseTests(menu.observations.PrepObservationTests):
         async with self.pool.acquire() as c:
             self.assertFalse(await c.fetchval("SELECT EXISTS(SELECT 1 FROM integrations.toast_item_sales WHERE business_date='2026-10-04')"))
         self.assertEqual((await self.read())['days_not_read'], [])
+
+    async def test_a_month_known_to_have_no_orders_is_none_and_a_gap_in_it_is_not(self):
+        async with self.pool.acquire() as c:
+            for table in ('toast_item_sales', 'toast_modifier_sales'): await c.execute(f"DELETE FROM integrations.{table} WHERE business_date >= '2026-09-08'")
+        answer = await self.read(); self.assertEqual((answer['available'], answer['buttons'], answer['days_not_read']), (True, [], []))
+        for change in ("status='failed'", 'orders=NULL', 'orders=80'):
+            async with self.pool.acquire() as c:
+                await self.lately(c); await c.execute(f"UPDATE integrations.toast_daily_sales SET {change} WHERE business_date='2026-09-20'")
+            answer = await self.read(); self.assertEqual((answer['available'], answer['reason'], answer['days_not_read']), (False, 'behind', ['2026-09-20']), change)
