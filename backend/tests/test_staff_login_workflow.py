@@ -37,11 +37,15 @@ class StaffLoginWorkflowTests(unittest.IsolatedAsyncioTestCase):
                               ('db_pg.pool', lambda: self.pool), ('db_auxiliary.pool', lambda: self.pool)]:
             current = patch(target, value); current.start(); self.addCleanup(current.stop)
         # A shared staff login works the prep screens a store has before the newer prep features are switched on.
-        current = patch.dict(os.environ, {flag: 'false' for flag in
+        # Every switch the shift depends on is set here, so the result does not turn on what another test left behind.
+        current = patch.dict(os.environ, {**{flag: 'false' for flag in
             ('PREP_BATCHES_ENABLED', 'PREP_CONTAINERS_ENABLED', 'PREP_OBSERVATIONS_ENABLED',
-             'STAFF_PREP_COUNTS_ENABLED', 'PREP_PLANNING_ENABLED', 'PREP_DAY_TASKS_ENABLED')})
+             'STAFF_PREP_COUNTS_ENABLED', 'PREP_PLANNING_ENABLED', 'PREP_DAY_TASKS_ENABLED')},
+            'PURCHASE_IMPORT_ENABLED': 'true', 'ACTUAL_INVENTORY_ENABLED': 'true', 'CATALOG_MAPPING_ENABLED': 'true'})
         current.start(); self.addCleanup(current.stop)
         async with self.pool.acquire() as conn:
+            # The shared catalog is on, as set above, so the throwaway database gets its columns.
+            await conn.execute((fixtures.recovery.counts.native.ROOT / 'migrations/20261006_shared_catalog.sql').read_text())
             for login, email, role in (('usr_line', STAFF, 'staff'), ('usr_km', MANAGER, 'manager')):
                 await conn.execute('INSERT INTO app_users(id,email,password_hash,role,locations) VALUES($1,$2,$3,$4,$5)',
                                    login, email, server._password_hash(PASSWORD), role, ['berts'])
