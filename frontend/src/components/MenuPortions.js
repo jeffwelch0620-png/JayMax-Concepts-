@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as api from "../lib/api";
-import { howMany, unreadText, useNewButtons } from "./NewToastButtons";
+import { howMany, olderText, unreadText, useNewButtons } from "./NewToastButtons";
 import { prepTrackLabel } from "../lib/prepTracks";
 import { cardCls, inpCls, btnAcc, btnGhost, EmptyState, Field, Pill } from "./common";
 import { noSalesReason } from "../lib/noSales";
@@ -125,7 +125,7 @@ export function MenuPortions({ rid, onChanged }) {
         {data.can_edit ? " Portions apply from the start of the sales history unless you choose a date." : " Only an owner or the Operations & Integration Lead changes portions."}
       </p>
       {!!isNew.size && <div className="flex flex-wrap items-center gap-3 mb-3 text-sm text-jm-warn font-semibold" data-testid="portion-new">
-        {howMany(isNew.size)}. They started selling in the last 30 days and show no sale in the 70 days before.{fresh.older > 0 && ` Sales for ${fresh.older} of those 70 days aren't in, so one could be older.`}
+        {howMany(isNew.size)}. They started selling in the last 30 days and show no sale in the 70 days before.{fresh.older > 0 && ` ${olderText(fresh.older)}`}
         {filter !== "new" && <button className={btnGhost} onClick={() => setFilter("new")} data-testid="portion-show-new">Show them</button>}</div>}
       {(fresh.failed || fresh.cant || fresh.unread > 0) && <p className="text-xs text-jm-warn mb-3">{fresh.cant ? fresh.cant : fresh.unread > 0 ? unreadText(fresh.unread) : "Couldn't check which buttons are new. Reload the page to try again."}</p>}
       <div className="flex flex-wrap gap-3 mb-3 items-end">
