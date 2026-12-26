@@ -62,6 +62,7 @@ DATABASE_CASES = (
  ('bulk_supply','MakerCopyCountTests','test_a_copy_with_no_par_leaves_the_bulk_count_and_the_run_makes_the_request'),
  ('bulk_supply','MakerCopyCountTests','test_a_bulk_count_saved_before_its_items_left_can_still_be_corrected'),
  ('bulk_supply','MakerCopyCountTests','test_a_missing_count_with_a_par_is_still_not_zero_stock'),
+ ('bulk_supply','MakerCopyCountTests','test_an_older_night_goes_by_who_the_item_was_made_for_then'),
  ('bulk_supply','MakerCopyAwaitingSetupTests','test_a_copy_stays_on_the_bulk_count_and_an_uncounted_copy_is_not_planned'),
  ('bulk_run_days','BulkRunDayDatabaseTests','test_bulk_runs_only_on_tuesday_or_friday_and_spot_requests_any_day'),
  ('bulk_run_days','BulkRunDayDatabaseTests','test_the_par_group_follows_the_run_day'),
@@ -454,6 +455,7 @@ DATABASE_CASES += tuple(('staging_prep_export','StagingPrepExportDatabaseTests',
  'test_extra_reference_tables_and_missing_ones'))
 # Nightly count status on the Managers page (2026-12-21).
 DATABASE_CASES += tuple(('night_count_status','NightCountStatusDatabaseTests',name) for name in (
+ 'test_a_night_is_judged_by_the_plans_of_that_night',
  'test_a_whole_store_count_covers_every_flow_and_names_the_night_manager',
  'test_a_flow_count_covers_only_its_flow_and_the_newest_count_wins',
  'test_superseded_and_void_counts_are_ignored',
