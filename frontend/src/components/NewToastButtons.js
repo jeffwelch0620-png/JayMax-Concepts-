@@ -31,7 +31,7 @@ function cantTell(data, unread) {
   if (data?.available !== false || !["behind", "history", "too_soon"].includes(data.reason)) return "";
   return unread ? `Toast sales for ${unread} of the last 30 days haven't come in complete, so new buttons can't be checked.`
     : data.reason === "behind" ? "No Toast sales came in for the last 30 days, so there are no buttons to check."
-      : data.reason === "history" ? "Too much of the earlier Toast sales is missing to tell which buttons are new." : "";
+      : data.reason === "history" ? "Too much of the Toast sales history is missing to tell which buttons are new." : "";
 }
 export const howMany = n => `${n} new Toast ${n === 1 ? "button has" : "buttons have"} no recipe`;
 

@@ -259,6 +259,6 @@ async def for_change(toast, kind, guid):
 
 
 async def for_new(toast, start, end):
-    """What sold in a range, and which days the range has sales for (backend/new_buttons.py)."""
+    """What sold in a range, on which days, and how each of its days came in (backend/new_buttons.py)."""
     if not linked() or toast is None: return None
-    return await _ask(('sold', 'days'), toast, start, end, days_from=start)
+    return await _ask(('sold', 'days', 'sold_by_day'), toast, start, end, days_from=start)
