@@ -120,9 +120,21 @@ def lines_on(rows, day):
 
 
 def items_on(rows, day):
-    """The purchased items that stand on a business date, by the same rule, and whether somebody said that is
-    everything on it: ({item_code: quantity > 0}, everything)."""
-    return lines_on([{**r, 'product_id': r['item_code']} for r in rows], day)
+    """The purchased items that stand on a business date, by the same rule: {item_code: quantity > 0}."""
+    return lines_on([{**r, 'product_id': r['item_code']} for r in rows], day)[0]
+
+
+def stands(row, day): return row['effective_from'] is None or day is None or row['effective_from'] <= day
+
+
+def everything_on(prep, straight, day):
+    """Whether what stands on a business date was said to be everything on it, in the same change that last touched it.
+    Every change writes a prep row (or the no-prep marker), so one from an app that doesn't know the mark undoes it."""
+    said = [r for r in straight if r['item_code'] is None and stands(r, day)]
+    last = [r for r in prep if stands(r, day)]
+    if not said or not last: return False
+    newest = max(said, key=lambda r: r['recorded_at'])
+    return newest['base_quantity'] > 0 and newest['request_key'] == max(last, key=lambda r: r['recorded_at'])['request_key']
 
 
 def with_portions(grouped, start, end):
@@ -196,10 +208,10 @@ async def menu(conn, store, today, source=None):
         s = sold.get(key) or {'kind': key[0], 'guid': key[1], 'name': grouped[key][-1]['sold_name'], 'quantity': Decimal(0), 'amount': Decimal(0)}
         lines, no_prep = lines_on(grouped.get(key, []), today)
         rows = grouped.get(key, [])
-        items, everything = items_on(straight.get(key, []), today)
+        items = items_on(straight.get(key, []), today)
         out.append({**s, 'no_prep': no_prep, 'lines': [{'product_id': k, 'base_quantity': v} for k, v in lines.items()],
                     'items': [{'item_code': k, 'base_quantity': v} for k, v in items.items()],
-                    'everything': everything and bool(lines or items),
+                    'everything': bool(lines or items) and everything_on(rows, straight.get(key, []), today),
                     'status': 'mapped' if lines or items else 'no_prep' if no_prep else 'missing',
                     'changes': len({r['request_key'] for r in rows}), 'last_changed_at': rows[-1]['recorded_at'] if rows else None})
     out.sort(key=lambda r: (r['kind'] != 'item', -(r['amount'] or 0), -(r['quantity'] or 0), r['name']))
@@ -236,7 +248,7 @@ async def save(pool, store, actor, body, key):
         bases = {r['item_code']: r['base_unit'] for r in await purchased(conn, store)} if uses else {}
         if set(uses) - set(bases): raise HTTPException(422, "Choose this store's purchased items, with their unit set up")
         # What stands once this is saved. An older app sends no items, so those saved before stay.
-        stays = {k for k, v in items_on(straight, body.effective_from)[0].items()} if body.items is None else set(uses)
+        stays = set(items_on(straight, body.effective_from)) if body.items is None else set(uses)
         no_prep = body.no_prep or (not wanted and bool(stays))
         # Lines used before but left out now are set to zero from the same date; the marker is written once used.
         earlier = {r['product_id']: r['base_unit'] for r in history if r['product_id'] is not None}

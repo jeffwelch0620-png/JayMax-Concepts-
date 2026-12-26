@@ -61,7 +61,7 @@ test("prep items and menu items are costed over the same dates, and each names w
   expect(api.menuCosts).toHaveBeenCalledWith("berts", "2026-11-28", "2026-12-25");
   expect(cost(PREP)).toContain("$10.24 a lb"); expect(cost(PREP)).toContain("$88.00 goes in, 8.59 lb can be used."); expect(cost(PREP)).toContain("10 lb Sample butt$88.00");
   expect(cost("x")).toContain("No cost"); expect(cost("x")).toContain("Sample spice wasn't bought in these dates."); expect(cost("y")).toContain("It has no approved recipe.");
-  await p.press("Menu items"); expect(cost(PLATE)).toContain("$5.12"); expect(cost(PLATE)).toContain("0.5 lb Sample steak"); expect(cost(TEA)).toContain("No cost"); expect(cost(TEA)).toContain("only that it uses no tracked prep");
+  api.menuCosts.mockResolvedValue(costed()); await p.press("Menu items"); expect(cost(PLATE)).toContain("$5.12"); expect(cost(PLATE)).toContain("0.5 lb Sample steak"); expect(cost(TEA)).toContain("No cost"); expect(cost(TEA)).toContain("only that it uses no tracked prep");
   expect(cost("half")).toContain("$2.50 so far"); expect(cost("half")).toContain("Nobody has said this is everything on it");
   await p.type("Which items to show", "known"); expect(p.text()).not.toContain("Sample half"); await p.type("Which items to show", "all");
   expect(p.text()).not.toContain("$0.00"); expect(p.text()).toContain("1 of 3 menu items have a full cost");

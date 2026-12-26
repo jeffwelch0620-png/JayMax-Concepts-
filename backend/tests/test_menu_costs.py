@@ -139,6 +139,19 @@ class MenuCostDatabaseTests(menu.observations.PrepObservationTests):
             self.assertEqual(sold['Invented Plate']['everything'], bool(everything))
         history = (await self.portions.get('/api/pg/menu-portions/berts/history', params={'kind': 'item', 'guid': str(menu.ITEM)})).json()['changes']
         self.assertEqual([D(h['base_quantity']) for h in history if h.get('everything')], [D(0), D(1)])
+        # Said from tomorrow: today's cost waits. The same request again changes nothing.
+        key = str(uuid4()); said = dict(key=key, everything=True, effective_from='2026-10-08')
+        self.assertFalse((await self.set(menu.ITEM, ['0.5'], {'test_food': '0.25'}, **said)).json()['replayed'])
+        self.assertTrue((await self.set(menu.ITEM, ['0.5'], {'test_food': '0.25'}, **said)).json()['replayed'])
+        self.assertEqual((await self.button())['cost'], None)
+        async with self.pool.acquire() as c:
+            items = await item_costs.costs(c, 'berts', date(2026, 9, 1), date(2026, 10, 7)); preps = await costs.prep_costs(c, 'berts', items)
+            tomorrow = lambda: costs.button_costs(c, 'berts', date(2026, 10, 8), items, preps)
+            self.assertEqual(item_costs.shown((await tomorrow())[0]['cost']), both)
+            # An app from before the mark writes prep rows only. What it changed was never said to be everything.
+            await c.execute("""INSERT INTO prep_inventory.menu_portions SELECT gen_random_uuid(),store_id,sold_kind,sold_guid,sold_name,product_id,base_unit,0.75,effective_from,'',
+                recorded_by,clock_timestamp(),gen_random_uuid(),request_fingerprint FROM prep_inventory.menu_portions WHERE request_key=$1 AND product_id IS NOT NULL""", UUID(key))
+            self.assertEqual(((await tomorrow())[0]['cost'], (await tomorrow())[0]['so_far'] is not None), (None, True))
 
     async def test_a_price_nobody_knows_leaves_no_cost_and_no_so_far(self):
         # An item with no invoice beside a prep item that has one, whether or not it is said to be everything.
@@ -221,6 +234,7 @@ class MenuCostDatabaseTests(menu.observations.PrepObservationTests):
             self.assertEqual((await self.set(menu.ITEM, ['1'], {})).status_code, 200)
             plate = await self.button(); self.assertEqual([l['kind'] for l in plate['lines']], ['prep'])
             self.assertEqual((plate['cost'], plate['so_far'] is not None), (None, True), 'prep alone never shows as the whole cost')
+            self.assertEqual([m['why'] for m in plate['missing']], [costs.PREP_ONLY])
             self.assertIsNone((await self.portions.get('/api/pg/menu-portions/berts')).json()['purchased'])
         await works_without()
         async with self.pool.acquire() as c:

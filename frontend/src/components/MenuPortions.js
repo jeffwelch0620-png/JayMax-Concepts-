@@ -27,7 +27,9 @@ function Editor({ rid, item, products, purchased, onSaved, onClose }) {
   const inBase = l => { const q = l.quantity.trim(); return isMoreThanZero(q) ? times(q, MEASURES[base(l.item_code)]?.[l.unit || base(l.item_code)] || "1").replace(/(\.\d{12})\d+$/, "$1") : q; };
   // The server marks a button with only such items as using no prep. Shown as nobody's choice, so taking the items off leaves it missing.
   const [noPrep, setNoPrep] = useState(item.no_prep && !item.items?.length);
-  const [everything, setEverything] = useState(!!item.everything);
+  // Said about these lines. Changing what is on it takes the mark off, to be said again; changing an amount keeps it.
+  const [everything, setEverything] = useState(!!item.everything), other = set => v => { set(v); setEverything(false); };
+  const changeLines = other(setLines), changeStraight = other(setStraight), changeNoPrep = other(setNoPrep);
   const [fromStart, setFromStart] = useState(true);
   const [from, setFrom] = useState("");
   const [reason, setReason] = useState("");
@@ -46,6 +48,8 @@ function Editor({ rid, item, products, purchased, onSaved, onClose }) {
   const save = () => {
     if (!fromStart && !from) { setError("Choose the date the portions start, or apply them from the start"); return; }
     if (body.lines.some(l => !(Number(l.base_quantity) > 0))) { setError("Each prep item needs an amount above zero"); return; }
+    const left = [...(noPrep ? [] : lines.filter(l => !l.product_id).map(l => l.base_quantity)), ...straight.filter(l => !l.item_code).map(l => l.quantity)];
+    if (left.some(q => body.everything || q.trim())) { setError("Choose the item on each line, or remove the line. An item that isn't on the list needs its unit set up first"); return; }
     if (straight.some(l => l.item_code && !isMoreThanZero(l.quantity))) { setError("Each item used straight from the case needs an amount above zero"); return; }
     // The same key for a retry of the same change, a new one when the change is edited.
     if (!attempt.current || attempt.current.signature !== signature) attempt.current = { signature, key: crypto.randomUUID() };
@@ -61,14 +65,14 @@ function Editor({ rid, item, products, purchased, onSaved, onClose }) {
       <p className="text-sm font-semibold text-slate-200 mb-1">{item.name} <span className="text-slate-500 font-normal">· {item.kind === "item" ? "menu item" : "modifier"}, one sold</span></p>
       <p className="text-xs text-slate-500 mb-3">Each amount is how much of the prep item one {item.kind === "item" ? "of these" : "of this add-on"} uses, in the prep item's own unit.</p>
       <label className="flex items-center gap-2 text-sm text-slate-300 mb-3">
-        <input type="checkbox" checked={noPrep} onChange={e => setNoPrep(e.target.checked)} data-testid="portion-no-prep" />
+        <input type="checkbox" checked={noPrep} onChange={e => changeNoPrep(e.target.checked)} data-testid="portion-no-prep" />
         Uses no tracked prep (drinks, bought-in items)
       </label>
       {!noPrep && <>
         {lines.map((l, i) => (
           <div key={i} className="flex flex-wrap items-end gap-2 mb-2">
             <Field label={i === 0 ? "Prep item" : ""}>
-              <select className={inpCls} value={l.product_id} onChange={e => setLines(lines.map((x, j) => j === i ? { ...x, product_id: e.target.value } : x))} data-testid={`portion-product-${i}`}>
+              <select className={inpCls} value={l.product_id} onChange={e => changeLines(lines.map((x, j) => j === i ? { ...x, product_id: e.target.value } : x))} data-testid={`portion-product-${i}`}>
                 <option value="">Choose…</option>
                 {products.map(p => <option key={p.product_id} value={p.product_id}>{p.name}{p.track ? ` (${prepTrackLabel(p.track)})` : ""}</option>)}
               </select>
@@ -79,17 +83,17 @@ function Editor({ rid, item, products, purchased, onSaved, onClose }) {
                 <span className="text-xs text-slate-500">{unit(l.product_id)}</span>
               </div>
             </Field>
-            <button className={btnGhost} onClick={() => setLines(lines.filter((_, j) => j !== i))}>Remove</button>
+            <button className={btnGhost} onClick={() => changeLines(lines.filter((_, j) => j !== i))}>Remove</button>
           </div>
         ))}
-        <button className={`${btnGhost} mb-3`} onClick={() => setLines([...lines, { product_id: "", base_quantity: "" }])} data-testid="portion-add-line">Add a prep item</button>
+        <button className={`${btnGhost} mb-3`} onClick={() => changeLines([...lines, { product_id: "", base_quantity: "" }])} data-testid="portion-add-line">Add a prep item</button>
       </>}
       {purchased && <div className="mb-3" data-testid="portion-items">
         <p className="text-xs text-slate-500 mb-2">Items used straight from the case, with no prep recipe in between: cheese on a pizza, a bun. These are for what it costs.</p>
         {straight.map((l, i) => (
           <div key={i} className="flex flex-wrap items-end gap-2 mb-2">
             <Field label={i === 0 ? "Item" : ""}>
-              <select className={inpCls} value={l.item_code} aria-label={`Item ${i + 1} from the case`} onChange={e => setStraight(straight.map((x, j) => j === i ? { ...x, item_code: e.target.value, unit: "" } : x))} data-testid={`portion-item-${i}`}>
+              <select className={inpCls} value={l.item_code} aria-label={`Item ${i + 1} from the case`} onChange={e => changeStraight(straight.map((x, j) => j === i ? { ...x, item_code: e.target.value, unit: "" } : x))} data-testid={`portion-item-${i}`}>
                 <option value="">Choose…</option>
                 {l.item_code && !base(l.item_code) && <option value={l.item_code}>{l.item_code} (not on the list any more)</option>}
                 {purchased.map(p => <option key={p.item_code} value={p.item_code}>{p.name}</option>)}
@@ -103,12 +107,12 @@ function Editor({ rid, item, products, purchased, onSaved, onClose }) {
                 </select>
               </div>
             </Field>
-            <button className={btnGhost} onClick={() => setStraight(straight.filter((_, j) => j !== i))}>Remove</button>
+            <button className={btnGhost} onClick={() => changeStraight(straight.filter((_, j) => j !== i))}>Remove</button>
           </div>
         ))}
-        <button className={btnGhost} onClick={() => setStraight([...straight, { item_code: "", quantity: "", unit: "" }])} data-testid="portion-add-item">Add an item from the case</button>
+        <button className={btnGhost} onClick={() => changeStraight([...straight, { item_code: "", quantity: "", unit: "" }])} data-testid="portion-add-item">Add an item from the case</button>
         <label className="flex items-center gap-2 text-sm text-slate-300 mt-3">
-          <input type="checkbox" checked={everything && some} disabled={!some} onChange={e => setEverything(e.target.checked)} data-testid="portion-everything" />
+          <input type="checkbox" checked={everything} disabled={!some} onChange={e => setEverything(e.target.checked)} data-testid="portion-everything" />
           This is everything on it, so what it costs is the whole cost
         </label>
       </div>}

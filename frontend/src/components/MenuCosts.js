@@ -7,6 +7,7 @@ import { amountOf, costText, unitMoney } from "../lib/costText";
 const soft = "text-base text-jm-ink-2";
 const PART = { not_bought: "wasn't bought in these dates", no_charge: "had nothing paid for it in these dates", returned: "went back", none_came: "was billed but none of it came in", no_unit: "was never matched to an invoice", no_recipe: "has no approved recipe", circle: "goes into itself through its own recipe" };
 export const missingText = row => row.missing.map(m => m.why === "not_all" ? "Nobody has said this is everything on it, so a bun or cheese may be left out. An owner or the Ops Lead says so under Menu portions"
+  : m.why === "prep_only" ? "This is its prep only. Items straight from the case, like a bun, can't be added on this server yet"
   : m.why === "no_portions" ? "Nothing is set up for it, only that it uses no tracked prep"
   : m.why === "no_recipe" && m.name === row.name ? "It has no approved recipe" : `${m.name} ${PART[m.why] || "has no cost"}`).join(". ");
 

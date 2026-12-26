@@ -26,7 +26,7 @@ import prep_observations
 from item_costs import shown
 from purchase_api import serial
 
-NO_RECIPE, CIRCLE, NO_PORTIONS, NOT_ALL = 'no_recipe', 'circle', 'no_portions', 'not_all'
+NO_RECIPE, CIRCLE, NO_PORTIONS, NOT_ALL, PREP_ONLY = 'no_recipe', 'circle', 'no_portions', 'not_all', 'prep_only'
 TABLES = ('prep_inventory.products', 'prep_inventory.product_versions', 'prep_inventory.recipe_versions', 'prep_inventory.recipe_lines')
 
 
@@ -118,19 +118,22 @@ async def button_costs(conn, store, day, items, preps):
             key = (r['sold_kind'], r['sold_guid'])
             out.setdefault(key, []).append(r)
             if key not in names or r['recorded_at'] > names[key][0]: names[key] = (r['recorded_at'], r['sold_name'])
+    # Until the table for it is there, nobody can say so, and nothing but prep can be on a button.
+    unsaid = NOT_ALL if await menu_portions.items_installed(conn) else PREP_ONLY
     called = {r['code']: r['name'] for r in await conn.fetch('SELECT code, name FROM public.items WHERE code=ANY($1::text[])',
                                                               sorted({r['item_code'] for rows in item_rows.values() for r in rows if r['item_code'] is not None}))}
     out = []
     for key, (_, name) in names.items():
         prepared, no_prep = menu_portions.lines_on(prep_rows.get(key, []), day)
-        straight, everything = menu_portions.items_on(item_rows.get(key, []), day)
+        straight = menu_portions.items_on(item_rows.get(key, []), day)
+        everything = menu_portions.everything_on(prep_rows.get(key, []), item_rows.get(key, []), day)
         units = {r['item_code']: r['base_unit'] for r in item_rows.get(key, [])}
         if not prepared and not straight and not no_prep: continue          # cleared: it is missing on the portions page
         lines = ([prep_line(preps, p, q, preps[p]['unit']) for p, q in prepared.items()]
                  + [item_line(items, c, called.get(c, c), q, items[c]['unit'] if c in items else units[c]) for c, q in straight.items()])
         total, missing = add_up(lines)
         # "Uses no tracked prep" with no item on it (a tea) has a cost nobody has told the app about.
-        if not lines or not everything: missing = missing + [{'kind': 'button', 'key': str(key[1]), 'name': name, 'why': NOT_ALL if lines else NO_PORTIONS}]
+        if not lines or not everything: missing = missing + [{'kind': 'button', 'key': str(key[1]), 'name': name, 'why': unsaid if lines else NO_PORTIONS}]
         out.append({'kind': key[0], 'guid': key[1], 'name': name, 'cost': total if everything else None, 'so_far': None if everything else total,
                     'lines': lines, 'missing': missing})
     return sorted(out, key=lambda b: (b['kind'] != 'item', b['name'].lower()))

@@ -194,6 +194,16 @@ class DeploymentReadinessTests(fixtures.NativeBackupTests):
         report=await self.probe();self.assertEqual(report['status'],'passed',report['issues'])
         self.assertTrue(report['readOnly']);self.assertFalse(report['operationalReleaseApproved'])
         self.assertEqual(len(report['migrations']),57)
+        # A later extension may be absent or whole. Half there is held, and its undo puts everything back.
+        self.assertEqual([e['status'] for e in report['extensions']],['not_applied']*len(readiness.EXTENSIONS))
+        for name,known in readiness.EXTENSIONS.items():
+            async with self.pool.acquire() as conn:await conn.execute((readiness.ROOT/'migrations'/name).read_text())
+            whole=await self.probe();self.assertEqual((whole['status'],{e['file']:e['status'] for e in whole['extensions']}[name]),('passed','objects_present_not_checksum_proof'),whole['issues'])
+            trigger,table=readiness.migration_entry(name)['triggers'][0]
+            async with self.pool.acquire() as conn:await conn.execute(f'DROP TRIGGER {trigger} ON {table}')
+            half=await self.probe();self.assertEqual((half['status'],[i['missingObjects'] for i in half['issues'] if i.get('file')==name]),('held',[[table+':'+trigger]]))
+            async with self.pool.acquire() as conn:await conn.execute((readiness.ROOT/known['undo']).read_text())
+            self.assertEqual(await self.probe(),report)
         # The inspector itself cannot write, and captures no operational row data.
         async with self.pool.acquire() as conn:
             before=await conn.fetchval('SELECT count(*) FROM purchasing.posting_batches')
