@@ -97,7 +97,10 @@ async def new_buttons(conn, store, local, sources=(None, None)):
         return {'available': False, 'reason': 'too_soon' if (earlier[1] - first).days + 1 < ENOUGH else 'history', **gaps}
     known = {(r['kind'], r['guid']) for r in await before.sold(toast, *earlier) if (r['quantity'] or 0) > 0}
     selling = {(r['kind'], r['guid']): dict(r) for r in await recent.sold(toast, *now) if (r['quantity'] or 0) > 0}
-    # Nothing sold in a whole month, or no day of it came in complete: the sales are missing, not the new buttons.
+    # Every day that is due came in complete with no orders: the store was closed, and nothing new sold.
+    if not selling and whole[now] and not unread and all(r['orders'] == 0 for r in rows[now]):
+        return {'available': True, 'days': RECENT, 'since': now[0], **gaps, 'buttons': []}
+    # Otherwise nothing sold, or no complete day at all, means the sales are missing, not the new buttons.
     if not selling or not whole[now]: return {'available': False, 'reason': 'behind', **gaps}
     if not comparable(selling, known): return {'available': False, 'reason': 'history', **gaps}
     grouped = {}
