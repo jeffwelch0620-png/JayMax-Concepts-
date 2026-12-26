@@ -40,7 +40,8 @@ test("new buttons are named first, items and add-ons together, and leave once th
 
 test("when new buttons can't be told apart it says why instead of showing none", async () => {
   api.menuPortions.mockResolvedValue(menu(true));
-  for (const [answer, text] of [[() => Promise.reject(new Error("down")), "Couldn't check which buttons are new"], [() => Promise.resolve({ store_id: "berts", available: false, reason: "too_soon" }), "enough earlier sales history"], [() => Promise.resolve({ store_id: "rudds", available: true, buttons: [] }), "Couldn't check"]]) {
+  for (const [answer, text] of [[() => Promise.reject(new Error("down")), "Couldn't check which buttons are new"], [() => Promise.resolve({ store_id: "berts", available: false, reason: "too_soon" }), "enough earlier sales history"], [() => Promise.resolve({ store_id: "rudds", available: true, buttons: [] }), "Couldn't check"],
+    [() => Promise.resolve({ store_id: "berts", available: false, reason: "behind", days_not_read: ["2026-12-20"] }), "new buttons can't be checked"], [() => Promise.resolve({ store_id: "berts", available: true, days_not_read: ["2026-12-20"], buttons: [] }), "Toast sales for 1 of the last 30 days haven't come in complete"]]) {
     api.newToastButtons.mockImplementation(answer);
     const { container, done } = await render(<MenuPortions rid="berts" />);
     try { expect(container.textContent).toContain(text); expect(container.querySelector('[data-testid="portion-new"]')).toBeNull(); } finally { await done(); }

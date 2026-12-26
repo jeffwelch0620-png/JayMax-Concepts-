@@ -24,3 +24,12 @@ test("a failed check says so, too little history stays quiet, and other logins n
   await render(GM, 1); expect(box.textContent).toBe("");
   api.newToastButtons.mockClear(); await render(KM, 2); expect(box.textContent).toBe(""); expect(api.newToastButtons).not.toHaveBeenCalled();
 });
+test("sales days that never came in are said, with or without buttons found, and never read as none", async () => {
+  const days = ["2026-12-20", "2026-12-21"];
+  api.newToastButtons.mockResolvedValueOnce({ store_id: "berts", available: true, days_not_read: days, buttons: [] }).mockResolvedValueOnce({ store_id: "berts", available: true, days_not_read: days, buttons: [button(0)] })
+    .mockResolvedValueOnce({ store_id: "berts", available: false, reason: "behind", days_not_read: days }).mockResolvedValueOnce({ store_id: "berts", available: false, reason: "too_soon", days_not_read: days })
+    .mockResolvedValueOnce({ store_id: "berts", available: false, reason: "history", days_not_read: [] }).mockResolvedValueOnce({ store_id: "berts", available: false, reason: "behind", days_not_read: [] });
+  await render(GM); expect(box.textContent).toContain("Toast sales for 2 of the last 30 days haven't come in complete"); expect(box.textContent).not.toContain("no recipe");
+  await render(GM, 1); expect(box.textContent).toContain("2 of the last 30 days"); expect(box.textContent).toContain("1 new Toast button has no recipe.");
+  for (const [round, text] of [[2, "new buttons can't be checked"], [3, "2 of the last 30 days haven't come in complete, so new buttons can't be checked"], [4, "Too much of the earlier Toast sales is missing"], [5, "No Toast sales came in"]]) { await render(GM, round); expect(box.textContent).toContain(text); }
+});

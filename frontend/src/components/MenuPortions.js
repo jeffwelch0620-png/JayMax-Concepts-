@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as api from "../lib/api";
-import { howMany, useNewButtons } from "./NewToastButtons";
+import { howMany, unreadText, useNewButtons } from "./NewToastButtons";
 import { prepTrackLabel } from "../lib/prepTracks";
 import { cardCls, inpCls, btnAcc, btnGhost, EmptyState, Field, Pill } from "./common";
 import { noSalesReason } from "../lib/noSales";
@@ -170,9 +170,9 @@ export function MenuPortions({ rid, onChanged }) {
         {data.can_edit ? " Portions apply from the start of the sales history unless you choose a date." : " Only an owner or the Operations & Integration Lead changes portions."}
       </p>
       {!!isNew.size && <div className="flex flex-wrap items-center gap-3 mb-3 text-sm text-jm-warn font-semibold" data-testid="portion-new">
-        {howMany(isNew.size)}. They started selling in the last 30 days and hadn't sold in the 70 days before.
+        {howMany(isNew.size)}. They started selling in the last 30 days and show no sale in the 70 days before.{fresh.older > 0 && ` Sales for ${fresh.older} of those 70 days aren't in, so one could be older.`}
         {filter !== "new" && <button className={btnGhost} onClick={() => setFilter("new")} data-testid="portion-show-new">Show them</button>}</div>}
-      {(fresh.failed || fresh.tooSoon) && <p className="text-xs text-jm-warn mb-3">{fresh.failed ? "Couldn't check which buttons are new. Reload the page to try again." : "There isn't enough earlier sales history here yet to tell which buttons are new."}</p>}
+      {(fresh.failed || fresh.tooSoon || fresh.cant || fresh.unread > 0) && <p className="text-xs text-jm-warn mb-3">{fresh.cant ? fresh.cant : fresh.unread > 0 ? unreadText(fresh.unread) : fresh.failed ? "Couldn't check which buttons are new. Reload the page to try again." : "There isn't enough earlier sales history here yet to tell which buttons are new."}</p>}
       <div className="flex flex-wrap gap-3 mb-3 items-end">
         <Field label="Show">
           <select className={inpCls} value={filter} onChange={e => setFilter(e.target.value)} data-testid="portion-filter">
@@ -190,7 +190,7 @@ export function MenuPortions({ rid, onChanged }) {
       </div>
       {editing && <Editor key={`${editing.kind}:${editing.guid}`} rid={rid} item={editing} products={data.products} purchased={data.purchased}
         onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load(); onChanged && onChanged(); }} />}
-      {!shown.length ? <p className="text-sm text-slate-500">{filter === "new" && fresh.waiting ? "Checking for new buttons…" : filter === "new" && !fresh.buttons ? "New buttons can't be shown right now." : "Nothing to show for this choice."}</p> : (
+      {!shown.length ? <p className="text-sm text-slate-500">{filter === "new" && fresh.waiting ? "Checking for new buttons…" : filter === "new" && !fresh.buttons ? "New buttons can't be shown right now." : filter === "new" && fresh.unread ? "None found in the days that came in." : "Nothing to show for this choice."}</p> : (
         <div className={`${cardCls} overflow-x-auto`} data-testid="portion-list">
           <table className="w-full text-sm">
             <thead><tr className="text-left text-[11px] uppercase tracking-[0.06em] text-slate-500">
