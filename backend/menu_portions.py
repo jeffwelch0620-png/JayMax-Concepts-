@@ -239,6 +239,8 @@ async def save(pool, store, actor, body, key):
         if (body.items or body.everything) and not await items_installed(conn): raise HTTPException(503, 'Items used straight from the case are awaiting their migration')
         source = fetched or toast_sales.Local(conn)
         if toast is None or await source.problem(): raise HTTPException(503, 'Toast sales are not available to this server')
+        # The key first, whatever button it is for: one key used for two buttons at once is one change and one refusal.
+        await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended('menu-portions-key:'||$1,0))", str(key))
         await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended('menu-portions:'||$1||':'||$2,0))", store, str(body.sold_guid))
         prior = await conn.fetch(f'SELECT * FROM {TABLE} WHERE request_key=$1', key)
         if prior:

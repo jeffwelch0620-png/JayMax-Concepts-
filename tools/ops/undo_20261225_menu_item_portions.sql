@@ -7,6 +7,10 @@ SET LOCAL lock_timeout = '5s';
 DO $$
 DECLARE kept text := 'menu_item_portions_kept_' || to_char(clock_timestamp(), 'YYYYMMDDHH24MISS');
 BEGIN
+ IF to_regclass('prep_inventory.menu_item_portions') IS NULL THEN
+  RAISE NOTICE 'Not applied: nothing to undo';
+  RETURN;
+ END IF;
  LOCK TABLE prep_inventory.menu_item_portions IN ACCESS EXCLUSIVE MODE;
  IF EXISTS (SELECT 1 FROM prep_inventory.menu_item_portions) THEN
   EXECUTE format('ALTER INDEX prep_inventory.menu_item_portions_sold RENAME TO %I', kept || '_sold');

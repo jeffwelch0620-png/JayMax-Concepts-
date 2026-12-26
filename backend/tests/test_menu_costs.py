@@ -1,4 +1,5 @@
 """What a prep item and a menu button cost, from invented invoices, recipes and Toast sales (Jeff 2026-12-25)."""
+import asyncio
 import os
 import unittest
 from datetime import date, datetime, timezone
@@ -230,6 +231,19 @@ class MenuCostDatabaseTests(menu.observations.PrepObservationTests):
         self.assertEqual([D(l['quantity']) for l in (await self.button())['lines']], [D(1), D(1)])
         self.assertEqual((await self.set(menu.ITEM, ['1.1'], {}, everything=True, seen=await seen())).status_code, 200)
 
+    async def test_one_key_for_two_buttons_at_once_is_one_change_and_one_refusal(self):
+        # Different prep items on each, so no index stops the second: only the key does.
+        other = await self.product('Another prep item')
+        body = lambda guid, name, product: dict(sold_kind='item', sold_guid=str(guid), sold_name=name, lines=[{'product_id': str(product), 'base_quantity': '1'}], items=[])
+        save = lambda b, key: self.portions.post('/api/pg/menu-portions/berts', json=b, headers={'x-position': 'OWN', 'Idempotency-Key': key})
+        plate, tea = body(menu.ITEM, 'Invented Plate', self.product_id), body(menu.DRINK, 'Invented Tea', other['product_id'])
+        for b in (plate, tea):
+            alone = await save(b, str(uuid4())); self.assertEqual(alone.status_code, 200, alone.text)
+        for _ in range(5):
+            key = str(uuid4()); got = await asyncio.gather(save(plate, key), save(tea, key))
+            self.assertEqual(sorted(r.status_code for r in got), [200, 409], [r.text for r in got])
+            async with self.pool.acquire() as c: self.assertEqual(await c.fetchval('SELECT count(DISTINCT sold_guid) FROM prep_inventory.menu_portions WHERE request_key=$1', UUID(key)), 1)
+
     async def test_only_the_general_manager_and_above_read_costs(self):
         self.assertEqual((await self.reader.get('/api/pg/menu-costs/berts', headers={'x-position': 'KM'})).status_code, 403)
         self.assertTrue((await self.read(position='GM'))['available'])
@@ -266,6 +280,7 @@ class MenuCostDatabaseTests(menu.observations.PrepObservationTests):
         async with self.pool.acquire() as c:
             # Applied and taken back again with nothing saved: the rows kept the first time are still guarded.
             await c.execute((ROOT / MIGRATION).read_text(encoding='utf-8')); await c.execute((ROOT / UNDO).read_text(encoding='utf-8'))
+            await c.execute((ROOT / UNDO).read_text(encoding='utf-8'))      # taken back twice: nothing left to do
             with self.assertRaisesRegex(Exception, 'append-only'): await c.execute(f'DELETE FROM prep_inventory.{kept}')
             await c.execute((ROOT / MIGRATION).read_text(encoding='utf-8'))
         self.assertEqual((await self.set(menu.ITEM, ['1'], {'test_food': '2'})).status_code, 200)
