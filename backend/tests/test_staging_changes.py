@@ -4,10 +4,13 @@ import os
 import re
 import unittest
 from pathlib import Path
-from urllib.parse import urlsplit, urlunsplit
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
+import asyncpg
+
 import deployment_readiness as readiness
+from test_s1_observation_pg import local_control
 
 ROOT = Path(__file__).resolve().parents[2]
 FOLDER = ROOT / 'supabase/pending/staging-changes'
@@ -27,12 +30,12 @@ def read(path):
 @unittest.skipUnless(os.getenv('NATIVE_PURCHASE_TEST_DSN'), 'Disposable PostgreSQL required')
 class StagingChangesDatabaseTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        import asyncpg
-        self.asyncpg, self.dsn = asyncpg, os.environ['NATIVE_PURCHASE_TEST_DSN']
-        self.admin = await asyncpg.connect(self.dsn)
+        # This fixture makes databases and logins, so it checks the address itself, before any connection.
+        control = local_control(os.environ.get('NATIVE_PURCHASE_TEST_DSN'))
+        self.admin = await asyncpg.connect(control.geturl())
         self.name, self.roles, self.conn = 'staging_changes_' + uuid4().hex[:12], [], None
         await self.admin.execute(f'CREATE DATABASE {self.name}')
-        self.conn = await asyncpg.connect(urlunsplit(urlsplit(self.dsn)._replace(path='/' + self.name)))
+        self.conn = await asyncpg.connect(control._replace(path='/' + self.name).geturl())
 
     async def asyncTearDown(self):
         if self.conn:
@@ -72,6 +75,8 @@ class StagingChangesDatabaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(difference, set())  # the same text with Windows line endings
         for sql, expected in (
                 (body.format('', '  ', '\n            '), {words}),  # one more space inside a quoted value
+                (body.format('', '\r', '\n            '), {words}),  # a lone CR in the quoted value is not a line ending
+                (body.format('', '  ', '\n            '), {words}),
                 (body.format('STRICT', '  ', '\n            '), {words}),
                 ("DROP FUNCTION operations.words(text); CREATE FUNCTION operations.words(a text) RETURNS varchar LANGUAGE sql STRICT "
                  "AS $$ SELECT 'A  B'\n              || a $$", {words}),  # the return type
@@ -132,6 +137,18 @@ class StagingChangesDatabaseTests(unittest.IsolatedAsyncioTestCase):
         difference, _ = await self.changed(read(next(FOLDER.glob('*_par_proposals_one_based_same_unit.sql'))), state)
         self.assertEqual(difference, {('constraint', 'prep_inventory.par_proposals.par_proposals_one_based'),
                                       ('function', 'prep_inventory.guard_par_proposal_decision()')})  # comments only
+
+
+class StagingChangesSafetyTests(unittest.IsolatedAsyncioTestCase):
+    async def test_any_other_address_is_refused_before_a_connection_opens(self):
+        good = 'postgresql://purchase_implementation_test@127.0.0.1:5432/native_purchase_test_control'
+        for dsn in ('', good.replace('127.0.0.1', 'db.invalid'), good.replace('native_purchase_test_control', 'postgres'),
+                    good.replace('purchase_implementation_test', 'postgres'), good.replace(':5432', ''), good + '?host=db.invalid'):
+            with self.subTest(dsn=dsn), patch.dict(os.environ, NATIVE_PURCHASE_TEST_DSN=dsn), \
+                    patch.object(asyncpg, 'connect', AsyncMock()) as connect:
+                with self.assertRaises(ValueError):
+                    await StagingChangesDatabaseTests('asyncSetUp').asyncSetUp()
+                connect.assert_not_called()
 
 
 if __name__ == '__main__':

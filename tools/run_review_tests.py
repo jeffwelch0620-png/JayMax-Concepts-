@@ -417,6 +417,7 @@ DATABASE_CASES += tuple(('staging_prep_export','StagingPrepExportDatabaseTests',
  'test_a_login_that_row_security_would_hide_rows_from_is_refused',
  'test_extra_reference_tables_and_missing_ones'))
 # Structure comparison and the 14 updates after the lockdown (issue 217, 2026-12-26).
+OFFLINE_CLASSES += ['staging_changes::StagingChangesSafetyTests']
 DATABASE_CASES += tuple(('staging_changes','StagingChangesDatabaseTests',name) for name in (
  'test_the_comparison_sees_small_changes_and_ignores_only_line_endings',
  'test_the_fourteen_go_in_after_the_lockdown_and_leave_the_app_login_as_it_was'))

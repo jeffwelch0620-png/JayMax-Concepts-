@@ -1,6 +1,7 @@
 -- Read only: one SELECT, no business rows. Run it on two databases, save both results and diff them.
--- One line per object: kind, name, detail. Definitions are shown as a hash of their exact text; only
--- Windows line endings are ignored, so a changed space inside a quoted value or a changed comment shows up.
+-- One line per object: kind, name, detail. Definitions are shown as a hash of their exact text, with
+-- one exception: a Windows line ending (CR LF) reads the same as LF, wherever it stands, quoted values included. A lone
+-- CR, a changed space inside a quoted value and a changed comment all show up.
 -- A PARTIAL comparison. It covers schemas, tables, views, columns, constraints, indexes, triggers, functions,
 -- sequences, types, access rules and rights in the six schemas below. It does not cover data, sequence positions,
 -- logins and their settings, scheduled jobs, extensions, stored secrets, Edge Functions or Supabase's settings.
@@ -24,7 +25,7 @@ WITH s AS (
   FROM c WHERE relkind IN ('r', 'p', 'v', 'm', 'f')
   UNION ALL
   SELECT 'column', c.name || '.' || a.attname, concat(format_type(a.atttypid, a.atttypmod), CASE WHEN a.attnotnull THEN ' not null' END,
-    ' default ' || replace(pg_get_expr(d.adbin, d.adrelid), chr(13), ''), ' ', a.attidentity, a.attgenerated, ' ' || a.attacl::text), false
+    ' default ' || replace(pg_get_expr(d.adbin, d.adrelid), chr(13) || chr(10), chr(10)), ' ', a.attidentity, a.attgenerated, ' ' || a.attacl::text), false
   FROM c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
   LEFT JOIN pg_attrdef d ON d.adrelid = c.oid AND d.adnum = a.attnum WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
   UNION ALL
@@ -73,5 +74,5 @@ WITH s AS (
   UNION ALL
   SELECT 'function rights', f.name, (SELECT string_agg(a.rolname || ':' || has_function_privilege(a.oid, f.oid, 'execute')::int, ',' ORDER BY a.rolname) FROM api a), false FROM f
 )
-SELECT kind, name, CASE WHEN hashed OR detail LIKE '%' || chr(10) || '%' THEN md5(replace(detail, chr(13), '')) ELSE detail END AS detail
+SELECT kind, name, CASE WHEN hashed OR detail LIKE '%' || chr(10) || '%' THEN md5(replace(detail, chr(13) || chr(10), chr(10))) ELSE detail END AS detail
 FROM r ORDER BY kind COLLATE "C", name COLLATE "C";
