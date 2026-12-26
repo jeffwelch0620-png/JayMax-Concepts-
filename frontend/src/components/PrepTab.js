@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { confirmed, confirmSave, saveFailureMessage, useRetainedDraft } from "../lib/saveIntegrity";
 import { ChefHat, Play, PackageCheck, Layers, X, Plus, Trash2, Check, Sparkles, ClipboardList, Send, Package } from "lucide-react";
-import { normalizeRecipeSchema, fmtDate, fmtMoney, num, todayISO, FREQS, VESSELS } from "../lib/calc";
+import { normalizeRecipeSchema, batchCostNote, fmtDate, fmtMoney, num, todayISO, FREQS, VESSELS } from "../lib/calc";
 import { ManualForecast } from "./ManualForecast";
 import * as api from "../lib/api";
 import { PrepDayDrafts } from "./PrepDayDrafts";
@@ -538,7 +538,7 @@ function PrepListView({ rid, track, items, dishes, prepItems, reloadPrepItems, a
       const res = await api.completeTask(rid, list.id, completing.id, { batches: Number(cBatches) || 0, doneBy: cBy.trim(), containers });
       applyPrepResult(res);
       setList(res.list);
-      showToast(`${completing.name}: ${cBatches} ${completing.taskType === "vessel" ? "vessel(s)" : `batch${Number(cBatches) !== 1 ? "es" : ""}`} prepped — inventory deducted${res.log ? ` (${fmtMoney(res.log.totalCost)})` : ""}`);
+      showToast(`${completing.name}: ${cBatches} ${completing.taskType === "vessel" ? "vessel(s)" : `batch${Number(cBatches) !== 1 ? "es" : ""}`} prepped — inventory deducted${batchCostNote(res.log)}`);
       setCompleting(null);
     } catch (e) { showToast(e?.response?.data?.detail || "Couldn't complete the task"); }
     finally { setBusy(false); }

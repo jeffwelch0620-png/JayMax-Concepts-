@@ -257,6 +257,13 @@ DATABASE_CASES = (
  ('actual_inventory','ActualInventoryTests','test_prepared_items_excluded_and_fixed_unit_conflict_rolls_back'),
  ('actual_inventory','ActualInventoryTests','test_a_counted_boundary_takes_a_recount_not_a_second_count'),
  ('actual_inventory','ActualInventoryTests','test_only_credits_and_returns_link_to_a_matching_receipt'))
+DATABASE_CASES += tuple(('staff_login_workflow', 'StaffLoginWorkflowTests', name) for name in (
+    'test_a_staff_login_signs_in_counts_builds_the_list_and_finishes_a_batch',
+    'test_nothing_a_staff_login_is_sent_in_its_shift_carries_a_price_a_cost_or_sales',
+    'test_a_staff_login_is_refused_what_a_manager_at_the_same_store_may_read'))
+DATABASE_CASES += tuple(('staff_login_workflow', 'EmployeeSignInWorkflowTests', name) for name in (
+    'test_an_employee_signs_in_by_name_and_pin_and_works_the_employee_screens',
+    'test_a_shared_staff_login_beside_it_reads_the_plan_by_kitchen_pin_and_is_sent_no_figures'))
 DATABASE_CASES += tuple(('usf_store_cost', 'UsfStoreCostTests', name) for name in (
     'test_charge_not_on_lines_posts_as_separate_store_cost',
     'test_database_refuses_a_gap_without_the_store_cost_policy',
@@ -330,6 +337,7 @@ OFFLINE_CLASSES += ['workflow_integrity::SelfAcceptanceTests']
 OFFLINE_MODULES += ['journal_backup_receipts','hosted_journal_backup']
 OFFLINE_MODULES += ['receiving_install_evidence','receiving_install_coordinator']
 OFFLINE_MODULES += ['account_recheck','login_limit']
+OFFLINE_MODULES += ['staff_login_reads']
 OFFLINE_MODULES += ['host_header_gate']
 DATABASE_CASES += tuple(('receiving_install_coordinator_pg','TransitionDatabaseTests',name) for name in (
  'test_complete_six_to_seven_chain_and_post_failure_keeps_installation',

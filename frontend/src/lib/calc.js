@@ -103,6 +103,8 @@ export function fmtMoney(n) {
   if (!Number.isFinite(Number(n))) return "Unknown";
   return "$" + Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
+// What a finished batch cost, for the message after it. A staff login is sent no cost, so its message carries none.
+export const batchCostNote = log => log?.totalCost == null ? "" : ` (${fmtMoney(log.totalCost)})`;
 export function num(n, d = 2) {
   if (n === null || n === undefined || isNaN(n)) return "0";
   if (!Number.isFinite(Number(n))) return "Unknown";
