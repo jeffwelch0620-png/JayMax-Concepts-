@@ -3,7 +3,7 @@ import { visibleTabs } from "./visibleTabs";
 
 // Every page id App.js can open in a store.
 const TABS = ["dashboard", "managerOverview", "managerHandoff", "analytics", "prep", "counts", "setup", "invoices", "order", "purchaseOrders", "menu", "costing",
-  "recipeCards", "sales", "adjustments", "history", "scheduling", "team"].map(id => ({ id }));
+  "recipeCards", "sales", "adjustments", "history", "scheduling", "team", "dough"].map(id => ({ id }));
 const on = { analyticsEnabled: true, managerHandoffEnabled: true };
 const pages = user => menuPages(user, visibleTabs(TABS, user, on), { foodCost: true });
 const shape = user => { const m = menuFor(pages(user)); return { tabs: m.tabs.map(t => t.label), setup: m.setup.map(p => p.label) }; };

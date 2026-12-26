@@ -248,6 +248,14 @@ async def for_days(toast, start, end):
     return await _ask(('days',), toast, start, end, days_from=start)
 
 
+async def for_dough(toast, start, end, options):
+    """Every item sold each day, with the add-ons that options picks out of what sold (dough.py: the pizza sizes)."""
+    if not linked() or toast is None: return None
+    menu = await _ask(('sold',), toast, start, end)
+    if await menu.problem(): return menu
+    return await _ask(('days', 'latest', 'sold_by_day'), toast, start, end, days_from=start, modifiers=options(await menu.sold(toast, start, end)))
+
+
 async def for_menu(toast, start, end):
     if not linked() or toast is None: return None
     return await _ask(('sold',), toast, start, end)

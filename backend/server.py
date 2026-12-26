@@ -6094,6 +6094,8 @@ import waste_intake
 app.include_router(waste_intake.create_router(db_pg.pool,check_store_id,_purchase_actor))
 import staff_prep_production
 app.include_router(staff_prep_production.create_router(db_pg.pool,check_store_id,_purchase_actor,_staff_count_actor))
+import dough
+app.include_router(dough.create_router(db_pg.pool,check_store_id,_purchase_actor))
 import prep_containers
 
 def _cors_origins(raw):

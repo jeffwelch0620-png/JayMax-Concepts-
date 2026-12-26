@@ -123,6 +123,12 @@ const wasteReportUrl = rid => `${PG_API}/waste-reports/${pgStoreId(rid)}`;
 export const wasteReports = (rid, day) => axios.get(wasteReportUrl(rid), { params: day ? { day } : {}, timeout: 60000 }).then(r => r.data);
 export const recordWasteReport = (rid, id, body, key) => axios.post(`${wasteReportUrl(rid)}/${encodeURIComponent(id)}/record`, body, { timeout: 60000, headers: { "Idempotency-Key": key } }).then(r => r.data);
 export const decideWasteReport = (rid, id, body, key) => axios.post(`${wasteReportUrl(rid)}/${encodeURIComponent(id)}/decisions`, body, { timeout: 60000, headers: { "Idempotency-Key": key } }).then(r => r.data);
+// Dough Bot (backend/dough.py): dough balls needed and what to mix, for Rudd's and Papa's. Off by default.
+export const doughBotEnabled = USE_PG && process.env.REACT_APP_DOUGH_BOT === "true";
+const doughUrl = rid => `${PG_API}/dough/${pgStoreId(rid)}`;
+export const dough = (rid, day) => axios.get(doughUrl(rid), { params: day ? { day } : {}, timeout: 60000 }).then(r => r.data);
+export const saveDoughSettings = (rid, body, key) => axios.post(`${doughUrl(rid)}/settings`, body, { timeout: 60000, headers: { "Idempotency-Key": key } }).then(r => r.data);
+export const saveDoughCount = (rid, body, key) => axios.post(`${doughUrl(rid)}/counts`, body, { timeout: 60000, headers: { "Idempotency-Key": key } }).then(r => r.data);
 export const prepContainersEnabled = prepObservationsEnabled && process.env.REACT_APP_PREP_CONTAINERS === "true";
 export const prepContainers = rid => axios.get(`${purchaseUrl(rid)}/prep-containers`).then(r => r.data);
 export const previewPrepContainer = (rid, body) => axios.post(`${purchaseUrl(rid)}/prep-containers/preview`, body).then(r => r.data);

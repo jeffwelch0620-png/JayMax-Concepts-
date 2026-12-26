@@ -26,3 +26,9 @@ test("a General Manager sees only the Managers page, Prep and Counts for the tri
   expect(ids({ role: "manager", position: "BPM" }, on)).toEqual(["dashboard", "counts", "prep", "history", "managerOverview", "managerHandoff"]);
   expect(ids({ role: "manager" }, on)).toEqual(["dashboard", "counts", "prep", "history", "managerOverview", "managerHandoff"]);
 });
+
+test("only an owner sees Dough Bot while it is being tested", () => {
+  const seen = user => visibleTabs([{ id: "dough" }], user, on).length;
+  expect(seen({ role: "owner" })).toBe(1);
+  for (const user of [{ role: "manager" }, { role: "manager", position: "GM" }, { role: "staff" }, { role: "readonly", position: "AUD" }]) expect(seen(user)).toBe(0);
+});

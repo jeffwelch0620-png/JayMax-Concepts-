@@ -87,8 +87,19 @@ class ReadinessConfigurationTests(unittest.TestCase):
         backend['PREP_BATCHES_ENABLED']='yes';self.assertIn('explicit true/false',str(readiness.configuration(backend,frontend)['problems']))
         backend['PREP_BATCHES_ENABLED']=' true ';self.assertIn('explicit true/false',str(readiness.configuration(backend,frontend)['problems']))
 
+    def test_dough_bots_switches_come_as_a_pair_and_its_file_is_never_a_native_install(self):
+        backend,frontend=self.config();extra=lambda b,f:readiness.configuration({**backend,**b},{**frontend,**f})
+        on=({'DOUGH_BOT_ENABLED':'true'},{'REACT_APP_DOUGH_BOT':'true'})
+        self.assertEqual(readiness.configuration(backend,frontend)['extensions'],[{'feature':'DOUGH_BOT','backend':False,'frontend':False,'migration':'20261226_dough_bot.sql'}])
+        for b,f in ((on[0],{}),({},on[1])):
+            held=extra(b,f);self.assertEqual(held['status'],'held');self.assertEqual([p['key'] for p in held['problems']],['DOUGH_BOT'])
+        both=extra(*on);self.assertEqual(both['status'],'passed');self.assertTrue(both['allNativeFeaturesHeld'])
+        for name,(_,file) in readiness.EXTENSIONS.items():self.assertNotIn(file,readiness.MIGRATIONS,name)
+        entry,=readiness.migration_entries(['20261226_dough_bot.sql'])
+        self.assertEqual((len(entry['tables']),len(entry['triggers'])),(2,4))
+
     def test_plan_covers_native_files_once_and_excludes_already_applied_recurring_file(self):
-        expected={p.name for p in (readiness.ROOT/'migrations').glob('*.sql')} - {'20260930_recurring_prep_items.sql','20261025_manager_handoff_notes.sql','20261029_salad_manager_notes.sql',
+        expected={p.name for p in (readiness.ROOT/'migrations').glob('*.sql')} - {'20261226_dough_bot.sql','20260930_recurring_prep_items.sql','20261025_manager_handoff_notes.sql','20261029_salad_manager_notes.sql',
             '20261111_prep_task_handoffs.sql','20261113_menu_portions.sql','20261119_auditor_position.sql','20261221_staff_roster_roles.sql',
             '20261203_agent_issues_par_proposals.sql','20261203_public_api_lockdown.sql','20261222_waste_reports.sql'}
         plan=readiness.migration_plan();self.assertEqual({e['file'] for e in plan['migrations']},expected)
@@ -220,6 +231,20 @@ class DeploymentReadinessTests(fixtures.NativeBackupTests):
             await conn.execute('DROP INDEX purchasing.document_source_rows_version_run_idx')
             await conn.execute((readiness.ROOT/'migrations/20261013_purchase_source_lookup_index.sql').read_text())
             self.assertEqual((await self.probe())['status'],'passed')
+
+    async def test_readiness_requires_dough_bots_tables_only_once_it_is_switched_on(self):
+        async with self.pool.acquire() as conn:
+            await conn.execute((readiness.ROOT/'migrations/20261007_native_private_access.sql').read_text())
+            look=lambda *on:readiness.inspect(conn,(self.client_role,),('berts','rudds'),extensions=on)
+            off=await look();self.assertEqual(off['status'],'passed',off['issues'])
+            self.assertEqual([(e['switchedOn'],e['status']) for e in off['extensions']],[(False,'missing_or_partial')])
+            held=await look('DOUGH_BOT');self.assertEqual(held['status'],'held')
+            self.assertEqual([(i['kind'],i['feature'],len(i['missingObjects'])) for i in held['issues']],[('extension_schema','DOUGH_BOT',6)])
+            await conn.execute((readiness.ROOT/'migrations/20261226_dough_bot.sql').read_text())
+            ready=await look('DOUGH_BOT');self.assertEqual(ready['status'],'passed',ready['issues'])
+            await conn.execute('DROP TRIGGER no_truncate ON prep_inventory.dough_counts')
+            part=await look('DOUGH_BOT');self.assertEqual([i['missingObjects'] for i in part['issues']],[['prep_inventory.dough_counts:no_truncate']])
+            with self.assertRaises(ValueError):await look('ANYTHING')
 
     async def test_readiness_catches_inherited_access_missing_roles_disabled_guards_and_later_ddl(self):
         async with self.pool.acquire() as conn:
