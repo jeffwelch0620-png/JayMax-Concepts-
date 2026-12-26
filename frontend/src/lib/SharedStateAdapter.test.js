@@ -29,6 +29,9 @@ describe("which logins load invoices with the location", () => {
     signIn("staff");
     const result = await legacy.fetchState("berts");
     expect(result.items).toEqual([]); expect(result.purchases).toEqual([]); expect(askedForInvoices()).toBe(false);
+    // The whole load, as backend/tests/test_staff_login_workflow.py (STORE_LOAD) walks it through the server.
+    expect(get.mock.calls.map(([url]) => url.slice(url.indexOf("/api/"))).sort())
+      .toEqual(["/api/pg/dishes/berts", "/api/pg/items/berts", "/api/pg/prep/berts/state", "/api/state/berts"]);
   });
   test("a manager's load still asks for invoices", async () => {
     signIn("manager");

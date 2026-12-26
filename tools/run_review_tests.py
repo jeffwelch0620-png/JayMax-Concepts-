@@ -257,6 +257,10 @@ DATABASE_CASES = (
  ('actual_inventory','ActualInventoryTests','test_prepared_items_excluded_and_fixed_unit_conflict_rolls_back'),
  ('actual_inventory','ActualInventoryTests','test_a_counted_boundary_takes_a_recount_not_a_second_count'),
  ('actual_inventory','ActualInventoryTests','test_only_credits_and_returns_link_to_a_matching_receipt'))
+DATABASE_CASES += tuple(('staff_login_workflow', 'StaffLoginWorkflowTests', name) for name in (
+    'test_a_staff_login_signs_in_counts_builds_the_list_and_finishes_a_batch',
+    'test_the_reads_a_staff_login_starts_its_shift_with_carry_no_supplier_price',
+    'test_a_staff_login_is_refused_what_a_manager_at_the_same_store_may_read'))
 DATABASE_CASES += tuple(('usf_store_cost', 'UsfStoreCostTests', name) for name in (
     'test_charge_not_on_lines_posts_as_separate_store_cost',
     'test_database_refuses_a_gap_without_the_store_cost_policy',
