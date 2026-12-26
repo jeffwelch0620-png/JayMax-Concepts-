@@ -20,6 +20,7 @@ import toast_sales
 import test_toast_sales as door
 
 MIGRATION = Path(__file__).resolve().parents[2] / 'migrations/20261226_dough_bot.sql'
+UNDO = MIGRATION.parents[1] / 'tools/ops/undo_20261226_dough_bot.sql'
 TODAY = date(2026, 5, 13)                                   # a Wednesday
 NOW = datetime(2026, 5, 14, 2, tzinfo=timezone.utc)         # still Wednesday evening in the stores
 CHEESE, SUPREME, PICKED, TOPPING, SIDE = (UUID(int=n) for n in range(101, 106))
@@ -280,6 +281,23 @@ class DoughDatabaseTests(door.ToastDoorDatabaseTests):
         for role in ('anon', 'authenticated', 'service_role'):
             for table in ('dough_settings', 'dough_counts'):
                 self.assertFalse(await self.c.fetchval('SELECT has_table_privilege($1, $2, $3)', role, f'prep_inventory.{table}', 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE'), (role, table))
+
+    async def test_undo_keeps_what_was_saved_and_can_run_twice(self):
+        undo = UNDO.read_text(encoding='utf-8')
+        tables = lambda: self.c.fetch("SELECT relname FROM pg_class WHERE relnamespace='prep_inventory'::regnamespace AND relkind='r' ORDER BY 1")
+        await self.c.execute(undo); self.assertEqual(await tables(), [], 'nothing to undo is not an error')
+        await self.migrate(); await self.c.execute(undo); self.assertEqual(await tables(), [], 'empty tables go')
+        await self.migrate(); await self.save('settings', {'expected_revision': 0, 'settings': SETTINGS})
+        await self.c.execute(undo); await self.c.execute(undo)
+        (kept,), = [tuple(r) for r in await tables()]
+        self.assertRegex(kept, r'^dough_settings_kept_\d{14}$')
+        self.assertEqual(await self.c.fetchval(f'SELECT count(*) FROM prep_inventory.{kept}'), 1)
+        with self.assertRaises(self.pg.PostgresError): await self.c.execute(f'DELETE FROM prep_inventory.{kept}')
+        page = await self.page(); self.assertEqual((page['can_save'], page['settings']['revision']), (False, 0), 'the page still opens')
+        await self.migrate(); self.assertEqual((await self.page())['settings']['revision'], 0)
+        names = {r['indexname'] for r in await self.c.fetch("SELECT indexname FROM pg_indexes WHERE schemaname='prep_inventory' AND tablename='dough_settings'")}
+        self.assertEqual(names, {'dough_settings_pkey', 'dough_settings_request_key_key', 'dough_settings_store_id_revision_key'})
+        self.assertEqual((await self.save('settings', {'expected_revision': 0, 'settings': SETTINGS})).json()['revision'], 1)
 
 
 if __name__ == '__main__': unittest.main()

@@ -6,7 +6,7 @@
 -- Both are append-only: a correction is a new revision. backend/dough.py checks what is in them.
 -- Seeds nothing. Reads and changes no other table: no prep item, par, count, stock, purchase or accounting record.
 -- Apply after 20261005_prep_mapping_foundation.sql. Outside the native installers.
--- Undo: DROP TABLE prep_inventory.dough_counts, prep_inventory.dough_settings;
+-- Undo: tools/ops/undo_20261226_dough_bot.sql, which keeps anything that was saved.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 

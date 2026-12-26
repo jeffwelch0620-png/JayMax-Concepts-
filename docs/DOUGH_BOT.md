@@ -56,7 +56,8 @@ This repository is public: keep real weights, buffers, pars and sales out of it.
 
 1. Apply `migrations/20261226_dough_bot.sql`. It adds two append-only tables, `prep_inventory.dough_settings` and
    `prep_inventory.dough_counts`, puts nothing in them and touches no other table. Before it is applied the page still
-   shows what sales say and saves nothing. To undo it: `DROP TABLE prep_inventory.dough_counts, prep_inventory.dough_settings;`
+   shows what sales say and saves nothing. To undo it, run
+   `tools/ops/undo_20261226_dough_bot.sql` by hand: it drops empty tables and keeps filled ones under another name.
 2. Set `DOUGH_BOT_ENABLED=true` on the API and `REACT_APP_DOUGH_BOT=true` on the site, which has to be rebuilt.
    `backend/deployment_readiness.py` holds when only one is on, or when it is on without its two tables. It never
    applies the migration.
