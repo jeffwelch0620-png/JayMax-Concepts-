@@ -124,6 +124,12 @@ test("a cook's report on a run item is found, and what the server says of last n
   api.prepProgress.mockImplementation(async (rid, day, track) => progress(rid, day, track, track === "bulk" ? list([item("Sample ranch", 16, 0, "in_progress", { exceptions: [{ code: "waiting_acceptance", text: "x" }] })]) : none(), track === "bulk" ? { run_day: true, copy: null, made_for: [], own: { message: null, lines: own } } : null)); await show({ rid: "rudds" });
   expect(flags()).toEqual(["2 Bulk items need a lookSample ham: The closer the night before couldn't find it. Sample pork: Not in the Bulk count from the night before; a missing count is not zero.", "Accept or send back what was made: Sample ranchA cook's report is waiting in Approvals."]);
 });
+test("a note saved with what was made says why it came up short, without the app's own wording", async () => {
+  const note = text => ({ source: "Production note", text }), short = comments => list([item("Sample slaw", 24, 12, "finished_short", { comments })]);
+  days.daily = short([note("Ran out of cabbage")]); await show(); expect(rowOf("Sample slaw")).toContain("Ran out of cabbage."); expect(flags().join()).toContain("Ran out of cabbage.");
+  days.daily = short([note("Cook reported 2 pan"), note("Reported from My shift"), note("Bulk prep sheet 2026-10-21: Sample cook made 2 pan"), note("Bulk prep sheet 2026-10-21: Sample cook made 1 pan\nComment: Case was bad\nMore comes Friday\nRun note: slow oven")]); await p.press("Refresh");
+  expect(rowOf("Sample slaw")).toMatch(/Case was bad\s+More comes Friday\./); expect(p.text()).not.toMatch(/Cook reported|My shift|Bulk prep sheet 2026|slow oven/);
+});
 test("a batch corrected after it was put on the list isn't shown as none made", async () => {
   days.daily = list([item("Sample slaw", 24, 0, "review_required", { exceptions: [{ code: "review_required", text: "Production changed after it was recorded against this task; a manager reviews it." }] })]); await show(); expect(rowOf("Sample slaw")).toContain("Made: Changed since"); expect(flags()).toHaveLength(1);
 });

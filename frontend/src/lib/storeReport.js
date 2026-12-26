@@ -55,10 +55,12 @@ function partOf(need, left) {
   const factor = need.quantity != null && Number(need.quantity) > 0 ? Number(need.base_quantity) / Number(need.quantity) : 0;
   return factor && need.unit ? `${round(left / factor)} ${need.unit}` : baseText(left, need.base_unit);
 }
-// What people had to say about the item: a cook's shortage report, the comment typed on the Bulk sheet (BulkPrepSheet.js
-// productionNote) and why a batch was corrected. The rest of a saved note is how it was entered, which isn't news here.
-const said = l => [...new Set((l.comments || []).flatMap(c => /^(shortage|correction)/i.test(c.source) ? [c.text] : c.source === "Production note" ? (c.text || "").split("\n").filter(t => t.startsWith("Comment: ")).map(t => t.slice(9)) : [])
-  .map(t => (t || "").trim()).filter(Boolean).map(t => /[.!?]$/.test(t) ? t : `${t}.`))];
+// What people had to say about the item: a cook's shortage report, why a batch was corrected, and the note saved with what
+// was made. The Bulk sheet writes how it was entered around its comment (BulkPrepSheet.js itemNote), so only the comment is
+// kept from one of those, and what the app fills in when a cook types nothing is left out.
+const typed = t => /^Bulk prep sheet\b/.test(t) ? (t.match(/\nComment: ([\s\S]*?)(?:\nRun note: |$)/) || [])[1] : /^(Reported from My shift$|Cook reported )/.test(t) ? "" : t;
+const said = l => [...new Set((l.comments || []).map(c => (c.source === "Production note" ? typed((c.text || "").trim()) : /^(shortage|correction)/i.test(c.source) ? c.text : "") || "")
+  .map(t => t.trim()).filter(Boolean).map(t => /[.!?]$/.test(t) ? t : `${t}.`))];
 // An item on the Bulk run that is on the dated list too: cooks' reports are only on the list's copy of it.
 const withReports = (line, item) => item ? { ...line, exceptions: [...(line.exceptions || []), ...(item.exceptions || []).filter(e => ["waiting_acceptance", "shortage_reported"].includes(e.code))], comments: [...(line.comments || []), ...(item.comments || []).filter(c => /^shortage/i.test(c.source))] } : line;
 
